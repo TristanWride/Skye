@@ -1,146 +1,14 @@
 #include "skye/sdl/SDLInputService.hpp"
 
+#include "skye/Util.hpp"
+#include "skye/sdl/SDLInputCodes.hpp"
+
 #include <SDL3/SDL.h>
 
 #include <optional>
 #include <utility>
 
 namespace skye::input {
-
-namespace {
-
-// Returns the key first + offset, for runs of keys that are contiguous in both Skye and SDL.
-[[nodiscard]] Key Offset( Key first, int offset ) {
-  return static_cast<Key>( static_cast<int>( first ) + offset );
-}
-
-static_assert( static_cast<int>( Key::Z ) - static_cast<int>( Key::A ) == SDL_SCANCODE_Z - SDL_SCANCODE_A );
-static_assert( static_cast<int>( Key::Num9 ) - static_cast<int>( Key::Num1 ) == SDL_SCANCODE_9 - SDL_SCANCODE_1 );
-static_assert( static_cast<int>( Key::F12 ) - static_cast<int>( Key::F1 ) == SDL_SCANCODE_F12 - SDL_SCANCODE_F1 );
-static_assert( static_cast<int>( Key::Keypad9 ) - static_cast<int>( Key::Keypad1 ) == SDL_SCANCODE_KP_9 - SDL_SCANCODE_KP_1 );
-
-// Returns the Skye key for an SDL scancode, or Key::Unknown if Skye has none.
-[[nodiscard]] Key KeyFromScancode( SDL_Scancode scancode ) {
-  if ( scancode >= SDL_SCANCODE_A && scancode <= SDL_SCANCODE_Z )
-    return Offset( Key::A, scancode - SDL_SCANCODE_A );
-  if ( scancode >= SDL_SCANCODE_1 && scancode <= SDL_SCANCODE_9 )
-    return Offset( Key::Num1, scancode - SDL_SCANCODE_1 );
-  if ( scancode >= SDL_SCANCODE_F1 && scancode <= SDL_SCANCODE_F12 )
-    return Offset( Key::F1, scancode - SDL_SCANCODE_F1 );
-  if ( scancode >= SDL_SCANCODE_KP_1 && scancode <= SDL_SCANCODE_KP_9 )
-    return Offset( Key::Keypad1, scancode - SDL_SCANCODE_KP_1 );
-
-  switch ( scancode ) {
-    case SDL_SCANCODE_0:
-      return Key::Num0;
-    case SDL_SCANCODE_UP:
-      return Key::Up;
-    case SDL_SCANCODE_DOWN:
-      return Key::Down;
-    case SDL_SCANCODE_LEFT:
-      return Key::Left;
-    case SDL_SCANCODE_RIGHT:
-      return Key::Right;
-    case SDL_SCANCODE_SPACE:
-      return Key::Space;
-    case SDL_SCANCODE_RETURN:
-      return Key::Enter;
-    case SDL_SCANCODE_ESCAPE:
-      return Key::Escape;
-    case SDL_SCANCODE_TAB:
-      return Key::Tab;
-    case SDL_SCANCODE_BACKSPACE:
-      return Key::Backspace;
-    case SDL_SCANCODE_DELETE:
-      return Key::Delete;
-    case SDL_SCANCODE_INSERT:
-      return Key::Insert;
-    case SDL_SCANCODE_HOME:
-      return Key::Home;
-    case SDL_SCANCODE_END:
-      return Key::End;
-    case SDL_SCANCODE_PAGEUP:
-      return Key::PageUp;
-    case SDL_SCANCODE_PAGEDOWN:
-      return Key::PageDown;
-    case SDL_SCANCODE_CAPSLOCK:
-      return Key::CapsLock;
-    case SDL_SCANCODE_LSHIFT:
-      return Key::LeftShift;
-    case SDL_SCANCODE_RSHIFT:
-      return Key::RightShift;
-    case SDL_SCANCODE_LCTRL:
-      return Key::LeftCtrl;
-    case SDL_SCANCODE_RCTRL:
-      return Key::RightCtrl;
-    case SDL_SCANCODE_LALT:
-      return Key::LeftAlt;
-    case SDL_SCANCODE_RALT:
-      return Key::RightAlt;
-    case SDL_SCANCODE_LGUI:
-      return Key::LeftSuper;
-    case SDL_SCANCODE_RGUI:
-      return Key::RightSuper;
-    case SDL_SCANCODE_MINUS:
-      return Key::Minus;
-    case SDL_SCANCODE_EQUALS:
-      return Key::Equals;
-    case SDL_SCANCODE_LEFTBRACKET:
-      return Key::LeftBracket;
-    case SDL_SCANCODE_RIGHTBRACKET:
-      return Key::RightBracket;
-    case SDL_SCANCODE_BACKSLASH:
-      return Key::Backslash;
-    case SDL_SCANCODE_SEMICOLON:
-      return Key::Semicolon;
-    case SDL_SCANCODE_APOSTROPHE:
-      return Key::Apostrophe;
-    case SDL_SCANCODE_GRAVE:
-      return Key::Grave;
-    case SDL_SCANCODE_COMMA:
-      return Key::Comma;
-    case SDL_SCANCODE_PERIOD:
-      return Key::Period;
-    case SDL_SCANCODE_SLASH:
-      return Key::Slash;
-    case SDL_SCANCODE_KP_0:
-      return Key::Keypad0;
-    case SDL_SCANCODE_KP_PLUS:
-      return Key::KeypadPlus;
-    case SDL_SCANCODE_KP_MINUS:
-      return Key::KeypadMinus;
-    case SDL_SCANCODE_KP_MULTIPLY:
-      return Key::KeypadMultiply;
-    case SDL_SCANCODE_KP_DIVIDE:
-      return Key::KeypadDivide;
-    case SDL_SCANCODE_KP_PERIOD:
-      return Key::KeypadPeriod;
-    case SDL_SCANCODE_KP_ENTER:
-      return Key::KeypadEnter;
-    default:
-      return Key::Unknown;
-  }
-}
-
-// Returns the Skye button for an SDL button index, or nothing if Skye has none.
-[[nodiscard]] std::optional<MouseButton> ButtonFromSDL( Uint8 button ) {
-  switch ( button ) {
-    case SDL_BUTTON_LEFT:
-      return MouseButton::Left;
-    case SDL_BUTTON_RIGHT:
-      return MouseButton::Right;
-    case SDL_BUTTON_MIDDLE:
-      return MouseButton::Middle;
-    case SDL_BUTTON_X1:
-      return MouseButton::X1;
-    case SDL_BUTTON_X2:
-      return MouseButton::X2;
-    default:
-      return std::nullopt;
-  }
-}
-
-}
 
 SDLInputService::SDLInputService( SDL_Window * window )
   : window_{ window } {}
@@ -151,7 +19,7 @@ bool SDLInputService::ProcessEvent( const SDL_Event & event ) {
     case SDL_EVENT_KEY_UP: {
       if ( event.key.repeat ) return true;
 
-      const Key key = KeyFromScancode( event.key.scancode );
+      const Key key = KeyFromSDLScancode( event.key.scancode );
       if ( key == Key::Unknown ) return true;
 
       pending_.events.push_back( RawInputEvent{
@@ -166,7 +34,7 @@ bool SDLInputService::ProcessEvent( const SDL_Event & event ) {
     case SDL_EVENT_MOUSE_BUTTON_UP: {
       mousePosition_ = Vec2{ event.button.x, event.button.y };
 
-      const std::optional<MouseButton> button = ButtonFromSDL( event.button.button );
+      const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
       if ( !button ) return true;
 
       pending_.events.push_back( RawInputEvent{
@@ -204,6 +72,32 @@ bool SDLInputService::ProcessEvent( const SDL_Event & event ) {
 void SDLInputService::TakeFrame( InputFrame & out ) {
   out.Clear();
   std::swap( out, pending_ );
+  out.timestamp = SDL_GetTicksNS();
+}
+
+void SDLInputService::TrackForPolling( Key key ) {
+  keysTracked_[IndexOf( key )] = true;
+}
+
+void SDLInputService::TrackForPolling( MouseButton button ) {
+  buttonsTracked_[IndexOf( button )] = true;
+}
+
+bool SDLInputService::IsDown( Key key ) const {
+  const size_t index = IndexOf( key );
+  if ( !keysTracked_[index] )
+    util::Fail( "Key {} was not registered for polling.", index );
+
+  const bool * keyboard = SDL_GetKeyboardState( nullptr );
+  return keyboard != nullptr && keyboard[SDLScancodeFromKey( key )];
+}
+
+bool SDLInputService::IsDown( MouseButton button ) const {
+  const size_t index = IndexOf( button );
+  if ( !buttonsTracked_[index] )
+    util::Fail( "Mouse button {} was not registered for polling.", index );
+
+  return ( SDL_GetMouseState( nullptr, nullptr ) & SDL_BUTTON_MASK( SDLButtonFromMouseButton( button ) ) ) != 0;
 }
 
 Vec2 SDLInputService::MousePosition() const {
@@ -250,6 +144,22 @@ void SDLInputService::StopTextInput() {
 
 bool SDLInputService::IsTextInputActive() const {
   return textInputActive_;
+}
+
+size_t SDLInputService::IndexOf( Key key ) {
+  const auto index = static_cast<size_t>( key );
+  if ( key == Key::Unknown || index >= KEY_COUNT )
+    util::Fail( "Key {} is not a valid key.", index );
+
+  return index;
+}
+
+size_t SDLInputService::IndexOf( MouseButton button ) {
+  const auto index = static_cast<size_t>( button );
+  if ( index >= MOUSE_BUTTON_COUNT )
+    util::Fail( "Mouse button {} is not a valid button.", index );
+
+  return index;
 }
 
 }

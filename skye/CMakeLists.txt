@@ -24,6 +24,7 @@ endif ()
 # SDL 3 backends for Skye's platform interfaces. The headers do not include SDL, but code that
 # feeds SDL events in (the application's event loop) includes and links SDL itself.
 add_library(skye_sdl STATIC
+  sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
 )
 add_library(skye::sdl ALIAS skye_sdl)

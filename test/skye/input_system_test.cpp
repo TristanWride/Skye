@@ -219,35 +219,162 @@ TEST_F( InputSystemTest, UnmappedKeysSendNothing ) {
   EXPECT_TRUE( log.empty() );
 }
 
-TEST_F( InputSystemTest, IsDownTracksKeysAndButtons ) {
+TEST_F( InputSystemTest, IsDownPollsTheService ) {
+  input.TrackForPolling( Key::W );
+  input.TrackForPolling( MouseButton::X2 );
+  EXPECT_TRUE( input.IsTracked( Key::W ) );
+  EXPECT_TRUE( service.IsTracked( Key::W ) );
+  EXPECT_TRUE( service.IsTracked( MouseButton::X2 ) );
   EXPECT_FALSE( input.IsDown( Key::W ) );
+
+  // The answer comes straight from the service, without waiting for Update().
   service.Press( Key::W );
   service.PressButton( MouseButton::X2 );
-  input.Update();
   EXPECT_TRUE( input.IsDown( Key::W ) );
   EXPECT_TRUE( input.IsDown( MouseButton::X2 ) );
-  EXPECT_FALSE( input.IsDown( MouseButton::Left ) );
 
   service.Release( Key::W );
-  input.Update();
   EXPECT_FALSE( input.IsDown( Key::W ) );
-  EXPECT_THROW( std::ignore = input.IsDown( Key::Unknown ), Failure );
+  EXPECT_TRUE( input.IsDown( MouseButton::X2 ) );
 }
 
-TEST_F( InputSystemTest, IsDownDuringDispatchReflectsTheCurrentRawEvent ) {
+TEST_F( InputSystemTest, IsDownNeedsRegistration ) {
+  EXPECT_FALSE( input.IsTracked( Key::W ) );
+  EXPECT_THROW( std::ignore = input.IsDown( Key::W ), Failure );
+  EXPECT_THROW( std::ignore = input.IsDown( MouseButton::Left ), Failure );
+  EXPECT_THROW( std::ignore = input.IsDown( Key::Unknown ), Failure );
+  EXPECT_THROW( input.TrackForPolling( Key::Unknown ), Failure );
+  EXPECT_THROW( input.TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
+
+  // Actions come from events, so mapping them registers nothing.
+  const InputID jump = input.NewAction();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  EXPECT_FALSE( input.IsTracked( Key::Space ) );
+  EXPECT_FALSE( service.IsTracked( Key::Space ) );
+
+  // States are polled, so mapping them registers their keys and buttons.
+  const InputID move = input.NewState();
+  input.MapState( Key::D, move, 1.0f );
+  input.MapState( MouseButton::Left, move, 1.0f );
+  EXPECT_TRUE( input.IsTracked( Key::D ) );
+  EXPECT_TRUE( input.IsTracked( MouseButton::Left ) );
+  EXPECT_TRUE( service.IsTracked( Key::D ) );
+  EXPECT_TRUE( service.IsTracked( MouseButton::Left ) );
+  EXPECT_FALSE( input.IsDown( Key::D ) );
+}
+
+TEST_F( InputSystemTest, IsDownDuringDispatchReflectsTheServiceNotTheRawEvent ) {
   const InputID jump = input.NewAction();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
+  input.TrackForPolling( Key::Space );
   auto seen   = std::vector<bool>{};
   std::ignore = Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     seen.push_back( system.IsDown( Key::Space ) );
     return CONTINUE;
   } );
 
+  // Tapped within one frame: by the time the events are delivered the key is already up.
   service.Press( Key::Space );
   service.Release( Key::Space );
   input.Update();
-  EXPECT_EQ( seen, ( std::vector<bool>{ true, false } ) );
+  EXPECT_EQ( seen, ( std::vector<bool>{ false, false } ) );
+}
+
+// Action polling
+
+TEST_F( InputSystemTest, WasPressedAndWasReleasedLastForOneUpdate ) {
+  const InputID jump = input.NewAction();
+  const InputID land = input.NewAction();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::Space, Trigger::Released, land );
+  EXPECT_FALSE( input.WasPressed( jump ) );
+
+  service.Press( Key::Space );
+  input.Update();
+  EXPECT_TRUE( input.WasPressed( jump ) );
+  EXPECT_FALSE( input.WasReleased( jump ) ); // Only the trigger the action fired with.
+  EXPECT_FALSE( input.WasPressed( land ) );
+
+  input.Update(); // Still held, but the press was last frame.
+  EXPECT_FALSE( input.WasPressed( jump ) );
+
+  service.Release( Key::Space );
+  input.Update();
+  EXPECT_TRUE( input.WasReleased( land ) );
+  EXPECT_FALSE( input.WasPressed( jump ) );
+
+  input.Update();
+  EXPECT_FALSE( input.WasReleased( land ) );
+}
+
+TEST_F( InputSystemTest, WasPressedSeesEveryPressInTheFrame ) {
+  const InputID jump = input.NewAction();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::Space, Trigger::Released, jump );
+
+  // Pressed and released twice within one frame: both triggers fired, even though the key ends up.
+  service.Press( Key::Space );
+  service.Release( Key::Space );
+  service.Press( Key::Space );
+  service.Release( Key::Space );
+  input.Update();
+  EXPECT_TRUE( input.WasPressed( jump ) );
+  EXPECT_TRUE( input.WasReleased( jump ) );
+
+  input.Update();
+  EXPECT_FALSE( input.WasPressed( jump ) );
+  EXPECT_FALSE( input.WasReleased( jump ) );
+}
+
+TEST_F( InputSystemTest, WasPressedNeedsNoSubscriberAndIgnoresConsumption ) {
+  const InputID jump = input.NewAction();
+  const InputID kick = input.NewAction();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::K, Trigger::Pressed, kick );
+  std::ignore = Spawn( input.CreateLayer(), { kick }, CONSUME );
+
+  service.Press( Key::Space );
+  service.Press( Key::K );
+  input.Update();
+  EXPECT_TRUE( input.WasPressed( jump ) );
+  EXPECT_TRUE( input.WasPressed( kick ) );
+}
+
+TEST_F( InputSystemTest, WasPressedDuringDispatchCoversTheFrameSoFar ) {
+  const InputID first  = input.NewAction();
+  const InputID second = input.NewAction();
+  input.MapAction( Key::A, Trigger::Pressed, first );
+  input.MapAction( Key::B, Trigger::Pressed, second );
+  auto seen   = std::vector<std::pair<bool, bool>>{};
+  std::ignore = Spawn( input.CreateLayer(), { first, second }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+    seen.emplace_back( system.WasPressed( first ), system.WasPressed( second ) );
+    return CONTINUE;
+  } );
+
+  service.Press( Key::A );
+  service.Press( Key::B );
+  input.Update();
+  EXPECT_EQ( seen, ( std::vector<std::pair<bool, bool>>{ { true, false }, { true, true } } ) );
+}
+
+TEST_F( InputSystemTest, KeyRepeatsDoNotCountAsPresses ) {
+  const InputID jump = input.NewAction();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  service.Press( Key::Space );
+  input.Update();
+
+  service.Press( Key::Space ); // Repeat of a held key.
+  input.Update();
+  EXPECT_FALSE( input.WasPressed( jump ) );
+}
+
+TEST_F( InputSystemTest, ActionPollingRejectsNonActions ) {
+  const InputID move = input.NewState();
+  EXPECT_THROW( std::ignore = input.WasPressed( move ), Failure );
+  EXPECT_THROW( std::ignore = input.WasReleased( move ), Failure );
+  EXPECT_THROW( std::ignore = input.WasPressed( 999 ), Failure );
+  EXPECT_THROW( std::ignore = input.WasReleased( 0 ), Failure );
 }
 
 // States
@@ -260,12 +387,18 @@ TEST_F( InputSystemTest, StatesSumHeldValues ) {
   EXPECT_EQ( input.State( move ), 0.0f );
 
   service.Press( Key::D );
+  input.Update();
+  EXPECT_EQ( input.State( move ), 1.0f );
   service.Press( Key::A );
+  input.Update();
+  EXPECT_EQ( input.State( move ), 0.0f );
   service.Release( Key::D );
+  input.Update();
+  EXPECT_EQ( input.State( move ), -1.0f );
   service.Release( Key::A );
   input.Update();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, 0.0f } } ) );
   EXPECT_EQ( input.State( move ), 0.0f );
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StatesClampAndSendChangedOnlyWhenTheValueChanges ) {
@@ -275,12 +408,13 @@ TEST_F( InputSystemTest, StatesClampAndSendChangedOnlyWhenTheValueChanges ) {
   input.MapState( Key::Right, move, 1.0f );
 
   service.Press( Key::D );
-  service.Press( Key::Right ); // 2 clamps to 1: unchanged.
+  service.Press( Key::Right ); // 2 clamps to 1.
   input.Update();
   EXPECT_EQ( input.State( move ), 1.0f );
 
-  service.Release( Key::D ); // Still 1 from Right.
+  service.Release( Key::D ); // Still 1 from Right: no Changed.
   input.Update();
+  input.Update(); // Nothing new: no Changed.
   service.Release( Key::Right );
   input.Update();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
@@ -294,7 +428,9 @@ TEST_F( InputSystemTest, StatesStartAtTheirDefault ) {
   EXPECT_EQ( input.State( zoom ), 0.5f );
   EXPECT_EQ( input.State( low ), 0.0f ); // The default is clamped too.
 
+  input.Update(); // Nothing held: the default stands, without a Changed.
   service.PressButton( MouseButton::Right );
+  input.Update();
   service.ReleaseButton( MouseButton::Right );
   input.Update();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { zoom, Trigger::Changed, 1.5f }, { zoom, Trigger::Changed, 0.5f } } ) );
@@ -309,31 +445,81 @@ TEST_F( InputSystemTest, RemappingAKeyReplacesItsValue ) {
   EXPECT_EQ( input.State( move ), 3.0f );
 }
 
-TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateWithoutAnEvent ) {
+TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateAtTheNextUpdate ) {
   const InputID  move   = input.NewState();
   const EntityID entity = Spawn( input.CreateLayer(), { move } );
   service.Press( Key::D );
   input.Update();
 
   input.MapState( Key::D, move, 1.0f );
+  EXPECT_EQ( input.State( move ), 0.0f );
+  input.Update();
   EXPECT_EQ( input.State( move ), 1.0f );
-  EXPECT_TRUE( log.empty() );
 
   service.Release( Key::D );
   input.Update();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
 
-TEST_F( InputSystemTest, ActionsComeBeforeStatesForOneRawEvent ) {
+TEST_F( InputSystemTest, StatesChangeAtMostOncePerUpdate ) {
   const InputID  move   = input.NewState();
+  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  input.MapState( Key::D, move, 1.0f );
+
+  // A tap between two updates is invisible to polling.
+  service.Press( Key::D );
+  service.Release( Key::D );
+  input.Update();
+  EXPECT_TRUE( log.empty() );
+
+  // However often the key moves, the state reports where it ends up, once.
+  service.Press( Key::D );
+  service.Release( Key::D );
+  service.Press( Key::D );
+  input.Update();
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+}
+
+TEST_F( InputSystemTest, StateChangesComeAfterTheFramesActionsInCreationOrder ) {
+  const InputID  first  = input.NewState();
+  const InputID  second = input.NewState();
   const InputID  step   = input.NewAction();
-  const EntityID entity = Spawn( input.CreateLayer(), { move, step } );
+  const InputID  jump   = input.NewAction();
+  const EntityID entity = Spawn( input.CreateLayer(), { first, second, step, jump } );
+  input.MapState( Key::W, second, 1.0f );
+  input.MapState( Key::Up, first, 1.0f );
+  input.MapAction( Key::W, Trigger::Pressed, step );
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+
+  service.SetTime( 77 );
+  service.Press( Key::W, 10 );
+  service.Press( Key::Space, 20 );
+  service.Press( Key::Up, 30 );
+  input.Update();
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
+
+  // Actions keep their raw event's time; state changes carry the frame's.
+  ASSERT_EQ( log.size(), 4 );
+  EXPECT_EQ( log[0].event.timestamp, 10 );
+  EXPECT_EQ( log[1].event.timestamp, 20 );
+  EXPECT_EQ( log[2].event.timestamp, 77 );
+  EXPECT_EQ( log[3].event.timestamp, 77 );
+}
+
+TEST_F( InputSystemTest, ActionHandlersSeeThisFramesStates ) {
+  const InputID move = input.NewState();
+  const InputID step = input.NewAction();
   input.MapState( Key::W, move, 1.0f );
   input.MapAction( Key::W, Trigger::Pressed, step );
+  auto seen   = std::vector<float>{};
+  std::ignore = Spawn( input.CreateLayer(), { step }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+    seen.push_back( system.State( move ) );
+    return CONTINUE;
+  } );
 
   service.Press( Key::W );
   input.Update();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( seen, ( std::vector<float>{ 1.0f } ) );
 }
 
 TEST_F( InputSystemTest, MisuseFails ) {
@@ -687,10 +873,14 @@ TEST_F( InputSystemTest, MappingDuringDispatchAppliesAfterTheEvent ) {
     return CONTINUE;
   } );
 
-  // The new mappings are in place for the next raw event in the same frame.
+  // The action mapping is in place for the next raw event in the same frame. States were polled before any event
+  // went out, so the state mapping shows from the next Update().
   service.Press( Key::Space );
   service.Press( Key::Enter );
   service.Press( Key::D );
+  input.Update();
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
+
   input.Update();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
 }
@@ -867,8 +1057,12 @@ TEST_F( InputSystemTest, AHandlerCanDestroyItsOwnEntity ) {
   input.AddComponent( top, self, std::make_unique<SelfDestroyingComponent>( registry, deleted ), { jump, move } );
   const EntityID below = Spawn( bottom, { jump, move } );
 
-  // Space produces two events: the self-destroying component gets the first and consumes it, but not the second.
-  Tap( Key::Space );
+  // Pressing Space produces an action and then a state change: the self-destroying component gets the first and
+  // consumes it, but not the second.
+  service.Press( Key::Space );
+  input.Update();
+  service.Release( Key::Space );
+  input.Update();
   EXPECT_TRUE( deleted );
   EXPECT_FALSE( registry.IsAlive( self ) );
   EXPECT_EQ( EventsOf( below ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );

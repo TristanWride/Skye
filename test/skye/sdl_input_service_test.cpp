@@ -1,6 +1,9 @@
 #include "skye/Entity.hpp"
+#include "skye/EntityID.hpp"
+#include "skye/Util.hpp"
 #include "skye/Vec2.hpp"
 #include "skye/input/InputCodes.hpp"
+#include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/sdl/SDLInputService.hpp"
@@ -10,6 +13,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -219,20 +223,56 @@ TEST( SDLInputServiceTest, RecordsCursorModeAndTextInputWithoutAWindow ) {
   EXPECT_FALSE( service.IsTextInputActive() );
 }
 
-TEST( SDLInputServiceTest, DrivesAnInputSystem ) {
+// Counts the events it receives.
+class CountingComponent final : public skye::input::InputComponent {
+private:
+  int & count_;
+
+public:
+  explicit CountingComponent( int & count )
+    : count_{ count } {}
+
+  skye::input::InputHandlerResult OnInputEvent( skye::EntityID, const skye::input::InputEvent &, skye::input::InputSystem & ) override {
+    ++count_;
+    return skye::input::InputHandlerResult::Continue;
+  }
+};
+
+TEST( SDLInputServiceTest, DrivesAnInputSystemsActions ) {
+  // States and IsDown() poll SDL's device state, which needs SDL's video subsystem, so only actions are driven here.
   auto       registry = skye::EntityRegistry{};
   auto       service  = SDLInputService{ nullptr };
   auto       input    = skye::input::InputSystem{ registry, service };
-  const auto move     = input.NewState();
-  input.MapState( Key::D, move, 1.0f );
+  const auto jump     = input.NewAction();
+  auto       count    = 0;
+  input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
+  input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<CountingComponent>( count ), { jump } );
 
-  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_D, true ) );
-  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_D, true, 0, true ) );
+  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_SPACE, true ) );
+  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 0, true ) );
   input.Update();
-  EXPECT_EQ( input.State( move ), 1.0f );
-  EXPECT_TRUE( input.IsDown( Key::D ) );
+  EXPECT_EQ( count, 1 );
+  EXPECT_TRUE( input.WasPressed( jump ) );
+}
 
-  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_D, false ) );
-  input.Update();
-  EXPECT_EQ( input.State( move ), 0.0f );
+// Reading SDL's keyboard and mouse state needs SDL's video subsystem and real device events, so only the
+// registration checks, which fail before SDL is asked, are tested here.
+TEST( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
+  auto service = SDLInputService{ nullptr };
+  EXPECT_THROW( std::ignore = service.IsDown( Key::W ), skye::util::Failure );
+  EXPECT_THROW( std::ignore = service.IsDown( MouseButton::Left ), skye::util::Failure );
+  EXPECT_THROW( service.TrackForPolling( Key::Unknown ), skye::util::Failure );
+  EXPECT_THROW( service.TrackForPolling( Key::Count ), skye::util::Failure );
+  EXPECT_THROW( service.TrackForPolling( static_cast<MouseButton>( 9 ) ), skye::util::Failure );
+
+  service.TrackForPolling( Key::W );
+  EXPECT_THROW( std::ignore = service.IsDown( Key::S ), skye::util::Failure );
+}
+
+TEST( SDLInputServiceTest, StampsFramesWithSDLTime ) {
+  auto           service = SDLInputService{ nullptr };
+  const uint64_t before  = SDL_GetTicksNS();
+  const auto     frame   = Take( service );
+  EXPECT_GE( frame.timestamp, before );
+  EXPECT_LE( frame.timestamp, SDL_GetTicksNS() );
 }

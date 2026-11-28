@@ -1,9 +1,12 @@
+#include "skye/Util.hpp"
 #include "skye/Vec2.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/testing/MockInputService.hpp"
 
 #include <gtest/gtest.h>
+
+#include <tuple>
 
 namespace {
 
@@ -109,4 +112,68 @@ TEST( MockInputServiceTest, RecordsCursorModeAndTextInput ) {
 
   mock.StopTextInput();
   EXPECT_FALSE( mock.IsTextInputActive() );
+}
+
+TEST( MockInputServiceTest, PollsOnlyTrackedInputs ) {
+  auto mock = MockInputService{};
+  EXPECT_FALSE( mock.IsTracked( Key::W ) );
+  EXPECT_THROW( std::ignore = mock.IsDown( Key::W ), skye::util::Failure );
+  EXPECT_THROW( std::ignore = mock.IsDown( MouseButton::Left ), skye::util::Failure );
+
+  mock.TrackForPolling( Key::W );
+  mock.TrackForPolling( Key::W ); // Registering twice does nothing.
+  mock.TrackForPolling( MouseButton::Left );
+  EXPECT_TRUE( mock.IsTracked( Key::W ) );
+  EXPECT_TRUE( mock.IsTracked( MouseButton::Left ) );
+  EXPECT_FALSE( mock.IsTracked( Key::S ) );
+  EXPECT_FALSE( mock.IsDown( Key::W ) );
+  EXPECT_FALSE( mock.IsDown( MouseButton::Left ) );
+  EXPECT_THROW( std::ignore = mock.IsDown( Key::S ), skye::util::Failure );
+}
+
+TEST( MockInputServiceTest, TracksHeldState ) {
+  auto mock = MockInputService{};
+  mock.TrackForPolling( Key::W );
+  mock.TrackForPolling( MouseButton::Right );
+
+  mock.Press( Key::W );
+  mock.PressButton( MouseButton::Right );
+  EXPECT_TRUE( mock.IsDown( Key::W ) );
+  EXPECT_TRUE( mock.IsDown( MouseButton::Right ) );
+
+  mock.Release( Key::W );
+  mock.ReleaseButton( MouseButton::Right );
+  EXPECT_FALSE( mock.IsDown( Key::W ) );
+  EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
+}
+
+TEST( MockInputServiceTest, UntrackedPressesStillProduceEvents ) {
+  auto mock  = MockInputService{};
+  auto frame = InputFrame{};
+  mock.Press( Key::Q );
+  mock.TakeFrame( frame );
+  ASSERT_EQ( frame.events.size(), 1 );
+  EXPECT_EQ( frame.events[0].key, Key::Q );
+
+  // Like a device, the mock knows a key is held even if it was pressed before being registered.
+  mock.TrackForPolling( Key::Q );
+  EXPECT_TRUE( mock.IsDown( Key::Q ) );
+}
+
+TEST( MockInputServiceTest, TrackingInvalidCodesFails ) {
+  auto mock = MockInputService{};
+  EXPECT_THROW( mock.TrackForPolling( Key::Unknown ), skye::util::Failure );
+  EXPECT_THROW( mock.TrackForPolling( Key::Count ), skye::util::Failure );
+  EXPECT_THROW( mock.TrackForPolling( static_cast<MouseButton>( 9 ) ), skye::util::Failure );
+}
+
+TEST( MockInputServiceTest, StampsFramesWithTheSetTime ) {
+  auto mock  = MockInputService{};
+  auto frame = InputFrame{};
+  mock.TakeFrame( frame );
+  EXPECT_EQ( frame.timestamp, 0 );
+
+  mock.SetTime( 500 );
+  mock.TakeFrame( frame );
+  EXPECT_EQ( frame.timestamp, 500 );
 }

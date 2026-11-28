@@ -42,6 +42,7 @@ InputID InputSystem::NewState( float defaultValue, float min, float max ) {
     .max          = max,
     .value        = std::clamp( defaultValue, min, max ),
   };
+  states_.push_back( state );
   return state;
 }
 
@@ -63,6 +64,18 @@ void InputSystem::MapState( MouseButton button, InputID state, float value ) {
 
 float InputSystem::State( InputID state ) const {
   return InputOf( state, InputKind::State ).value;
+}
+
+bool InputSystem::WasPressed( InputID action ) const {
+  // Checked first, so a wrong ID fails even before the first Update().
+  const uint64_t firedOn = InputOf( action, InputKind::Action ).pressedOnUpdate;
+  return updates_ != 0 && firedOn == updates_;
+}
+
+bool InputSystem::WasReleased( InputID action ) const {
+  // Checked first, so a wrong ID fails even before the first Update().
+  const uint64_t firedOn = InputOf( action, InputKind::Action ).releasedOnUpdate;
+  return updates_ != 0 && firedOn == updates_;
 }
 
 InputLayerID InputSystem::CreateLayer() {
@@ -182,17 +195,51 @@ void InputSystem::Update() {
   // Calls left over from a dispatch that a handler aborted by throwing.
   ApplyDeferred();
 
+  // Numbering updates resets WasPressed() and WasReleased() without visiting every action.
+  ++updates_;
+
   service_.TakeFrame( frame_ );
+
+  // States are polled before any event goes out, so every handler this frame sees this frame's values. Their Changed
+  // events wait until the actions, which carry the frame's finer-grained ordering, have been delivered.
+  stateEvents_.clear();
+  for ( const InputID state : states_ ) {
+    const float before = inputs_[state].value;
+    const float after  = RecomputeState( state );
+    if ( after != before )
+      stateEvents_.push_back( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = frame_.timestamp } );
+  }
+
   for ( const RawInputEvent & raw : frame_.events )
     ProcessRawEvent( raw );
+
+  // Handlers cannot change stateEvents_: Update() is not re-entrant.
+  for ( const InputEvent & event : stateEvents_ )
+    Dispatch( event );
+}
+
+void InputSystem::TrackForPolling( Key key ) {
+  TrackSource( SourceOf( key ) );
+}
+
+void InputSystem::TrackForPolling( MouseButton button ) {
+  TrackSource( SourceOf( button ) );
+}
+
+bool InputSystem::IsTracked( Key key ) const {
+  return tracked_[SourceOf( key )];
+}
+
+bool InputSystem::IsTracked( MouseButton button ) const {
+  return tracked_[SourceOf( button )];
 }
 
 bool InputSystem::IsDown( Key key ) const {
-  return down_[SourceOf( key )];
+  return PollSource( SourceOf( key ) );
 }
 
 bool InputSystem::IsDown( MouseButton button ) const {
-  return down_[SourceOf( button )];
+  return PollSource( SourceOf( button ) );
 }
 
 Vec2 InputSystem::MousePosition() const {
@@ -297,7 +344,7 @@ void InputSystem::MapStateTo( size_t source, InputID state, float value ) {
 }
 
 void InputSystem::ApplyMapAction( size_t source, Trigger trigger, InputID action ) {
-  std::vector<ActionBinding> & actions = bindings_[source].actions;
+  std::vector<ActionBinding> & actions = actionBindings_[source];
   const bool                   mapped  = std::ranges::any_of( actions, [&]( const ActionBinding & binding ) {
     return binding.action == action && binding.trigger == trigger;
   } );
@@ -313,19 +360,38 @@ void InputSystem::ApplyMapState( size_t source, InputID state, float value ) {
   else
     sources.push_back( StateSource{ .source = source, .value = value } );
 
-  std::vector<InputID> & states = bindings_[source].states;
-  if ( !std::ranges::contains( states, state ) )
-    states.push_back( state );
+  TrackSource( source );
+}
 
-  std::ignore = RecomputeState( state );
+void InputSystem::TrackSource( size_t source ) {
+  if ( tracked_[source] ) return;
+
+  if ( source < KEY_COUNT )
+    service_.TrackForPolling( static_cast<Key>( source ) );
+  else
+    service_.TrackForPolling( static_cast<MouseButton>( source - KEY_COUNT ) );
+  tracked_[source] = true;
+}
+
+bool InputSystem::PollSource( size_t source ) const {
+  if ( !tracked_[source] ) {
+    if ( source < KEY_COUNT )
+      util::Fail( "Key {} is not registered for polling: map it to a state or call TrackForPolling() first.", source );
+    else
+      util::Fail( "Mouse button {} is not registered for polling: map it to a state or call TrackForPolling() first.", source - KEY_COUNT );
+  }
+
+  if ( source < KEY_COUNT )
+    return service_.IsDown( static_cast<Key>( source ) );
+  return service_.IsDown( static_cast<MouseButton>( source - KEY_COUNT ) );
 }
 
 float InputSystem::RecomputeState( InputID state ) {
-  // Summed afresh from the held sources each time, so repeated presses and releases cannot drift the value.
+  // Summed afresh from the held sources each time, so floating-point error cannot build up across frames.
   Input & data = inputs_[state];
   float   sum  = data.defaultValue;
   for ( const StateSource & source : data.sources )
-    if ( down_[source.source] )
+    if ( PollSource( source.source ) )
       sum += source.value;
 
   data.value = std::clamp( sum, data.min, data.max );
@@ -421,20 +487,17 @@ void InputSystem::ProcessRawEvent( const RawInputEvent & raw ) {
   }
 
   // A press of a held key is a repeat, and a release of a key that is not held was pressed before we started.
-  if ( down_[source] == down ) return;
-  down_[source] = down;
+  if ( heldByEvents_[source] == down ) return;
+  heldByEvents_[source] = down;
 
   events_.clear();
   const Trigger trigger = down ? Trigger::Pressed : Trigger::Released;
-  for ( const ActionBinding & binding : bindings_[source].actions )
-    if ( binding.trigger == trigger )
-      events_.push_back( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .timestamp = raw.timestamp } );
+  for ( const ActionBinding & binding : actionBindings_[source] ) {
+    if ( binding.trigger != trigger ) continue;
 
-  for ( const InputID state : bindings_[source].states ) {
-    const float before = inputs_[state].value;
-    const float after  = RecomputeState( state );
-    if ( after != before )
-      events_.push_back( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = raw.timestamp } );
+    Input & action                                              = inputs_[binding.action];
+    ( down ? action.pressedOnUpdate : action.releasedOnUpdate ) = updates_;
+    events_.push_back( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .timestamp = raw.timestamp } );
   }
 
   // Handlers cannot change events_: Update() is not re-entrant and mapping changes are deferred.
