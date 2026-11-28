@@ -195,20 +195,6 @@ void MockWindowManager::Raise( WindowID window ) {
     Focus( state );
 }
 
-MockWindowManager::MockWindow & MockWindowManager::Get( WindowID window ) {
-  if ( !ids_.IsAlive( window ) )
-    util::Fail( "Window ID {} does not name an open window.", window );
-
-  return windows_[ids_.IndexOf( window )];
-}
-
-const MockWindowManager::MockWindow & MockWindowManager::Get( WindowID window ) const {
-  if ( !ids_.IsAlive( window ) )
-    util::Fail( "Window ID {} does not name an open window.", window );
-
-  return windows_[ids_.IndexOf( window )];
-}
-
 void MockWindowManager::Focus( MockWindow & window ) {
   for ( MockWindow & other : windows_ )
     other.focused = false;

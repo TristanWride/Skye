@@ -5,6 +5,7 @@
 #include "skye/EntityID.hpp"
 #include "skye/IDAllocator.hpp"
 #include "skye/SparseSet.hpp"
+#include "skye/Util.hpp"
 
 #include <cstddef>
 #include <cstdint>
@@ -145,11 +146,15 @@ private:
   // Records a component by type ID. Fails as AddComponent<T>() does.
   void AddComponent( ComponentTypeID type, EntityID entityID, ComponentID componentID );
 
-  // Returns a registered type's set. Fails if the type is not registered.
-  [[nodiscard]] SparseSet & SetOf( ComponentTypeID type );
+  // Returns a registered type's set, as a const reference on a const registry. Fails if the type is not registered.
+  template <class Self>
+  [[nodiscard]] auto & SetOf( this Self & self, ComponentTypeID type ) {
+    if ( !self.IsComponentTypeRegistered( type ) )
+      util::Fail( "Component type {:d} is not registered.", type );
 
-  // Returns a registered type's set. Fails if the type is not registered.
-  [[nodiscard]] const SparseSet & SetOf( ComponentTypeID type ) const;
+    // unique_ptr does not pass const on to the ComponentType, so forward_like adds it back for a const registry.
+    return std::forward_like<Self &>( self.componentTypes_[type]->set );
+  }
 };
 
 }

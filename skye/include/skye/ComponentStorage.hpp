@@ -182,31 +182,24 @@ public:
     return componentIDs_.IsAlive( componentID );
   }
 
-  // Returns the component with this ComponentID. Fails if the ID is stale or unknown.
-  [[nodiscard]] T & Get( ComponentID componentID ) {
-    return const_cast<T &>( std::as_const( *this ).Get( componentID ) );
-  }
-
-  // Returns the component with this ComponentID. Fails if the ID is stale or unknown.
-  [[nodiscard]] const T & Get( ComponentID componentID ) const {
-    if ( !IsAlive( componentID ) )
+  // Returns the component with this ComponentID, as a const reference on a const storage. Fails if the ID is stale or
+  // unknown.
+  template <class Self>
+  [[nodiscard]] auto & Get( this Self & self, ComponentID componentID ) {
+    if ( !self.IsAlive( componentID ) )
       util::Fail( "Component ID {:d} is stale or unknown.", componentID );
 
-    return *slots_[ComponentIDAllocator::IndexOf( componentID )].value;
+    return *self.slots_[ComponentIDAllocator::IndexOf( componentID )].value;
   }
 
-  // Returns the entity's T component. Fails if the entity has no T.
-  [[nodiscard]] T & GetForEntity( EntityID entity ) {
-    return const_cast<T &>( std::as_const( *this ).GetForEntity( entity ) );
-  }
-
-  // Returns the entity's T component. Fails if the entity has no T.
-  [[nodiscard]] const T & GetForEntity( EntityID entity ) const {
-    const std::optional<ComponentID> componentID = registry_.FindComponent<T>( entity );
+  // Returns the entity's T component, as a const reference on a const storage. Fails if the entity has no T.
+  template <class Self>
+  [[nodiscard]] auto & GetForEntity( this Self & self, EntityID entity ) {
+    const std::optional<ComponentID> componentID = self.registry_.template FindComponent<T>( entity );
     if ( !componentID )
       util::Fail( "Entity {:d} has no component of this type.", entity );
 
-    return Get( *componentID );
+    return self.Get( *componentID );
   }
 
   // Returns the number of live components.
@@ -214,24 +207,17 @@ public:
     return size_;
   }
 
-  // Iterates over live components as ( EntityID, ComponentID, T & ), in slot order.
-  [[nodiscard]] iterator begin() noexcept {
-    return iterator{ &slots_, 0 };
+  // Iterates over live components as ( EntityID, ComponentID, T & ), in slot order. Returns a const_iterator, giving
+  // const T &, on a const storage.
+  template <class Self>
+  [[nodiscard]] auto begin( this Self & self ) noexcept {
+    return BasicIterator<std::is_const_v<Self>>{ &self.slots_, 0 };
   }
 
-  // End of the iteration started by begin().
-  [[nodiscard]] iterator end() noexcept {
-    return iterator{ &slots_, slots_.size() };
-  }
-
-  // Iterates over live components as ( EntityID, ComponentID, const T & ), in slot order.
-  [[nodiscard]] const_iterator begin() const noexcept {
-    return const_iterator{ &slots_, 0 };
-  }
-
-  // End of the iteration started by begin().
-  [[nodiscard]] const_iterator end() const noexcept {
-    return const_iterator{ &slots_, slots_.size() };
+  // End of the iteration started by begin(). Returns a const_iterator on a const storage.
+  template <class Self>
+  [[nodiscard]] auto end( this Self & self ) noexcept {
+    return BasicIterator<std::is_const_v<Self>>{ &self.slots_, self.slots_.size() };
   }
 
 private:

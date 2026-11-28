@@ -46,6 +46,17 @@ static_assert( !std::is_move_constructible_v<skye::ComponentStorage<Health>> );
 static_assert( std::ranges::forward_range<skye::ComponentStorage<Health>> );
 static_assert( std::ranges::forward_range<const skye::ComponentStorage<Health>> );
 
+// Access through a const storage is const.
+using HealthStorage = skye::ComponentStorage<Health>;
+static_assert( std::is_same_v<decltype( std::declval<HealthStorage &>().Get( skye::ComponentID{} ) ), Health &> );
+static_assert( std::is_same_v<decltype( std::declval<const HealthStorage &>().Get( skye::ComponentID{} ) ), const Health &> );
+static_assert( std::is_same_v<decltype( std::declval<HealthStorage &>().GetForEntity( skye::EntityID{} ) ), Health &> );
+static_assert( std::is_same_v<decltype( std::declval<const HealthStorage &>().GetForEntity( skye::EntityID{} ) ), const Health &> );
+static_assert( std::is_same_v<decltype( std::declval<HealthStorage &>().begin() ), HealthStorage::iterator> );
+static_assert( std::is_same_v<decltype( std::declval<const HealthStorage &>().begin() ), HealthStorage::const_iterator> );
+static_assert( std::is_same_v<decltype( std::declval<HealthStorage &>().end() ), HealthStorage::iterator> );
+static_assert( std::is_same_v<decltype( std::declval<const HealthStorage &>().end() ), HealthStorage::const_iterator> );
+
 TEST( ComponentStorageTest, ConstructionRegistersTheType ) {
   auto registry = skye::EntityRegistry{};
   {

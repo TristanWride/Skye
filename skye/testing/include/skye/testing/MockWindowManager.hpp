@@ -2,6 +2,7 @@
 
 #include "skye/IDAllocator.hpp"
 #include "skye/IVec2.hpp"
+#include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -151,11 +152,14 @@ public:
   void Raise( WindowID window ) override;
 
 private:
-  // Returns the open window's state. Fails if the ID is unknown or stale.
-  [[nodiscard]] MockWindow & Get( WindowID window );
+  // Returns the open window's state, as a const reference on a const manager. Fails if the ID is unknown or stale.
+  template <class Self>
+  [[nodiscard]] auto & Get( this Self & self, WindowID window ) {
+    if ( !self.ids_.IsAlive( window ) )
+      util::Fail( "Window ID {} does not name an open window.", window );
 
-  // Returns the open window's state. Fails if the ID is unknown or stale.
-  [[nodiscard]] const MockWindow & Get( WindowID window ) const;
+    return self.windows_[self.ids_.IndexOf( window )];
+  }
 
   // Gives the window focus and takes it from every other window.
   void Focus( MockWindow & window );

@@ -64,15 +64,4 @@ void EntityRegistry::AddComponent( ComponentTypeID type, EntityID entityID, Comp
   set.Insert( entityID, componentID );
 }
 
-SparseSet & EntityRegistry::SetOf( ComponentTypeID type ) {
-  return const_cast<SparseSet &>( std::as_const( *this ).SetOf( type ) );
-}
-
-const SparseSet & EntityRegistry::SetOf( ComponentTypeID type ) const {
-  if ( !IsComponentTypeRegistered( type ) )
-    util::Fail( "Component type {:d} is not registered.", type );
-
-  return componentTypes_[type]->set;
-}
-
 }
