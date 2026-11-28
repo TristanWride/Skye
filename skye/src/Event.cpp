@@ -1,90 +1,73 @@
 #include "skye/Event.hpp"
 
-#include <algorithm>
+#include "skye/Util.hpp"
+
+#include <cstddef>
+#include <cstring>
+#include <vector>
 
 namespace skye {
 
-EventType EventSystem::GenerateEventType() {
-  return eventTypes_.CreateID();
-}
-
-EventSystem::ListenerID EventSystem::RegisterListener( Listener * listener ) {
-  const ListenerID listenerID = listenerIDs_.CreateID();
-  listeners_.emplace( listenerID, listener );
-  return listenerID;
-}
-
-void EventSystem::RegisterListenerToChannel( ListenerID listenerID, ChannelID channelID ) {
-  channels_[channelID].push_back( listenerID );
-}
-
-void EventSystem::UnregisterListenerFromChannel( ListenerID listenerID, ChannelID channelID ) {
-  const auto channel = channels_.find( channelID );
-  if ( channel == channels_.end() ) return;
-
-  std::erase( channel->second, listenerID );
-  if ( channel->second.empty() ) channels_.erase( channel );
-}
-
-void EventSystem::UnregisterListener( ListenerID listenerID ) {
-  listenerIDs_.DestroyID( listenerID );
-  listeners_.erase( listenerID );
-
-  // A stale channel entry could never match a later listener (it gets a new generation), but would linger forever.
-  std::erase_if( channels_, [&]( auto & channel ) {
-    std::erase( channel.second, listenerID );
-    return channel.second.empty();
-  } );
-}
-
-void EventSystem::QueueEvent( Event event ) {
-  eventQueue_.push_back( event );
-}
-
 void EventSystem::ProcessEvents() {
-  // Take the whole queue first, so listeners that queue events from OnEvent can't extend this loop forever,
-  // and so a nested ProcessEvents() from inside OnEvent can't invalidate this loop's iterators.
-  auto events = std::deque<Event>{};
-  events.swap( eventQueue_ );
+  if ( processing_ ) util::Fail( "EventSystem::ProcessEvents() called from inside OnEvent." );
 
-  for ( const Event & event : events )
-    DispatchEvent( event );
-}
+  // Ends the pass however the loop exits, so a failure or a throwing listener leaves the system usable.
+  struct PassGuard {
+    EventSystem & events;
 
-void EventSystem::DispatchEvent( const Event & event ) {
-  // Copy the recipient IDs before calling any of them: OnEvent may register or unregister listeners, which
-  // would invalidate iterators into listeners_ or channels_.
-  auto recipients = std::vector<ListenerID>{};
-  switch ( event.target.type ) {
-    case EventTarget::Type::Broadcast:
-      recipients.reserve( listeners_.size() );
-      for ( const auto & listener : listeners_ )
-        recipients.push_back( listener.first );
-      break;
-
-    case EventTarget::Type::Channel: {
-      const auto channel = channels_.find( event.target.channel.channelID );
-      if ( channel != channels_.end() ) recipients = channel->second;
-      break;
+    explicit PassGuard( EventSystem & events )
+      : events{ events } {
+      events.processing_ = true;
     }
 
-    case EventTarget::Type::Single:
-      recipients.push_back( event.target.single.listenerID );
-      break;
-  }
+    ~PassGuard() { events.EndPass(); }
 
-  for ( const ListenerID listenerID : recipients )
-    NotifyListener( listenerID, event );
+    PassGuard( const PassGuard & )             = delete;
+    PassGuard & operator=( const PassGuard & ) = delete;
+  };
+
+  const auto guard     = PassGuard{ *this };
+  size_type  delivered = 0;
+
+  // Walk by offset, checking the size every step: OnEvent may append records, and may reallocate the buffer.
+  for ( size_t offset = 0; offset < buffer_.size(); ) {
+    if ( ++delivered > maxEventsPerPass_ ) {
+      util::Fail( "EventSystem::ProcessEvents() delivered more than {} events in one call; listeners are probably queueing each other forever.",
+                  maxEventsPerPass_ );
+    }
+
+    auto header = RecordHeader{};
+    std::memcpy( &header, buffer_.data() + offset, sizeof( header ) );
+    header.deliver( *this, buffer_.data() + offset + HEADER_SIZE );
+    offset += header.recordSize;
+  }
 }
 
-void EventSystem::NotifyListener( ListenerID listenerID, const Event & event ) {
-  // Look the listener up again: it may have been unregistered after the event was queued, or by an earlier
-  // recipient's OnEvent during this dispatch. listeners_ is keyed by the full ID, generation included, so a stale ID
-  // misses even when its index now belongs to another listener.
-  const auto found = listeners_.find( listenerID );
-  if ( found == listeners_.end() ) return;
+void EventSystem::SetMaxEventsPerPass( size_type maxEventsPerPass ) noexcept {
+  maxEventsPerPass_ = maxEventsPerPass;
+}
 
-  found->second->OnEvent( event.eventType, event.target.payload );
+EventSystem::size_type EventSystem::MaxEventsPerPass() const noexcept {
+  return maxEventsPerPass_;
+}
+
+size_t EventSystem::QueueCapacity() const noexcept {
+  return buffer_.capacity();
+}
+
+EventSystem::EventTypeID EventSystem::NextTypeID() noexcept {
+  static EventTypeID nextTypeID = 0;
+  return nextTypeID++;
+}
+
+void EventSystem::EndPass() noexcept {
+  processing_ = false;
+  buffer_.clear();
+
+  if ( !needsCompaction_ ) return;
+  for ( std::vector<void *> & listeners : listeners_ )
+    std::erase( listeners, nullptr );
+  needsCompaction_ = false;
 }
 
 }
