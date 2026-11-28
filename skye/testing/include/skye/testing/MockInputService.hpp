@@ -1,10 +1,10 @@
 #pragma once
 
-#include "skye/Vec2.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
+#include "skye/math/Vector.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/window/WindowManager.hpp"
 

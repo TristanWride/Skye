@@ -105,7 +105,7 @@ bool SDLInputService::IsDown( MouseButton button ) const {
 
 Vec2 SDLInputService::MousePosition() const {
   auto position = Vec2{};
-  std::ignore   = SDL_GetMouseState( &position.x, &position.y );
+  std::ignore   = SDL_GetMouseState( &position.x(), &position.y() );
   return position;
 }
 

@@ -94,7 +94,7 @@ void MockInputService::ReleaseButton( PlatformEventHandler & handler, MouseButto
 }
 
 void MockInputService::MoveMouse( PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp, WindowID window ) {
-  const auto position = Vec2{ mousePosition_.x + delta.x, mousePosition_.y + delta.y };
+  const auto position = Vec2{ mousePosition_.x() + delta.x(), mousePosition_.y() + delta.y() };
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .window = window, .timestamp = timestamp }, handler );
 }
 

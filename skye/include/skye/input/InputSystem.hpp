@@ -4,13 +4,13 @@
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
 #include "skye/IDAllocator.hpp"
-#include "skye/Vec2.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
 #include "skye/input/PlatformKey.hpp"
+#include "skye/math/Vector.hpp"
 
 #include <array>
 #include <cstddef>

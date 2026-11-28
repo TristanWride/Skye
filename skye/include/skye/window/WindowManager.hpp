@@ -1,7 +1,7 @@
 #pragma once
 
-#include "skye/IVec2.hpp"
 #include "skye/WindowID.hpp"
+#include "skye/math/Vector.hpp"
 
 #include <cstddef>
 #include <cstdint>

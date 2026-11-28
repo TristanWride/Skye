@@ -1,8 +1,8 @@
 #pragma once
 
-#include "skye/Vec2.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
+#include "skye/math/Vector.hpp"
 
 #include <cstdint>
 

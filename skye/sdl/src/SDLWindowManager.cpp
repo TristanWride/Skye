@@ -53,7 +53,7 @@ WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
   if ( desc.hidden ) flags |= SDL_WINDOW_HIDDEN;
   if ( desc.mode == WindowMode::Fullscreen ) flags |= SDL_WINDOW_FULLSCREEN;
 
-  auto window = std::unique_ptr<SDL_Window, WindowDeleter>{ SDL_CreateWindow( desc.title.c_str(), desc.size.x, desc.size.y, flags ) };
+  auto window = std::unique_ptr<SDL_Window, WindowDeleter>{ SDL_CreateWindow( desc.title.c_str(), desc.size.x(), desc.size.y(), flags ) };
   if ( window == nullptr )
     util::Fail( "Could not open window \"{}\": {}", desc.title, SDL_GetError() );
 
@@ -98,13 +98,13 @@ std::string SDLWindowManager::Title( WindowID window ) const {
 
 IVec2 SDLWindowManager::Size( WindowID window ) const {
   auto size   = IVec2{};
-  std::ignore = SDL_GetWindowSize( Get( window ), &size.x, &size.y );
+  std::ignore = SDL_GetWindowSize( Get( window ), &size.x(), &size.y() );
   return size;
 }
 
 IVec2 SDLWindowManager::PixelSize( WindowID window ) const {
   auto size   = IVec2{};
-  std::ignore = SDL_GetWindowSizeInPixels( Get( window ), &size.x, &size.y );
+  std::ignore = SDL_GetWindowSizeInPixels( Get( window ), &size.x(), &size.y() );
   return size;
 }
 
@@ -114,19 +114,19 @@ float SDLWindowManager::DisplayScale( WindowID window ) const {
 
 IVec2 SDLWindowManager::Position( WindowID window ) const {
   auto position = IVec2{};
-  std::ignore   = SDL_GetWindowPosition( Get( window ), &position.x, &position.y );
+  std::ignore   = SDL_GetWindowPosition( Get( window ), &position.x(), &position.y() );
   return position;
 }
 
 IVec2 SDLWindowManager::MinimumSize( WindowID window ) const {
   auto size   = IVec2{};
-  std::ignore = SDL_GetWindowMinimumSize( Get( window ), &size.x, &size.y );
+  std::ignore = SDL_GetWindowMinimumSize( Get( window ), &size.x(), &size.y() );
   return size;
 }
 
 IVec2 SDLWindowManager::MaximumSize( WindowID window ) const {
   auto size   = IVec2{};
-  std::ignore = SDL_GetWindowMaximumSize( Get( window ), &size.x, &size.y );
+  std::ignore = SDL_GetWindowMaximumSize( Get( window ), &size.x(), &size.y() );
   return size;
 }
 
@@ -164,11 +164,11 @@ void SDLWindowManager::SetTitle( WindowID window, std::string_view title ) {
 void SDLWindowManager::SetSize( WindowID window, IVec2 size ) {
   SDL_Window * native = Get( window );
   CheckSize( size );
-  std::ignore = SDL_SetWindowSize( native, size.x, size.y );
+  std::ignore = SDL_SetWindowSize( native, size.x(), size.y() );
 }
 
 void SDLWindowManager::SetPosition( WindowID window, IVec2 position ) {
-  std::ignore = SDL_SetWindowPosition( Get( window ), position.x, position.y );
+  std::ignore = SDL_SetWindowPosition( Get( window ), position.x(), position.y() );
 }
 
 void SDLWindowManager::SetMode( WindowID window, WindowMode mode ) {
@@ -186,13 +186,13 @@ void SDLWindowManager::SetResizable( WindowID window, bool resizable ) {
 void SDLWindowManager::SetMinimumSize( WindowID window, IVec2 size ) {
   SDL_Window * native = Get( window );
   CheckSizeLimit( size );
-  std::ignore = SDL_SetWindowMinimumSize( native, size.x, size.y );
+  std::ignore = SDL_SetWindowMinimumSize( native, size.x(), size.y() );
 }
 
 void SDLWindowManager::SetMaximumSize( WindowID window, IVec2 size ) {
   SDL_Window * native = Get( window );
   CheckSizeLimit( size );
-  std::ignore = SDL_SetWindowMaximumSize( native, size.x, size.y );
+  std::ignore = SDL_SetWindowMaximumSize( native, size.x(), size.y() );
 }
 
 void SDLWindowManager::Minimise( WindowID window ) {

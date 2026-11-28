@@ -1,9 +1,9 @@
 #pragma once
 
 #include "skye/IDAllocator.hpp"
-#include "skye/IVec2.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
+#include "skye/math/Vector.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <cstddef>

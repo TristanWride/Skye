@@ -76,8 +76,8 @@ IVec2 MockWindowManager::Size( WindowID window ) const {
 
 IVec2 MockWindowManager::PixelSize( WindowID window ) const {
   const MockWindow & state = Get( window );
-  return IVec2{ static_cast<int32_t>( std::lround( state.size.x * state.displayScale ) ),
-                static_cast<int32_t>( std::lround( state.size.y * state.displayScale ) ) };
+  return IVec2{ static_cast<int32_t>( std::lround( state.size.x() * state.displayScale ) ),
+                static_cast<int32_t>( std::lround( state.size.y() * state.displayScale ) ) };
 }
 
 float MockWindowManager::DisplayScale( WindowID window ) const {
@@ -203,10 +203,10 @@ void MockWindowManager::Focus( MockWindow & window ) {
 
 void MockWindowManager::Clamp( MockWindow & window ) {
   // Minimum first, then maximum, as SDL applies them.
-  if ( window.minimumSize.x > 0 && window.size.x < window.minimumSize.x ) window.size.x = window.minimumSize.x;
-  if ( window.minimumSize.y > 0 && window.size.y < window.minimumSize.y ) window.size.y = window.minimumSize.y;
-  if ( window.maximumSize.x > 0 && window.size.x > window.maximumSize.x ) window.size.x = window.maximumSize.x;
-  if ( window.maximumSize.y > 0 && window.size.y > window.maximumSize.y ) window.size.y = window.maximumSize.y;
+  if ( window.minimumSize.x() > 0 && window.size.x() < window.minimumSize.x() ) window.size.x() = window.minimumSize.x();
+  if ( window.minimumSize.y() > 0 && window.size.y() < window.minimumSize.y() ) window.size.y() = window.minimumSize.y();
+  if ( window.maximumSize.x() > 0 && window.size.x() > window.maximumSize.x() ) window.size.x() = window.maximumSize.x();
+  if ( window.maximumSize.y() > 0 && window.size.y() > window.maximumSize.y() ) window.size.y() = window.maximumSize.y();
 }
 
 }

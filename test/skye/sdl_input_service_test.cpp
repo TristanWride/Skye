@@ -1,12 +1,12 @@
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
 #include "skye/Util.hpp"
-#include "skye/Vec2.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/InputSystem.hpp"
+#include "skye/math/Vector.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/testing/InputDriver.hpp"
@@ -57,8 +57,8 @@ SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t tim
   event.type             = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
   event.button.button    = button;
   event.button.down      = down;
-  event.button.x         = position.x;
-  event.button.y         = position.y;
+  event.button.x         = position.x();
+  event.button.y         = position.y();
   event.button.timestamp = timestamp;
   return event;
 }
@@ -67,10 +67,10 @@ SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t tim
 SDL_Event MotionEvent( Vec2 position, Vec2 delta, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = SDL_EVENT_MOUSE_MOTION;
-  event.motion.x         = position.x;
-  event.motion.y         = position.y;
-  event.motion.xrel      = delta.x;
-  event.motion.yrel      = delta.y;
+  event.motion.x         = position.x();
+  event.motion.y         = position.y();
+  event.motion.xrel      = delta.x();
+  event.motion.yrel      = delta.y();
   event.motion.timestamp = timestamp;
   return event;
 }
@@ -79,8 +79,8 @@ SDL_Event MotionEvent( Vec2 position, Vec2 delta, uint64_t timestamp = 1 ) {
 SDL_Event WheelEvent( Vec2 delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL, uint64_t timestamp = 1 ) {
   auto event            = SDL_Event{};
   event.type            = SDL_EVENT_MOUSE_WHEEL;
-  event.wheel.x         = delta.x;
-  event.wheel.y         = delta.y;
+  event.wheel.x         = delta.x();
+  event.wheel.y         = delta.y();
   event.wheel.direction = direction;
   event.wheel.timestamp = timestamp;
   return event;

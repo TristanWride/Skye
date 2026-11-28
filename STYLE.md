@@ -21,6 +21,8 @@
 
 Exception: standard-library-compatible member aliases keep their std names (`size_type`, `value_type`).
 
+Exception: vector component accessors are lowercase, as in maths notation (`v.x()`, `v.y()`, `v.z()`, `v.w()`).
+
 ## Layout
 
 - Indent 2 spaces. No tabs.
