@@ -3,30 +3,32 @@
 #include "skye/Vec2.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
+#include "skye/input/PlatformEventHandler.hpp"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 
 // Forward-declared so this header does not pull in SDL.
 struct SDL_Window;
-union SDL_Event;
 
 namespace skye::input {
 
-// InputService backed by SDL 3. The application owns the event loop: it calls SDL_PollEvent() itself and hands each
-// event to ProcessEvent(), so it still sees quit and window events. Scancodes are translated to Skye keys (keys Skye
-// has no code for are dropped) and key repeats are dropped. Timestamps are SDL's, in nanoseconds.
-// The mouse position is tracked from motion and button events. Cursor mode and text input are applied to the window;
-// with a null window they are only recorded, which is enough for translating events without a display.
-// IsDown() reads SDL's own keyboard and mouse state (SDL_GetKeyboardState(), SDL_GetMouseState()), which SDL updates
-// as the application pumps events, so it needs SDL's video subsystem initialised. TrackForPolling() only records which
-// keys and buttons may be polled, so polling an unregistered one fails here as it does with any other service.
+// InputService backed by SDL 3. PollEvent() calls SDL_PollEvent() itself, one event per call, and hands the event
+// straight to the handler, so every platform event (input, quit and window) goes through it; the application has no
+// SDL event loop of its own. Scancodes are translated to Skye keys (keys Skye has no code for are dropped), key repeats
+// are dropped, and the wheel is reported unflipped. Window events of every window are reported; resizes come from
+// SDL_EVENT_WINDOW_RESIZED, in window coordinates like mouse positions (a renderer wanting pixels asks the window).
+// Timestamps are SDL's, in nanoseconds. SDL_PollEvent() needs SDL's events subsystem initialised (without it there are
+// never any events).
+// IsDown() and MousePosition() read SDL's own keyboard and mouse state (SDL_GetKeyboardState(), SDL_GetMouseState()),
+// which SDL updates as events are pumped, so they need SDL's video subsystem initialised. TrackForPolling() only
+// records which keys and buttons may be polled, so polling an unregistered one fails here as it does with any other
+// service. Cursor mode and text input are applied to the window; with a null window they are only recorded.
 // Not thread-safe: use it on SDL's event thread.
 class SDLInputService final : public InputService {
 private:
   SDL_Window * window_;
-  InputFrame   pending_;
-  Vec2         mousePosition_;
   CursorMode   cursorMode_{ CursorMode::Normal };
   bool         textInputActive_{ false };
 
@@ -40,11 +42,12 @@ public:
   SDLInputService( const SDLInputService & )             = delete;
   SDLInputService & operator=( const SDLInputService & ) = delete;
 
-  // Gathers an SDL event. Returns whether it was an input event (keyboard, mouse button, motion, wheel or text).
-  bool ProcessEvent( const SDL_Event & event );
+  // Takes one event with SDL_PollEvent(), translates it and invokes the matching callback. Returns false if SDL had no
+  // event.
+  bool PollEvent( PlatformEventHandler & handler ) override;
 
-  // Hands the gathered input over, stamped with SDL_GetTicksNS(), and starts a new frame.
-  void TakeFrame( InputFrame & out ) override;
+  // Returns SDL_GetTicksNS().
+  [[nodiscard]] uint64_t Now() const override;
 
   // Allows IsDown() for the key. Fails if the key is Unknown or out of range.
   void TrackForPolling( Key key ) override;
@@ -58,7 +61,7 @@ public:
   // Returns whether SDL reports the button held. Fails if the button is not registered.
   [[nodiscard]] bool IsDown( MouseButton button ) const override;
 
-  // Returns the mouse position from the latest motion or button event, in window coordinates.
+  // Returns SDL's mouse position, in the focused window's coordinates.
   [[nodiscard]] Vec2 MousePosition() const override;
 
   // Shows, hides or captures the cursor over the window.

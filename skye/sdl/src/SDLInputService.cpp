@@ -5,74 +5,77 @@
 
 #include <SDL3/SDL.h>
 
+#include <cstdint>
 #include <optional>
-#include <utility>
+#include <tuple>
 
 namespace skye::input {
 
 SDLInputService::SDLInputService( SDL_Window * window )
   : window_{ window } {}
 
-bool SDLInputService::ProcessEvent( const SDL_Event & event ) {
+bool SDLInputService::PollEvent( PlatformEventHandler & handler ) {
+  auto event = SDL_Event{};
+  if ( !SDL_PollEvent( &event ) ) return false;
+
+  // Every case invokes at most one callback, and events with none are still taken.
   switch ( event.type ) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
-      if ( event.key.repeat ) return true;
+      if ( event.key.repeat ) break;
 
       const Key key = KeyFromSDLScancode( event.key.scancode );
-      if ( key == Key::Unknown ) return true;
-
-      pending_.events.push_back( RawInputEvent{
-        .type      = event.type == SDL_EVENT_KEY_DOWN ? RawInputType::KeyDown : RawInputType::KeyUp,
-        .key       = key,
-        .timestamp = event.key.timestamp,
-      } );
-      return true;
+      if ( key != Key::Unknown )
+        handler.OnKey( key, event.type == SDL_EVENT_KEY_DOWN, event.key.timestamp );
+      break;
     }
 
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
-      mousePosition_ = Vec2{ event.button.x, event.button.y };
-
       const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
-      if ( !button ) return true;
-
-      pending_.events.push_back( RawInputEvent{
-        .type      = event.type == SDL_EVENT_MOUSE_BUTTON_DOWN ? RawInputType::MouseButtonDown : RawInputType::MouseButtonUp,
-        .button    = *button,
-        .timestamp = event.button.timestamp,
-      } );
-      return true;
+      if ( button )
+        handler.OnMouseButton( *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, Vec2{ event.button.x, event.button.y }, event.button.timestamp );
+      break;
     }
 
     case SDL_EVENT_MOUSE_MOTION:
-      mousePosition_ = Vec2{ event.motion.x, event.motion.y };
-      pending_.mouseDelta.x += event.motion.xrel;
-      pending_.mouseDelta.y += event.motion.yrel;
-      return true;
+      handler.OnMouseMotion( Vec2{ event.motion.x, event.motion.y }, Vec2{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
+      break;
 
     case SDL_EVENT_MOUSE_WHEEL: {
       // Flipped wheels report reversed values; undo that so scrolling means the same everywhere.
       const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-      pending_.wheelDelta.x += sign * event.wheel.x;
-      pending_.wheelDelta.y += sign * event.wheel.y;
-      return true;
+      handler.OnMouseWheel( Vec2{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
+      break;
     }
 
     case SDL_EVENT_TEXT_INPUT:
+      // SDL owns the text until the next poll, so the view stays valid for the whole callback.
       if ( event.text.text != nullptr )
-        pending_.text.append( event.text.text );
-      return true;
+        handler.OnText( event.text.text, event.text.timestamp );
+      break;
+
+    case SDL_EVENT_QUIT:
+      handler.OnQuit( event.quit.timestamp );
+      break;
+
+    case SDL_EVENT_WINDOW_RESIZED:
+      handler.OnWindowResized( Vec2{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
+      break;
+
+    case SDL_EVENT_WINDOW_FOCUS_GAINED:
+    case SDL_EVENT_WINDOW_FOCUS_LOST:
+      handler.OnWindowFocus( event.type == SDL_EVENT_WINDOW_FOCUS_GAINED, event.window.timestamp );
+      break;
 
     default:
-      return false;
+      break;
   }
+  return true;
 }
 
-void SDLInputService::TakeFrame( InputFrame & out ) {
-  out.Clear();
-  std::swap( out, pending_ );
-  out.timestamp = SDL_GetTicksNS();
+uint64_t SDLInputService::Now() const {
+  return SDL_GetTicksNS();
 }
 
 void SDLInputService::TrackForPolling( Key key ) {
@@ -101,7 +104,9 @@ bool SDLInputService::IsDown( MouseButton button ) const {
 }
 
 Vec2 SDLInputService::MousePosition() const {
-  return mousePosition_;
+  auto position = Vec2{};
+  std::ignore   = SDL_GetMouseState( &position.x, &position.y );
+  return position;
 }
 
 void SDLInputService::SetCursorMode( CursorMode mode ) {

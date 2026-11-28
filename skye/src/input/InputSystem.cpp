@@ -14,36 +14,60 @@ InputSystem::InputSystem( EntityRegistry & registry, InputService & service )
   , service_{ service }
   , entries_{ registry, [this]( EntityID entity, Entry & entry ) { OnEntryReleased( entity, entry ); } }
   , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
-  , layers_( 1 ) {}
+  , layers_( 1 ) {
+  builtIns_ = BuiltIns{
+    .mouseMotion   = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .mouseWheel    = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .textInput     = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .quit          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .windowResized = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .windowFocus   = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+  };
+}
 
 InputSystem::~InputSystem() = default;
 
 InputID InputSystem::NewAction() {
-  const InputID action = inputIDs_.CreateID();
-  if ( action >= inputs_.size() )
-    inputs_.resize( action + 1 );
-
-  inputs_[action] = Input{ .kind = InputKind::Action };
-  return action;
+  return NewInput( Input{ .kind = InputKind::Action } );
 }
 
 InputID InputSystem::NewState( float defaultValue, float min, float max ) {
   if ( !( min <= max ) )
     util::Fail( "A state's minimum ({}) must not exceed its maximum ({}).", min, max );
 
-  const InputID state = inputIDs_.CreateID();
-  if ( state >= inputs_.size() )
-    inputs_.resize( state + 1 );
-
-  inputs_[state] = Input{
+  const InputID state = NewInput( Input{
     .kind         = InputKind::State,
     .defaultValue = defaultValue,
     .min          = min,
     .max          = max,
     .value        = std::clamp( defaultValue, min, max ),
-  };
+  } );
   states_.push_back( state );
   return state;
+}
+
+InputID InputSystem::MouseMotion() const noexcept {
+  return builtIns_.mouseMotion;
+}
+
+InputID InputSystem::MouseWheel() const noexcept {
+  return builtIns_.mouseWheel;
+}
+
+InputID InputSystem::TextInput() const noexcept {
+  return builtIns_.textInput;
+}
+
+InputID InputSystem::Quit() const noexcept {
+  return builtIns_.quit;
+}
+
+InputID InputSystem::WindowResized() const noexcept {
+  return builtIns_.windowResized;
+}
+
+InputID InputSystem::WindowFocus() const noexcept {
+  return builtIns_.windowFocus;
 }
 
 void InputSystem::MapAction( Key key, Trigger trigger, InputID action ) {
@@ -176,29 +200,32 @@ bool InputSystem::IsSubscribed( EntityID entity, InputID input ) const {
   return std::ranges::contains( entries_.Get( *componentID ).subscribed, input );
 }
 
-void InputSystem::Update() {
-  if ( dispatching_ )
-    util::Fail( "InputSystem::Update() cannot be called from inside OnInputEvent()." );
+bool InputSystem::PollEvent() {
+  CheckNotDispatching( "PollEvent" );
 
   // Calls left over from a dispatch that a handler aborted by throwing.
   ApplyDeferred();
 
-  service_.TakeFrame( frame_ );
+  // The service calls handler_ back with the event before returning, and handler_ dispatches at once.
+  return service_.PollEvent( handler_ );
+}
 
-  // Each state's Changed goes out as soon as the state is polled, before any action. Handlers may call NewState(),
-  // which appends to states_ at once, so the loop goes by index up to the count at the start: a state created during
-  // the loop is first polled at the next Update(). Each state is polled once, so it sends at most one Changed.
-  const size_t stateCount = states_.size();
+void InputSystem::PollStates() {
+  CheckNotDispatching( "PollStates" );
+  ApplyDeferred();
+
+  // Each state's Changed goes out as soon as the state is polled. Handlers may call NewState(), which appends to
+  // states_ at once, so the loop goes by index up to the count at the start: a state created during the loop is first
+  // polled at the next PollStates(). Each state is polled once, so it sends at most one Changed.
+  const uint64_t now        = service_.Now();
+  const size_t   stateCount = states_.size();
   for ( size_t i = 0; i < stateCount; ++i ) {
     const InputID state  = states_[i];
     const float   before = inputs_[state].value;
     const float   after  = RecomputeState( state );
     if ( after != before )
-      Dispatch( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = frame_.timestamp } );
+      Dispatch( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = now } );
   }
-
-  for ( const RawInputEvent & raw : frame_.events )
-    ProcessRawEvent( raw );
 }
 
 void InputSystem::TrackForPolling( Key key ) {
@@ -227,18 +254,6 @@ bool InputSystem::IsDown( MouseButton button ) const {
 
 Vec2 InputSystem::MousePosition() const {
   return service_.MousePosition();
-}
-
-Vec2 InputSystem::MouseDelta() const noexcept {
-  return frame_.mouseDelta;
-}
-
-Vec2 InputSystem::WheelDelta() const noexcept {
-  return frame_.wheelDelta;
-}
-
-std::string_view InputSystem::Text() const noexcept {
-  return frame_.text;
 }
 
 void InputSystem::SetCursorMode( CursorMode mode ) {
@@ -277,11 +292,23 @@ size_t InputSystem::SourceOf( MouseButton button ) {
   return KEY_COUNT + index;
 }
 
+InputID InputSystem::NewInput( Input data ) {
+  const InputID input = inputIDs_.CreateID();
+  if ( input >= inputs_.size() )
+    inputs_.resize( input + 1 );
+
+  inputs_[input] = std::move( data );
+  return input;
+}
+
 const InputSystem::Input & InputSystem::InputOf( InputID input, InputKind kind ) const {
   CheckInput( input );
   const Input & data = inputs_[input];
-  if ( data.kind != kind )
-    util::Fail( "Input {:d} is not {}.", input, kind == InputKind::Action ? "an action" : "a state" );
+  if ( data.kind != kind ) {
+    const std::string_view name = kind == InputKind::Action ? "an action" : kind == InputKind::State ? "a state"
+                                                                                                     : "a built-in input";
+    util::Fail( "Input {:d} is not {}.", input, name );
+  }
 
   return data;
 }
@@ -294,6 +321,11 @@ void InputSystem::CheckInput( InputID input ) const {
 void InputSystem::CheckLayer( InputLayerID layer ) const {
   if ( !layerIDs_.IsAlive( layer ) )
     util::Fail( "Layer {:d} is unknown.", layer );
+}
+
+void InputSystem::CheckNotDispatching( std::string_view caller ) const {
+  if ( dispatching_ )
+    util::Fail( "InputSystem::{}() cannot be called from inside OnInputEvent().", caller );
 }
 
 void InputSystem::RunOrDefer( DeferredCall call ) {
@@ -314,8 +346,8 @@ void InputSystem::ApplyDeferred() {
 }
 
 void InputSystem::MapActionTo( size_t source, Trigger trigger, InputID action ) {
-  if ( trigger == Trigger::Changed )
-    util::Fail( "Actions can only be mapped to Pressed or Released, not Changed." );
+  if ( trigger != Trigger::Pressed && trigger != Trigger::Released )
+    util::Fail( "Actions can only be mapped to Pressed or Released." );
 
   std::ignore = InputOf( action, InputKind::Action );
   RunOrDefer( [this, source, trigger, action] { ApplyMapAction( source, trigger, action ); } );
@@ -446,44 +478,22 @@ std::vector<EntityID> & InputSystem::SubscribersOf( InputLayerID layer, InputID 
   return subscribers[input];
 }
 
-void InputSystem::ProcessRawEvent( const RawInputEvent & raw ) {
-  auto source = size_t{ 0 };
-  auto down   = false;
-  switch ( raw.type ) {
-    case RawInputType::KeyDown:
-    case RawInputType::KeyUp:
-      // Device data is not trusted to be valid: unknown codes are ignored rather than failing.
-      if ( raw.key == Key::Unknown || static_cast<size_t>( raw.key ) >= KEY_COUNT ) return;
-      source = static_cast<size_t>( raw.key );
-      down   = raw.type == RawInputType::KeyDown;
-      break;
-
-    case RawInputType::MouseButtonDown:
-    case RawInputType::MouseButtonUp:
-      if ( static_cast<size_t>( raw.button ) >= MOUSE_BUTTON_COUNT ) return;
-      source = KEY_COUNT + static_cast<size_t>( raw.button );
-      down   = raw.type == RawInputType::MouseButtonDown;
-      break;
-
-    default:
-      return;
-  }
-
+void InputSystem::ProcessSource( size_t source, bool down, Vec2 position, uint64_t timestamp ) {
   // A press of a held key is a repeat, and a release of a key that is not held was pressed before we started.
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
 
   // Each matching binding's event goes out as soon as it is found. A MapAction() from a handler is applied after that
   // event, while this loop is still walking the bindings, and may grow the vector. So the loop goes by index up to the
-  // count at the start (bindings are never removed): a binding added while this raw event is delivered fires from the
-  // next raw event.
+  // count at the start (bindings are never removed): a binding added while this platform event is delivered fires from
+  // the next one.
   const Trigger                      trigger  = down ? Trigger::Pressed : Trigger::Released;
   const std::vector<ActionBinding> & bindings = actionBindings_[source];
   const size_t                       count    = bindings.size();
   for ( size_t i = 0; i < count; ++i ) {
     const ActionBinding binding = bindings[i];
     if ( binding.trigger == trigger )
-      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .timestamp = raw.timestamp } );
+      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .timestamp = timestamp } );
   }
 }
 
@@ -531,6 +541,47 @@ void InputSystem::Dispatch( const InputEvent & event ) {
   }
 
   ApplyDeferred();
+}
+
+InputSystem::PlatformHandler::PlatformHandler( InputSystem & system ) noexcept
+  : system_{ system } {}
+
+void InputSystem::PlatformHandler::OnKey( Key key, bool down, uint64_t timestamp ) {
+  // Platform data is not trusted to be valid: unknown codes are ignored rather than failing.
+  if ( key == Key::Unknown || static_cast<size_t>( key ) >= KEY_COUNT ) return;
+
+  system_.ProcessSource( static_cast<size_t>( key ), down, Vec2{}, timestamp );
+}
+
+void InputSystem::PlatformHandler::OnMouseButton( MouseButton button, bool down, Vec2 position, uint64_t timestamp ) {
+  if ( static_cast<size_t>( button ) >= MOUSE_BUTTON_COUNT ) return;
+
+  system_.ProcessSource( KEY_COUNT + static_cast<size_t>( button ), down, position, timestamp );
+}
+
+void InputSystem::PlatformHandler::OnMouseMotion( Vec2 position, Vec2 delta, uint64_t timestamp ) {
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseMotion, .trigger = Trigger::Occurred, .position = position, .vector = delta, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnMouseWheel( Vec2 delta, uint64_t timestamp ) {
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseWheel, .trigger = Trigger::Occurred, .vector = delta, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnText( std::string_view text, uint64_t timestamp ) {
+  // The view goes out uncopied: it is valid for this whole call, and the dispatch happens inside it.
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.textInput, .trigger = Trigger::Occurred, .text = text, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnQuit( uint64_t timestamp ) {
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.quit, .trigger = Trigger::Occurred, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnWindowResized( Vec2 size, uint64_t timestamp ) {
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowResized, .trigger = Trigger::Occurred, .vector = size, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnWindowFocus( bool focused, uint64_t timestamp ) {
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? 1.0f : 0.0f, .timestamp = timestamp } );
 }
 
 }

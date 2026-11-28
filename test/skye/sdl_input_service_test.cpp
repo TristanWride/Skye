@@ -7,6 +7,8 @@
 #include "skye/input/InputService.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/sdl/SDLInputService.hpp"
+#include "skye/testing/PlatformInput.hpp"
+#include "skye/testing/RecordingEventHandler.hpp"
 
 #include <SDL3/SDL.h>
 #include <gtest/gtest.h>
@@ -22,14 +24,15 @@ namespace {
 
 using skye::Vec2;
 using skye::input::CursorMode;
-using skye::input::InputFrame;
 using skye::input::Key;
 using skye::input::MouseButton;
-using skye::input::RawInputType;
 using skye::input::SDLInputService;
+using skye::testing::PlatformInput;
+using skye::testing::PlatformInputType;
+using skye::testing::RecordingEventHandler;
 
 // Builds a keyboard event as SDL would deliver it.
-SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 0, bool repeat = false ) {
+SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 1, bool repeat = false ) {
   auto event          = SDL_Event{};
   event.type          = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
   event.key.scancode  = scancode;
@@ -40,7 +43,7 @@ SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 0, bo
 }
 
 // Builds a mouse button event as SDL would deliver it.
-SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t timestamp = 0 ) {
+SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
   event.button.button    = button;
@@ -51,57 +54,122 @@ SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t tim
   return event;
 }
 
-SDL_Event MotionEvent( Vec2 position, Vec2 delta ) {
-  auto event        = SDL_Event{};
-  event.type        = SDL_EVENT_MOUSE_MOTION;
-  event.motion.x    = position.x;
-  event.motion.y    = position.y;
-  event.motion.xrel = delta.x;
-  event.motion.yrel = delta.y;
+// Builds a mouse motion event.
+SDL_Event MotionEvent( Vec2 position, Vec2 delta, uint64_t timestamp = 1 ) {
+  auto event             = SDL_Event{};
+  event.type             = SDL_EVENT_MOUSE_MOTION;
+  event.motion.x         = position.x;
+  event.motion.y         = position.y;
+  event.motion.xrel      = delta.x;
+  event.motion.yrel      = delta.y;
+  event.motion.timestamp = timestamp;
   return event;
 }
 
-SDL_Event WheelEvent( Vec2 delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL ) {
+// Builds a mouse wheel event.
+SDL_Event WheelEvent( Vec2 delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL, uint64_t timestamp = 1 ) {
   auto event            = SDL_Event{};
   event.type            = SDL_EVENT_MOUSE_WHEEL;
   event.wheel.x         = delta.x;
   event.wheel.y         = delta.y;
   event.wheel.direction = direction;
+  event.wheel.timestamp = timestamp;
   return event;
 }
 
-SDL_Event TextEvent( const char * text ) {
-  auto event      = SDL_Event{};
-  event.type      = SDL_EVENT_TEXT_INPUT;
-  event.text.text = text;
+// Builds a text input event viewing text, which must outlive the event.
+SDL_Event TextEvent( const char * text, uint64_t timestamp = 1 ) {
+  auto event           = SDL_Event{};
+  event.type           = SDL_EVENT_TEXT_INPUT;
+  event.text.text      = text;
+  event.text.timestamp = timestamp;
   return event;
 }
 
-// Returns the frame gathered so far.
-InputFrame Take( SDLInputService & service ) {
-  auto frame = InputFrame{};
-  service.TakeFrame( frame );
-  return frame;
+// Builds an event that carries only a type and a timestamp.
+SDL_Event PlainEvent( SDL_EventType type, uint64_t timestamp = 1 ) {
+  auto event             = SDL_Event{};
+  event.type             = type;
+  event.common.timestamp = timestamp;
+  return event;
 }
 
+// Builds a window event with its two data values.
+SDL_Event WindowEvent( SDL_EventType type, int data1 = 0, int data2 = 0, uint64_t timestamp = 1 ) {
+  auto event             = SDL_Event{};
+  event.type             = type;
+  event.window.data1     = data1;
+  event.window.data2     = data2;
+  event.window.timestamp = timestamp;
+  return event;
 }
 
-TEST( SDLInputServiceTest, TranslatesKeyPressesAndReleases ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( KeyEvent( SDL_SCANCODE_W, true, 1000 ) ) );
-  EXPECT_TRUE( service.ProcessEvent( KeyEvent( SDL_SCANCODE_W, false, 2000 ) ) );
+// Runs SDL's events subsystem, which works without a display, so tests can push events for the service to poll.
+class SDLInputServiceTest : public ::testing::Test {
+protected:
+  SDLInputService       service{ nullptr };
+  RecordingEventHandler handler;
 
-  const InputFrame frame = Take( service );
-  ASSERT_EQ( frame.events.size(), 2 );
-  EXPECT_EQ( frame.events[0].type, RawInputType::KeyDown );
-  EXPECT_EQ( frame.events[0].key, Key::W );
-  EXPECT_EQ( frame.events[0].timestamp, 1000 );
-  EXPECT_EQ( frame.events[1].type, RawInputType::KeyUp );
-  EXPECT_EQ( frame.events[1].key, Key::W );
-  EXPECT_EQ( frame.events[1].timestamp, 2000 );
+  void SetUp() override {
+    ASSERT_TRUE( SDL_Init( SDL_INIT_EVENTS ) ) << SDL_GetError();
+    SDL_FlushEvents( SDL_EVENT_FIRST, SDL_EVENT_LAST );
+  }
+
+  void TearDown() override {
+    SDL_Quit();
+  }
+
+  // Adds an event to SDL's queue.
+  static void Push( SDL_Event event ) {
+    ASSERT_TRUE( SDL_PushEvent( &event ) ) << SDL_GetError();
+  }
+
+  // Polls until SDL's queue is empty. Returns how many events were taken.
+  int Drain() {
+    auto taken = 0;
+    while ( service.PollEvent( handler ) )
+      ++taken;
+    return taken;
+  }
+};
+
 }
 
-TEST( SDLInputServiceTest, MapsScancodesToKeys ) {
+TEST_F( SDLInputServiceTest, PollEventTakesOneEventPerCallAndReturnsFalseWhenEmpty ) {
+  EXPECT_FALSE( service.PollEvent( handler ) );
+
+  Push( KeyEvent( SDL_SCANCODE_W, true ) );
+  Push( KeyEvent( SDL_SCANCODE_W, false ) );
+  EXPECT_TRUE( service.PollEvent( handler ) );
+  EXPECT_EQ( handler.Events().size(), 1 );
+  EXPECT_TRUE( service.PollEvent( handler ) );
+  EXPECT_EQ( handler.Events().size(), 2 );
+  EXPECT_FALSE( service.PollEvent( handler ) );
+}
+
+TEST_F( SDLInputServiceTest, StoppingMidQueueLeavesTheRestInSDL ) {
+  Push( PlainEvent( SDL_EVENT_QUIT ) );
+  Push( KeyEvent( SDL_SCANCODE_A, true ) );
+  EXPECT_TRUE( service.PollEvent( handler ) );
+  EXPECT_EQ( SDL_PeepEvents( nullptr, 0, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST ), 1 );
+
+  EXPECT_EQ( Drain(), 1 );
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0].type, PlatformInputType::Quit );
+  EXPECT_EQ( handler.Events()[1].key, Key::A );
+}
+
+TEST_F( SDLInputServiceTest, TranslatesKeyPressesAndReleases ) {
+  Push( KeyEvent( SDL_SCANCODE_W, true, 1000 ) );
+  Push( KeyEvent( SDL_SCANCODE_W, false, 2000 ) );
+  EXPECT_EQ( Drain(), 2 );
+
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = true, .timestamp = 1000 } ) );
+  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = false, .timestamp = 2000 } ) );
+}
+
+TEST_F( SDLInputServiceTest, MapsScancodesToKeys ) {
   const auto expected = std::vector<std::pair<SDL_Scancode, Key>>{
     { SDL_SCANCODE_A, Key::A },
     { SDL_SCANCODE_Z, Key::Z },
@@ -129,89 +197,99 @@ TEST( SDLInputServiceTest, MapsScancodesToKeys ) {
     { SDL_SCANCODE_KP_PERIOD, Key::KeypadPeriod },
   };
 
-  auto service = SDLInputService{ nullptr };
   for ( const auto & [scancode, key] : expected )
-    std::ignore = service.ProcessEvent( KeyEvent( scancode, true ) );
+    Push( KeyEvent( scancode, true ) );
+  std::ignore = Drain();
 
-  const InputFrame frame = Take( service );
-  ASSERT_EQ( frame.events.size(), expected.size() );
+  ASSERT_EQ( handler.Events().size(), expected.size() );
   for ( size_t i = 0; i < expected.size(); ++i )
-    EXPECT_EQ( frame.events[i].key, expected[i].second ) << "scancode " << expected[i].first;
+    EXPECT_EQ( handler.Events()[i].key, expected[i].second ) << "scancode " << expected[i].first;
 }
 
-TEST( SDLInputServiceTest, DropsRepeatsAndUnknownKeys ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( KeyEvent( SDL_SCANCODE_A, true, 0, true ) ) );
-  EXPECT_TRUE( service.ProcessEvent( KeyEvent( SDL_SCANCODE_MUTE, true ) ) );
-  EXPECT_TRUE( Take( service ).events.empty() );
+TEST_F( SDLInputServiceTest, DropsRepeatsAndUnknownKeysButStillTakesThem ) {
+  Push( KeyEvent( SDL_SCANCODE_A, true, 1, true ) );
+  Push( KeyEvent( SDL_SCANCODE_MUTE, true ) );
+  EXPECT_TRUE( service.PollEvent( handler ) );
+  EXPECT_TRUE( service.PollEvent( handler ) );
+  EXPECT_FALSE( service.PollEvent( handler ) );
+  EXPECT_TRUE( handler.Events().empty() );
 }
 
-TEST( SDLInputServiceTest, TranslatesMouseButtons ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( SDL_BUTTON_LEFT, true, Vec2{ 5, 6 }, 10 ) ) );
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( SDL_BUTTON_RIGHT, true ) ) );
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( SDL_BUTTON_MIDDLE, true ) ) );
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( SDL_BUTTON_X1, true ) ) );
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( SDL_BUTTON_X2, false, Vec2{ 7, 8 } ) ) );
+TEST_F( SDLInputServiceTest, TranslatesMouseButtons ) {
+  Push( ButtonEvent( SDL_BUTTON_LEFT, true, Vec2{ 5, 6 }, 10 ) );
+  Push( ButtonEvent( SDL_BUTTON_RIGHT, true ) );
+  Push( ButtonEvent( SDL_BUTTON_MIDDLE, true ) );
+  Push( ButtonEvent( SDL_BUTTON_X1, true ) );
+  Push( ButtonEvent( SDL_BUTTON_X2, false, Vec2{ 7, 8 } ) );
+  Push( ButtonEvent( 9, true ) ); // Skye has no code for it: taken, but dropped.
+  EXPECT_EQ( Drain(), 6 );
 
-  const InputFrame frame = Take( service );
-  ASSERT_EQ( frame.events.size(), 5 );
-  EXPECT_EQ( frame.events[0].type, RawInputType::MouseButtonDown );
-  EXPECT_EQ( frame.events[0].button, MouseButton::Left );
-  EXPECT_EQ( frame.events[0].timestamp, 10 );
-  EXPECT_EQ( frame.events[1].button, MouseButton::Right );
-  EXPECT_EQ( frame.events[2].button, MouseButton::Middle );
-  EXPECT_EQ( frame.events[3].button, MouseButton::X1 );
-  EXPECT_EQ( frame.events[4].type, RawInputType::MouseButtonUp );
-  EXPECT_EQ( frame.events[4].button, MouseButton::X2 );
-  EXPECT_EQ( service.MousePosition(), ( Vec2{ 7, 8 } ) );
+  ASSERT_EQ( handler.Events().size(), 5 );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = Vec2{ 5, 6 }, .timestamp = 10 } ) );
+  EXPECT_EQ( handler.Events()[1].button, MouseButton::Right );
+  EXPECT_EQ( handler.Events()[2].button, MouseButton::Middle );
+  EXPECT_EQ( handler.Events()[3].button, MouseButton::X1 );
+  EXPECT_EQ( handler.Events()[4], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::X2, .down = false, .position = Vec2{ 7, 8 }, .timestamp = 1 } ) );
 }
 
-TEST( SDLInputServiceTest, DropsUnknownButtonsButKeepsTheirPosition ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( ButtonEvent( 9, true, Vec2{ 3, 4 } ) ) );
-  EXPECT_TRUE( Take( service ).events.empty() );
-  EXPECT_EQ( service.MousePosition(), ( Vec2{ 3, 4 } ) );
+TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
+  Push( MotionEvent( Vec2{ 10, 10 }, Vec2{ 2, 3 }, 5 ) );
+  Push( MotionEvent( Vec2{ 11, 9 }, Vec2{ 1, -1 }, 6 ) );
+  EXPECT_EQ( Drain(), 2 );
+
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 10, 10 }, .vector = Vec2{ 2, 3 }, .timestamp = 5 } ) );
+  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 11, 9 }, .vector = Vec2{ 1, -1 }, .timestamp = 6 } ) );
 }
 
-TEST( SDLInputServiceTest, AccumulatesMotionAndWheel ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( MotionEvent( Vec2{ 10, 10 }, Vec2{ 2, 3 } ) ) );
-  EXPECT_TRUE( service.ProcessEvent( MotionEvent( Vec2{ 11, 9 }, Vec2{ 1, -1 } ) ) );
-  EXPECT_TRUE( service.ProcessEvent( WheelEvent( Vec2{ 0, 1 } ) ) );
-  EXPECT_TRUE( service.ProcessEvent( WheelEvent( Vec2{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) ) );
+TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
+  Push( WheelEvent( Vec2{ 0, 1 }, SDL_MOUSEWHEEL_NORMAL, 7 ) );
+  Push( WheelEvent( Vec2{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
+  EXPECT_EQ( Drain(), 2 );
 
-  const InputFrame frame = Take( service );
-  EXPECT_EQ( frame.mouseDelta, ( Vec2{ 3, 2 } ) );
-  EXPECT_EQ( frame.wheelDelta, ( Vec2{ -1, -1 } ) );
-  EXPECT_EQ( service.MousePosition(), ( Vec2{ 11, 9 } ) );
-
-  const InputFrame next = Take( service );
-  EXPECT_EQ( next.mouseDelta, Vec2{} );
-  EXPECT_EQ( next.wheelDelta, Vec2{} );
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = Vec2{ 0, 1 }, .timestamp = 7 } ) );
+  EXPECT_EQ( handler.Events()[1].vector, ( Vec2{ -1, -2 } ) );
 }
 
-TEST( SDLInputServiceTest, GathersText ) {
-  auto service = SDLInputService{ nullptr };
-  EXPECT_TRUE( service.ProcessEvent( TextEvent( "ab" ) ) );
-  EXPECT_TRUE( service.ProcessEvent( TextEvent( "c" ) ) );
-  EXPECT_EQ( Take( service ).text, "abc" );
-  EXPECT_TRUE( Take( service ).text.empty() );
+TEST_F( SDLInputServiceTest, TranslatesTextOneEventAtATime ) {
+  Push( TextEvent( "ab", 3 ) );
+  Push( TextEvent( "\xC3\xA9" ) );
+  EXPECT_EQ( Drain(), 2 );
+
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Text, .text = "ab", .timestamp = 3 } ) );
+  EXPECT_EQ( handler.Events()[1].text, "\xC3\xA9" );
 }
 
-TEST( SDLInputServiceTest, IgnoresNonInputEvents ) {
-  auto service = SDLInputService{ nullptr };
-  auto quit    = SDL_Event{};
-  quit.type    = SDL_EVENT_QUIT;
-  EXPECT_FALSE( service.ProcessEvent( quit ) );
+TEST_F( SDLInputServiceTest, TranslatesQuitAndWindowEvents ) {
+  Push( PlainEvent( SDL_EVENT_QUIT, 11 ) );
+  Push( WindowEvent( SDL_EVENT_WINDOW_RESIZED, 1280, 720, 12 ) );
+  Push( WindowEvent( SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0, 13 ) );
+  Push( WindowEvent( SDL_EVENT_WINDOW_FOCUS_GAINED, 0, 0, 14 ) );
+  EXPECT_EQ( Drain(), 4 );
 
-  auto resized = SDL_Event{};
-  resized.type = SDL_EVENT_WINDOW_RESIZED;
-  EXPECT_FALSE( service.ProcessEvent( resized ) );
+  const auto expected = std::vector<PlatformInput>{
+    { .type = PlatformInputType::Quit, .timestamp = 11 },
+    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 1280, 720 }, .timestamp = 12 },
+    { .type = PlatformInputType::WindowFocus, .down = false, .timestamp = 13 },
+    { .type = PlatformInputType::WindowFocus, .down = true, .timestamp = 14 },
+  };
+  ASSERT_EQ( handler.Events().size(), expected.size() );
+  for ( size_t i = 0; i < expected.size(); ++i )
+    EXPECT_EQ( handler.Events()[i], expected[i] ) << "event " << i;
 }
 
-TEST( SDLInputServiceTest, RecordsCursorModeAndTextInputWithoutAWindow ) {
-  auto service = SDLInputService{ nullptr };
+TEST_F( SDLInputServiceTest, OtherEventsAreTakenButInvokeNothing ) {
+  // Pixel size changes are not resizes: sizes are reported in window coordinates only.
+  Push( WindowEvent( SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 2560, 1440 ) );
+  Push( WindowEvent( SDL_EVENT_WINDOW_MOVED, 10, 10 ) );
+  Push( PlainEvent( SDL_EVENT_USER ) );
+  EXPECT_EQ( Drain(), 3 );
+  EXPECT_TRUE( handler.Events().empty() );
+}
+
+TEST_F( SDLInputServiceTest, RecordsCursorModeAndTextInputWithoutAWindow ) {
   EXPECT_EQ( service.CurrentCursorMode(), CursorMode::Normal );
   service.SetCursorMode( CursorMode::Relative );
   EXPECT_EQ( service.CurrentCursorMode(), CursorMode::Relative );
@@ -222,6 +300,8 @@ TEST( SDLInputServiceTest, RecordsCursorModeAndTextInputWithoutAWindow ) {
   service.StopTextInput();
   EXPECT_FALSE( service.IsTextInputActive() );
 }
+
+namespace {
 
 // Counts the events it receives.
 class CountingComponent final : public skye::input::InputComponent {
@@ -238,26 +318,32 @@ public:
   }
 };
 
-TEST( SDLInputServiceTest, DrivesAnInputSystemsActions ) {
-  // States and IsDown() poll SDL's device state, which needs SDL's video subsystem, so only actions are driven here.
+}
+
+TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
+  // States and IsDown() poll SDL's device state, which needs SDL's video subsystem, so only events are driven here.
   auto       registry = skye::EntityRegistry{};
-  auto       service  = SDLInputService{ nullptr };
   auto       input    = skye::input::InputSystem{ registry, service };
   const auto jump     = input.NewAction();
-  auto       count    = 0;
+  auto       jumps    = 0;
+  auto       quits    = 0;
   input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
-  input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<CountingComponent>( count ), { jump } );
+  const skye::input::InputLayerID layer = input.CreateLayer();
+  input.AddComponent( layer, registry.CreateEntity(), std::make_unique<CountingComponent>( jumps ), { jump } );
+  input.AddComponent( layer, registry.CreateEntity(), std::make_unique<CountingComponent>( quits ), { input.Quit() } );
 
-  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_SPACE, true ) );
-  std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 0, true ) );
-  input.Update();
-  EXPECT_EQ( count, 1 );
+  Push( KeyEvent( SDL_SCANCODE_SPACE, true ) );
+  Push( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ) );
+  Push( PlainEvent( SDL_EVENT_QUIT ) );
+  while ( input.PollEvent() ) {
+  }
+  EXPECT_EQ( jumps, 1 );
+  EXPECT_EQ( quits, 1 );
 }
 
 // Reading SDL's keyboard and mouse state needs SDL's video subsystem and real device events, so only the
 // registration checks, which fail before SDL is asked, are tested here.
-TEST( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
-  auto service = SDLInputService{ nullptr };
+TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
   EXPECT_THROW( std::ignore = service.IsDown( Key::W ), skye::util::Failure );
   EXPECT_THROW( std::ignore = service.IsDown( MouseButton::Left ), skye::util::Failure );
   EXPECT_THROW( service.TrackForPolling( Key::Unknown ), skye::util::Failure );
@@ -268,10 +354,9 @@ TEST( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
   EXPECT_THROW( std::ignore = service.IsDown( Key::S ), skye::util::Failure );
 }
 
-TEST( SDLInputServiceTest, StampsFramesWithSDLTime ) {
-  auto           service = SDLInputService{ nullptr };
-  const uint64_t before  = SDL_GetTicksNS();
-  const auto     frame   = Take( service );
-  EXPECT_GE( frame.timestamp, before );
-  EXPECT_LE( frame.timestamp, SDL_GetTicksNS() );
+TEST_F( SDLInputServiceTest, NowIsSDLTime ) {
+  const uint64_t before = SDL_GetTicksNS();
+  const uint64_t now    = service.Now();
+  EXPECT_GE( now, before );
+  EXPECT_LE( now, SDL_GetTicksNS() );
 }

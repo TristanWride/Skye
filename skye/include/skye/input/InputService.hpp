@@ -2,57 +2,28 @@
 
 #include "skye/Vec2.hpp"
 #include "skye/input/InputCodes.hpp"
+#include "skye/input/PlatformEventHandler.hpp"
 
 #include <cstdint>
-#include <string>
-#include <vector>
 
 namespace skye::input {
 
-enum class RawInputType : uint8_t {
-  KeyDown,
-  KeyUp,
-  MouseButtonDown,
-  MouseButtonUp
-};
-
-// One key or mouse button transition, in Skye codes. Key repeats are not reported.
-struct RawInputEvent {
-  RawInputType type      = RawInputType::KeyDown;
-  Key          key       = Key::Unknown;      // For KeyDown and KeyUp.
-  MouseButton  button    = MouseButton::Left; // For MouseButtonDown and MouseButtonUp.
-  uint64_t     timestamp = 0;                 // In the service's units.
-};
-
-// Everything a service gathered between two InputService::TakeFrame() calls.
-struct InputFrame {
-  std::vector<RawInputEvent> events;        // In the order they happened.
-  Vec2                       mouseDelta;    // Total mouse motion.
-  Vec2                       wheelDelta;    // Total wheel scrolling: x right, y away from the user.
-  std::string                text;          // UTF-8 text typed while text input was active.
-  uint64_t                   timestamp = 0; // When the frame was taken, in the same units as the events.
-
-  // Empties the frame, keeping its capacity.
-  void Clear() noexcept {
-    events.clear();
-    mouseDelta = Vec2{};
-    wheelDelta = Vec2{};
-    text.clear();
-    timestamp = 0;
-  }
-};
-
-// Device layer under InputSystem: gathers raw input from a platform between frames, and answers polls of whether a
-// key or button is held. Only keys and buttons registered with TrackForPolling() may be polled; how a service answers
-// is up to it (a platform service reads the device's own state, a service that cannot do that tracks it itself).
+// Device layer under InputSystem: takes platform events one at a time, handing each straight to a handler, and
+// answers polls of the devices' current state. Events are never gathered or kept.
+// Only keys and buttons registered with TrackForPolling() may be polled; how a service answers is up to it (a platform
+// service reads the device's own state, a service that cannot do that tracks it itself).
 class InputService {
 public:
   virtual ~InputService() = default;
 
-  // Moves the input gathered since the last call into out, which is cleared first, stamps it with the current time
-  // and starts gathering afresh.
-  // Implementations swap buffers with out, so neither side allocates once their capacities have grown.
-  virtual void TakeFrame( InputFrame & out ) = 0;
+  // Takes the next platform event, if any, and invokes the handler's callback for it before returning. Returns false
+  // if there was no event, like SDL_PollEvent(). An event the handler has no callback for, or that is dropped (a key
+  // repeat, an unknown key), invokes nothing but is still taken, so the result is true.
+  // Call it in a loop until it returns false; the caller may stop between any two events and carry on later.
+  virtual bool PollEvent( PlatformEventHandler & handler ) = 0;
+
+  // Returns the current time, in the units of event timestamps.
+  [[nodiscard]] virtual uint64_t Now() const = 0;
 
   // Registers the key for IsDown(). Registering twice does nothing. Fails if the key is Unknown or out of range.
   virtual void TrackForPolling( Key key ) = 0;
@@ -60,13 +31,14 @@ public:
   // Registers the button for IsDown(). Registering twice does nothing. Fails if the button is out of range.
   virtual void TrackForPolling( MouseButton button ) = 0;
 
-  // Returns whether the key is held now. Fails if the key was not registered with TrackForPolling().
+  // Returns whether the platform reports the key held now. Fails if the key was not registered with TrackForPolling().
   [[nodiscard]] virtual bool IsDown( Key key ) const = 0;
 
-  // Returns whether the button is held now. Fails if the button was not registered with TrackForPolling().
+  // Returns whether the platform reports the button held now. Fails if the button was not registered with
+  // TrackForPolling().
   [[nodiscard]] virtual bool IsDown( MouseButton button ) const = 0;
 
-  // Returns the mouse position in window coordinates, as of the latest gathered input.
+  // Returns the platform's current mouse position, in window coordinates.
   [[nodiscard]] virtual Vec2 MousePosition() const = 0;
 
   // Changes how the cursor behaves over the window.
@@ -75,7 +47,7 @@ public:
   // Returns the mode last set with SetCursorMode() (Normal at first).
   [[nodiscard]] virtual CursorMode CurrentCursorMode() const = 0;
 
-  // Starts reporting typed text in InputFrame::text.
+  // Starts reporting typed text through PlatformEventHandler::OnText().
   virtual void StartTextInput() = 0;
 
   // Stops reporting typed text.

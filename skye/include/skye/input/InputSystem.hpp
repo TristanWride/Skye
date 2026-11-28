@@ -8,6 +8,7 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
+#include "skye/input/PlatformEventHandler.hpp"
 
 #include <array>
 #include <cstddef>
@@ -38,30 +39,44 @@ public:
   virtual InputHandlerResult OnInputEvent( EntityID self, const InputEvent & event, InputSystem & input ) = 0;
 };
 
-// Turns raw device input from an InputService into actions and states, and delivers them to input components.
+// Turns platform events from an InputService into input events, and delivers them to input components as they
+// happen. Nothing is buffered: each PollEvent() takes one platform event from the service and delivers what it
+// produces before returning. Intended loop, once per frame:
 //
-// Actions come from the service's ordered raw events: they fire on a mapped key or button being pressed or released
-// (value 1 or 0). Key repeats are never new presses. Actions exist only as events: nothing records that one fired.
+//   while ( input.PollEvent() ) {
+//     if ( quitRequested ) break; // Set by a component subscribed to Quit(); the rest wait for the next frame.
+//   }
+//   input.PollStates(); // After the events, so the platform's key state is current.
 //
-// States come from polling: MapState() registers its key or button with the service for polling, and once per
-// Update() each state's value becomes clamp( defaultValue + the values of all its mapped keys and buttons that the
-// service reports held, min, max ). A state sends at most one Changed per Update(), before the frame's action events,
-// and only if its value differs from the previous Update()'s. So a key pressed and released between two updates fires
-// its actions but leaves states unchanged.
-// IsDown() polls the service too, for keys and buttons registered through MapState() or TrackForPolling().
+// Inputs come in three kinds, all subscribed to by InputID and delivered the same way:
+// - Actions fire on a mapped key or button being pressed or released (Pressed with value 1, Released with value 0),
+//   from PollEvent(). Key repeats are never new presses. Actions fired by a mouse button carry the mouse position.
+//   Actions exist only as events: nothing records that one fired.
+// - States come from polling: MapState() registers its key or button with the service for polling, and each
+//   PollStates() sets each state's value to clamp( defaultValue + the values of all its mapped keys and buttons that
+//   the service reports held, min, max ). A state sends at most one Changed per PollStates(), stamped with the
+//   service's Now(), and only if its value differs from the previous PollStates()'s. So a key pressed and released
+//   between two PollStates() fires its actions but leaves states unchanged.
+// - Built-in inputs, created with the system, fire Occurred for the platform's other events, from PollEvent():
+//   MouseMotion() (position and vector, the motion), MouseWheel() (vector: x right, y away from the user),
+//   TextInput() (text, a view valid only during the OnInputEvent() call), Quit(), WindowResized() (vector, the new
+//   size in window coordinates) and WindowFocus() (value 1 on gaining focus, 0 on losing it). They cannot be mapped.
+// IsDown() and MousePosition() ask the service, which reads the platform's current state. During an event that state
+// may already be ahead of the event being delivered. IsDown() needs the key or button registered through MapState()
+// or TrackForPolling().
 //
 // Layers: every input component belongs to one layer. Events visit layers in priority order, highest first: creation
 // order until SetLayerOrder() is called, and layers created later go last. Within a layer, every component subscribed
 // to the event's input receives it, in unspecified order. If any of them returns Consume, the rest of that layer still
 // receives the event but lower layers do not.
 //
-// Dispatch: events are delivered as they are produced and never kept afterwards. Update() takes the service's frame,
-// then polls the states in the order they were created, delivering each state's Changed as soon as it is polled.
-// So during a state's Changed, State() returns this frame's values for states created before it and the previous
-// Update()'s for states created after it; every action handler sees this frame's values for all states. Update() then
-// delivers the actions of each raw event in device order. Each input event is delivered to every layer before the
-// next. Inside OnInputEvent, handlers may change their own data, queue EventSystem events, call the queries below and
-// destroy entities through the registry:
+// Dispatch: events are delivered as they are produced and never kept afterwards. A platform event's actions go out
+// one by one in mapping order. PollStates() polls the states in the order they were created, delivering each
+// state's Changed as soon as it is polled, so during a state's Changed, State() returns the new values of states
+// created before it and the previous ones of states created after it; during PollEvent(), State() returns the values
+// from the latest PollStates(). Each input event is delivered to every layer before the next. Inside OnInputEvent,
+// handlers may change their own data, queue EventSystem events, call the queries below and destroy entities through
+// the registry:
 // - A destroyed entity's component receives no further events. Its object is deleted only once the current event's
 //   dispatch ends, so a handler may destroy its own entity and keep running until it returns.
 // - AddComponent, RemoveComponent, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction and MapState are
@@ -70,12 +85,12 @@ public:
 //   component removed by RemoveComponent can still receive it), and IsSubscribed() and HasComponent() report the
 //   old state. CreateLayer() returns the new ID at once, usable in other deferred calls. Deferred calls about an
 //   entity that is destroyed before they are applied are dropped.
-//   A MapAction() made during dispatch fires from the next raw event, even when the current raw event still has
-//   other actions to deliver.
-//   A MapState() made during dispatch shows the next time its state is polled: later in the same Update() if that
-//   state has not been polled yet, otherwise from the next Update().
-// - NewAction(), NewState() and TrackForPolling() take effect at once, but a state created during an Update() is first
-//   polled at the next one. Update() may not be called.
+//   A MapAction() made during dispatch fires from the next platform event, even when the current one still has other
+//   actions to deliver.
+//   A MapState() made during dispatch shows the next time its state is polled: later in the same PollStates() if that
+//   state has not been polled yet, otherwise at the next PollStates().
+// - NewAction(), NewState() and TrackForPolling() take effect at once, but a state created during a PollStates() is
+//   first polled at the next one. PollEvent() and PollStates() may not be called.
 //
 // Input components are stored in a ComponentStorage registered with the registry, so EntityRegistry::DestroyEntity()
 // deletes them. One input component per entity. The registry and service must outlive the system.
@@ -84,7 +99,8 @@ class InputSystem {
 private:
   enum class InputKind : uint8_t {
     Action,
-    State
+    State,
+    BuiltIn
   };
 
   // A key or button mapped to a state, and the value it adds while held.
@@ -119,6 +135,34 @@ private:
     std::vector<InputID>            subscribed;
   };
 
+  // The built-in inputs' IDs.
+  struct BuiltIns {
+    InputID mouseMotion   = 0;
+    InputID mouseWheel    = 0;
+    InputID textInput     = 0;
+    InputID quit          = 0;
+    InputID windowResized = 0;
+    InputID windowFocus   = 0;
+  };
+
+  // Receives the service's platform events for the system, keeping the callbacks out of InputSystem's public API.
+  class PlatformHandler final : public PlatformEventHandler {
+  private:
+    InputSystem & system_;
+
+  public:
+    explicit PlatformHandler( InputSystem & system ) noexcept;
+
+    void OnKey( Key key, bool down, uint64_t timestamp ) override;
+    void OnMouseButton( MouseButton button, bool down, Vec2 position, uint64_t timestamp ) override;
+    void OnMouseMotion( Vec2 position, Vec2 delta, uint64_t timestamp ) override;
+    void OnMouseWheel( Vec2 delta, uint64_t timestamp ) override;
+    void OnText( std::string_view text, uint64_t timestamp ) override;
+    void OnQuit( uint64_t timestamp ) override;
+    void OnWindowResized( Vec2 size, uint64_t timestamp ) override;
+    void OnWindowFocus( bool focused, uint64_t timestamp ) override;
+  };
+
   using DeferredCall = std::move_only_function<void()>;
 
   // Keys first, then mouse buttons.
@@ -137,15 +181,17 @@ private:
   std::vector<InputID>                                 states_;          // Every state, in creation order.
   std::array<std::vector<ActionBinding>, SOURCE_COUNT> actionBindings_;
   std::array<bool, SOURCE_COUNT>                       tracked_{};      // Registered with the service for polling.
-  std::array<bool, SOURCE_COUNT>                       heldByEvents_{}; // From raw events: only filters repeats and stray releases out of actions.
-  InputFrame                                           frame_;
+  std::array<bool, SOURCE_COUNT>                       heldByEvents_{}; // From platform events: only filters repeats and stray releases out of actions.
+  BuiltIns                                             builtIns_;
+  PlatformHandler                                      handler_{ *this };
   std::vector<EntityID>                                recipients_; // Copy of one layer's subscribers for the current event.
   std::vector<std::unique_ptr<InputComponent>>         released_;   // Components destroyed during dispatch, deleted after it.
   std::vector<DeferredCall>                            deferred_;
   bool                                                 dispatching_{ false };
 
 public:
-  // Registers the input component type with the registry. Fails if another InputSystem uses the same registry.
+  // Registers the input component type with the registry and creates the built-in inputs. Fails if another
+  // InputSystem uses the same registry.
   explicit InputSystem( EntityRegistry & registry, InputService & service );
 
   // Neither copyable nor movable: the registry's release callback points at this system.
@@ -163,23 +209,41 @@ public:
   // Creates a state: an input with a value, which fires Changed events. Fails if min > max.
   [[nodiscard]] InputID NewState( float defaultValue = 0.0f, float min = -1.0f, float max = 1.0f );
 
+  // Returns the built-in input fired by mouse motion, with the new position and the motion.
+  [[nodiscard]] InputID MouseMotion() const noexcept;
+
+  // Returns the built-in input fired by wheel scrolling, with the scrolling: x right, y away from the user.
+  [[nodiscard]] InputID MouseWheel() const noexcept;
+
+  // Returns the built-in input fired by typed text while text input is active, with a view of the UTF-8 text.
+  [[nodiscard]] InputID TextInput() const noexcept;
+
+  // Returns the built-in input fired when the user or the system asks the application to quit.
+  [[nodiscard]] InputID Quit() const noexcept;
+
+  // Returns the built-in input fired when the window is resized, with its new size in window coordinates.
+  [[nodiscard]] InputID WindowResized() const noexcept;
+
+  // Returns the built-in input fired when the window gains (value 1) or loses (value 0) keyboard focus.
+  [[nodiscard]] InputID WindowFocus() const noexcept;
+
   // Fires the action when the key is pressed or released. Mapping the same thing twice does nothing. Fails if the key
-  // is Unknown or out of range, the trigger is Changed, or the ID is not an action.
+  // is Unknown or out of range, the trigger is not Pressed or Released, or the ID is not an action.
   void MapAction( Key key, Trigger trigger, InputID action );
 
   // Fires the action when the button is pressed or released. Fails as MapAction( Key, ... ) does.
   void MapAction( MouseButton button, Trigger trigger, InputID action );
 
   // Adds value to the state while the key is held, replacing any value this key already had for it, and registers the
-  // key for polling. The state's value reflects the mapping from the next Update() on (with a Changed event if that
-  // changes it). Fails if the key is Unknown or out of range, or the ID is not a state.
+  // key for polling. The state's value reflects the mapping from the next PollStates() on (with a Changed event if
+  // that changes it). Fails if the key is Unknown or out of range, or the ID is not a state.
   void MapState( Key key, InputID state, float value );
 
   // Adds value to the state while the button is held. Behaves and fails as MapState( Key, ... ) does.
   void MapState( MouseButton button, InputID state, float value );
 
-  // Returns the state's value as of the latest Update() (its clamped default before the first). Fails if the ID is not
-  // a state.
+  // Returns the state's value as of the latest PollStates() (its clamped default before the first). Fails if the ID
+  // is not a state.
   [[nodiscard]] float State( InputID state ) const;
 
   // Creates a layer with the lowest priority so far.
@@ -220,9 +284,14 @@ public:
   // Returns whether the entity's component is subscribed to the input (false if it has no input component).
   [[nodiscard]] bool IsSubscribed( EntityID entity, InputID input ) const;
 
-  // Takes the service's frame, polls the states and delivers the frame's events. Call once per frame. Fails if called
-  // during dispatch.
-  void Update();
+  // Takes one platform event from the service and delivers the input events it produces before returning. Returns
+  // false if the service had no event. Call it in a loop until it returns false; stopping early leaves the remaining
+  // events for later calls. Fails if called during dispatch.
+  bool PollEvent();
+
+  // Polls every state and delivers a Changed for each whose value changed. Call once per frame, after PollEvent()
+  // returns false. Fails if called during dispatch.
+  void PollStates();
 
   // Registers the key with the service for polling, so IsDown() can be asked about it. Registering twice does nothing.
   // Fails if the key is Unknown or out of range.
@@ -237,8 +306,8 @@ public:
   // Returns whether the button is registered for polling, by TrackForPolling() or MapState().
   [[nodiscard]] bool IsTracked( MouseButton button ) const;
 
-  // Returns whether the service reports the key held now (not as of a particular raw event). Fails if the key is not
-  // registered for polling.
+  // Returns whether the service reports the key held now (not as of a particular platform event). Fails if the key is
+  // not registered for polling.
   [[nodiscard]] bool IsDown( Key key ) const;
 
   // Returns whether the service reports the button held now. Fails if the button is not registered for polling.
@@ -247,22 +316,13 @@ public:
   // Returns the service's current mouse position.
   [[nodiscard]] Vec2 MousePosition() const;
 
-  // Returns the mouse motion in the current frame.
-  [[nodiscard]] Vec2 MouseDelta() const noexcept;
-
-  // Returns the wheel scrolling in the current frame.
-  [[nodiscard]] Vec2 WheelDelta() const noexcept;
-
-  // Returns the UTF-8 text typed in the current frame. Valid until the next Update().
-  [[nodiscard]] std::string_view Text() const noexcept;
-
   // Changes how the cursor behaves, through the service.
   void SetCursorMode( CursorMode mode );
 
   // Returns the service's cursor mode.
   [[nodiscard]] CursorMode CurrentCursorMode() const;
 
-  // Starts reporting typed text, through the service.
+  // Starts reporting typed text through TextInput(), through the service.
   void StartTextInput();
 
   // Stops reporting typed text, through the service.
@@ -278,6 +338,9 @@ private:
   // Returns the source index of a button. Fails if the button is out of range.
   [[nodiscard]] static size_t SourceOf( MouseButton button );
 
+  // Creates an input of the given kind.
+  [[nodiscard]] InputID NewInput( Input data );
+
   // Returns the input's data. Fails if the ID is not of the given kind.
   [[nodiscard]] const Input & InputOf( InputID input, InputKind kind ) const;
 
@@ -286,6 +349,9 @@ private:
 
   // Fails if the ID is not a created layer.
   void CheckLayer( InputLayerID layer ) const;
+
+  // Fails if called during dispatch, naming the caller.
+  void CheckNotDispatching( std::string_view caller ) const;
 
   // Runs call now, or after the current event if dispatching.
   void RunOrDefer( DeferredCall call );
@@ -332,8 +398,8 @@ private:
   // Returns the layer's subscriber list for an input, growing it if needed.
   [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
 
-  // Turns one raw event into action events, delivering each as it is produced.
-  void ProcessRawEvent( const RawInputEvent & raw );
+  // Turns a key or button transition into action events, delivering each as it is produced.
+  void ProcessSource( size_t source, bool down, Vec2 position, uint64_t timestamp );
 
   // Delivers one input event to the layers, then applies deferred calls.
   void Dispatch( const InputEvent & event );

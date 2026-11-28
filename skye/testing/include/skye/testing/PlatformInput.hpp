@@ -1,0 +1,40 @@
+#pragma once
+
+#include "skye/Vec2.hpp"
+#include "skye/input/InputCodes.hpp"
+
+#include <cstdint>
+#include <string>
+
+namespace skye::testing {
+
+// Which PlatformEventHandler callback a PlatformInput stands for.
+enum class PlatformInputType : uint8_t {
+  Key,
+  MouseButton,
+  MouseMotion,
+  MouseWheel,
+  Text,
+  Quit,
+  WindowResized,
+  WindowFocus,
+  Unhandled // A platform event with no callback: taken, but invokes nothing.
+};
+
+// One platform event as test code describes it: queued by MockInputService and recorded by RecordingEventHandler.
+// Only test code keeps events like this; services and InputSystem never do.
+struct PlatformInput {
+  PlatformInputType  type   = PlatformInputType::Unhandled;
+  input::Key         key    = input::Key::Unknown;      // For Key.
+  input::MouseButton button = input::MouseButton::Left; // For MouseButton.
+  bool               down   = false;                    // Pressed for Key and MouseButton, focused for WindowFocus.
+  Vec2               position;                          // For MouseButton and MouseMotion.
+  Vec2               vector;                            // The motion, the scrolling or the size.
+  std::string        text;                              // For Text.
+  uint64_t           timestamp = 0;
+
+  // Compares every field.
+  [[nodiscard]] friend bool operator==( const PlatformInput &, const PlatformInput & ) = default;
+};
+
+}

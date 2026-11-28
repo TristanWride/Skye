@@ -2,102 +2,180 @@
 #include "skye/Vec2.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
+#include "skye/input/PlatformEventHandler.hpp"
 #include "skye/testing/MockInputService.hpp"
+#include "skye/testing/PlatformInput.hpp"
+#include "skye/testing/RecordingEventHandler.hpp"
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
+#include <cstdint>
+#include <string>
+#include <string_view>
 #include <tuple>
+#include <vector>
 
 namespace {
 
 using skye::Vec2;
 using skye::input::CursorMode;
-using skye::input::InputFrame;
 using skye::input::Key;
 using skye::input::MouseButton;
-using skye::input::RawInputEvent;
-using skye::input::RawInputType;
 using skye::testing::MockInputService;
+using skye::testing::PlatformInput;
+using skye::testing::PlatformInputType;
+using skye::testing::RecordingEventHandler;
+
+// Takes every queued event into the handler. Returns how many were taken.
+int Drain( MockInputService & mock, RecordingEventHandler & handler ) {
+  auto taken = 0;
+  while ( mock.PollEvent( handler ) )
+    ++taken;
+  return taken;
+}
 
 }
 
-TEST( MockInputServiceTest, TakeFrameHandsOverRecordedInput ) {
-  auto mock = MockInputService{};
+TEST( MockInputServiceTest, PollEventTakesOneEventPerCall ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
+  EXPECT_FALSE( mock.PollEvent( handler ) );
+
   mock.Press( Key::A, 10 );
-  mock.PressButton( MouseButton::Right, 11 );
-  mock.ReleaseButton( MouseButton::Right, 12 );
-  mock.Release( Key::A, 13 );
-  mock.MoveMouse( Vec2{ 3, 4 } );
-  mock.MoveMouse( Vec2{ 1, -1 } );
-  mock.Scroll( Vec2{ 0, 2 } );
-  mock.TypeText( "hi" );
-  mock.TypeText( " there" );
-
-  auto frame = InputFrame{};
-  mock.TakeFrame( frame );
-  EXPECT_EQ( mock.FramesTaken(), 1 );
-
-  ASSERT_EQ( frame.events.size(), 4 );
-  EXPECT_EQ( frame.events[0].type, RawInputType::KeyDown );
-  EXPECT_EQ( frame.events[0].key, Key::A );
-  EXPECT_EQ( frame.events[0].timestamp, 10 );
-  EXPECT_EQ( frame.events[1].type, RawInputType::MouseButtonDown );
-  EXPECT_EQ( frame.events[1].button, MouseButton::Right );
-  EXPECT_EQ( frame.events[2].type, RawInputType::MouseButtonUp );
-  EXPECT_EQ( frame.events[3].type, RawInputType::KeyUp );
-  EXPECT_EQ( frame.events[3].timestamp, 13 );
-  EXPECT_EQ( frame.mouseDelta, ( Vec2{ 4, 3 } ) );
-  EXPECT_EQ( frame.wheelDelta, ( Vec2{ 0, 2 } ) );
-  EXPECT_EQ( frame.text, "hi there" );
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 4, 3 } ) );
+  mock.Release( Key::A, 11 );
+  EXPECT_EQ( mock.PendingEvents(), 2 );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_EQ( handler.Events().size(), 1 );
+  EXPECT_EQ( mock.PendingEvents(), 1 );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_FALSE( mock.PollEvent( handler ) );
+  EXPECT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( mock.EventsTaken(), 2 );
 }
 
-TEST( MockInputServiceTest, EachFrameStartsEmpty ) {
-  auto mock  = MockInputService{};
-  auto frame = InputFrame{};
-  mock.Press( Key::A );
-  mock.MoveMouse( Vec2{ 1, 1 } );
-  mock.TypeText( "x" );
-  mock.TakeFrame( frame );
+TEST( MockInputServiceTest, DeliversEachEventToItsCallback ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
+  mock.Press( Key::A, 10 );
+  mock.MoveMouse( Vec2{ 3, 4 }, 11 );
+  mock.PressButton( MouseButton::Right, 12 );
+  mock.MoveMouse( Vec2{ 1, -1 }, 13 );
+  mock.ReleaseButton( MouseButton::Right, 14 );
+  mock.Release( Key::A, 15 );
+  mock.Scroll( Vec2{ 0, 2 }, 16 );
+  mock.TypeText( "hi", 17 );
+  mock.ResizeWindow( Vec2{ 800, 600 }, 18 );
+  mock.FocusWindow( true, 19 );
+  mock.RequestQuit( 20 );
+  EXPECT_EQ( Drain( mock, handler ), 11 );
 
-  mock.TakeFrame( frame );
-  EXPECT_TRUE( frame.events.empty() );
-  EXPECT_EQ( frame.mouseDelta, Vec2{} );
-  EXPECT_EQ( frame.wheelDelta, Vec2{} );
-  EXPECT_TRUE( frame.text.empty() );
-  // The position persists across frames; only the delta is per frame.
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 1, 1 } ) );
+  const auto expected = std::vector<PlatformInput>{
+    { .type = PlatformInputType::Key, .key = Key::A, .down = true, .timestamp = 10 },
+    { .type = PlatformInputType::MouseMotion, .position = Vec2{ 3, 4 }, .vector = Vec2{ 3, 4 }, .timestamp = 11 },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = true, .position = Vec2{ 3, 4 }, .timestamp = 12 },
+    { .type = PlatformInputType::MouseMotion, .position = Vec2{ 4, 3 }, .vector = Vec2{ 1, -1 }, .timestamp = 13 },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = false, .position = Vec2{ 4, 3 }, .timestamp = 14 },
+    { .type = PlatformInputType::Key, .key = Key::A, .down = false, .timestamp = 15 },
+    { .type = PlatformInputType::MouseWheel, .vector = Vec2{ 0, 2 }, .timestamp = 16 },
+    { .type = PlatformInputType::Text, .text = "hi", .timestamp = 17 },
+    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 800, 600 }, .timestamp = 18 },
+    { .type = PlatformInputType::WindowFocus, .down = true, .timestamp = 19 },
+    { .type = PlatformInputType::Quit, .timestamp = 20 },
+  };
+  ASSERT_EQ( handler.Events().size(), expected.size() );
+  for ( size_t i = 0; i < expected.size(); ++i )
+    EXPECT_EQ( handler.Events()[i], expected[i] ) << "event " << i;
 }
 
-TEST( MockInputServiceTest, TakeFrameReusesCapacity ) {
-  auto mock  = MockInputService{};
-  auto frame = InputFrame{};
-  for ( int i = 0; i < 64; ++i )
-    mock.Press( Key::A );
-  mock.TakeFrame( frame );
-  for ( int i = 0; i < 64; ++i )
-    mock.Press( Key::A );
-  mock.TakeFrame( frame );
-
-  // Both buffers have now grown, so further frames of the same size swap them without allocating.
-  const RawInputEvent * first = frame.events.data();
-  for ( int i = 0; i < 64; ++i )
-    mock.Press( Key::A );
-  mock.TakeFrame( frame );
-  for ( int i = 0; i < 64; ++i )
-    mock.Press( Key::A );
-  mock.TakeFrame( frame );
-  EXPECT_EQ( frame.events.data(), first );
-  EXPECT_EQ( frame.events.size(), 64 );
+TEST( MockInputServiceTest, UnhandledEventsAreTakenButInvokeNothing ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
+  mock.Queue( PlatformInput{ .type = PlatformInputType::Unhandled } );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_TRUE( handler.Events().empty() );
+  EXPECT_FALSE( mock.PollEvent( handler ) );
 }
 
-TEST( MockInputServiceTest, SetMousePositionAddsNoMotion ) {
-  auto mock  = MockInputService{};
-  auto frame = InputFrame{};
+namespace {
+
+// Queues many more events from inside OnText(), then copies the text it was given.
+class TextCheckingHandler final : public skye::input::PlatformEventHandler {
+private:
+  MockInputService & mock_;
+  std::string &      seen_;
+
+public:
+  explicit TextCheckingHandler( MockInputService & mock, std::string & seen )
+    : mock_{ mock }
+    , seen_{ seen } {}
+
+  void OnKey( Key, bool, uint64_t ) override {}
+  void OnMouseButton( MouseButton, bool, Vec2, uint64_t ) override {}
+  void OnMouseMotion( Vec2, Vec2, uint64_t ) override {}
+  void OnMouseWheel( Vec2, uint64_t ) override {}
+  void OnQuit( uint64_t ) override {}
+  void OnWindowResized( Vec2, uint64_t ) override {}
+  void OnWindowFocus( bool, uint64_t ) override {}
+
+  void OnText( std::string_view text, uint64_t ) override {
+    for ( int i = 0; i < 64; ++i )
+      mock_.TypeText( "a much longer string that cannot use the small-string buffer" );
+    seen_ = text;
+  }
+};
+
+}
+
+TEST( MockInputServiceTest, TextStaysValidThroughTheCallback ) {
+  auto mock    = MockInputService{};
+  auto seen    = std::string{};
+  auto handler = TextCheckingHandler{ mock, seen };
+  mock.TypeText( "first text, also too long for the small-string buffer" );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_EQ( seen, "first text, also too long for the small-string buffer" );
+  EXPECT_EQ( mock.PendingEvents(), 64 );
+}
+
+TEST( MockInputServiceTest, DeviceStateChangesAsEventsAreTaken ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
+  mock.TrackForPolling( Key::W );
+  mock.TrackForPolling( MouseButton::Right );
+
+  mock.Press( Key::W );
+  mock.PressButton( MouseButton::Right );
+  mock.MoveMouse( Vec2{ 5, 5 } );
+  EXPECT_FALSE( mock.IsDown( Key::W ) );
+  EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
+  EXPECT_EQ( mock.MousePosition(), Vec2{} );
+
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_TRUE( mock.IsDown( Key::W ) );
+  EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_TRUE( mock.IsDown( MouseButton::Right ) );
+  EXPECT_TRUE( mock.PollEvent( handler ) );
+  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 5, 5 } ) );
+
+  mock.Release( Key::W );
+  mock.ReleaseButton( MouseButton::Right );
+  std::ignore = Drain( mock, handler );
+  EXPECT_FALSE( mock.IsDown( Key::W ) );
+  EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
+}
+
+TEST( MockInputServiceTest, SetMousePositionMovesAtOnceWithoutAnEvent ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
   mock.SetMousePosition( Vec2{ 100, 50 } );
-  mock.TakeFrame( frame );
   EXPECT_EQ( mock.MousePosition(), ( Vec2{ 100, 50 } ) );
-  EXPECT_EQ( frame.mouseDelta, Vec2{} );
+  EXPECT_FALSE( mock.PollEvent( handler ) );
+
+  // Later motion carries on from there.
+  mock.MoveMouse( Vec2{ 1, 2 } );
+  std::ignore = Drain( mock, handler );
+  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 101, 52 } ) );
 }
 
 TEST( MockInputServiceTest, RecordsCursorModeAndTextInput ) {
@@ -131,33 +209,28 @@ TEST( MockInputServiceTest, PollsOnlyTrackedInputs ) {
   EXPECT_THROW( std::ignore = mock.IsDown( Key::S ), skye::util::Failure );
 }
 
-TEST( MockInputServiceTest, TracksHeldState ) {
-  auto mock = MockInputService{};
-  mock.TrackForPolling( Key::W );
-  mock.TrackForPolling( MouseButton::Right );
-
-  mock.Press( Key::W );
-  mock.PressButton( MouseButton::Right );
-  EXPECT_TRUE( mock.IsDown( Key::W ) );
-  EXPECT_TRUE( mock.IsDown( MouseButton::Right ) );
-
-  mock.Release( Key::W );
-  mock.ReleaseButton( MouseButton::Right );
-  EXPECT_FALSE( mock.IsDown( Key::W ) );
-  EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
-}
-
 TEST( MockInputServiceTest, UntrackedPressesStillProduceEvents ) {
-  auto mock  = MockInputService{};
-  auto frame = InputFrame{};
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
   mock.Press( Key::Q );
-  mock.TakeFrame( frame );
-  ASSERT_EQ( frame.events.size(), 1 );
-  EXPECT_EQ( frame.events[0].key, Key::Q );
+  std::ignore = Drain( mock, handler );
+  ASSERT_EQ( handler.Events().size(), 1 );
+  EXPECT_EQ( handler.Events()[0].key, Key::Q );
 
   // Like a device, the mock knows a key is held even if it was pressed before being registered.
   mock.TrackForPolling( Key::Q );
   EXPECT_TRUE( mock.IsDown( Key::Q ) );
+}
+
+TEST( MockInputServiceTest, InvalidCodesAreDeliveredButHoldNothing ) {
+  auto mock    = MockInputService{};
+  auto handler = RecordingEventHandler{};
+  mock.Press( Key::Unknown );
+  mock.PressButton( static_cast<MouseButton>( 9 ) );
+  EXPECT_EQ( Drain( mock, handler ), 2 );
+  ASSERT_EQ( handler.Events().size(), 2 );
+  EXPECT_EQ( handler.Events()[0].key, Key::Unknown );
+  EXPECT_EQ( handler.Events()[1].button, static_cast<MouseButton>( 9 ) );
 }
 
 TEST( MockInputServiceTest, TrackingInvalidCodesFails ) {
@@ -167,13 +240,9 @@ TEST( MockInputServiceTest, TrackingInvalidCodesFails ) {
   EXPECT_THROW( mock.TrackForPolling( static_cast<MouseButton>( 9 ) ), skye::util::Failure );
 }
 
-TEST( MockInputServiceTest, StampsFramesWithTheSetTime ) {
-  auto mock  = MockInputService{};
-  auto frame = InputFrame{};
-  mock.TakeFrame( frame );
-  EXPECT_EQ( frame.timestamp, 0 );
-
+TEST( MockInputServiceTest, NowReturnsTheSetTime ) {
+  auto mock = MockInputService{};
+  EXPECT_EQ( mock.Now(), 0 );
   mock.SetTime( 500 );
-  mock.TakeFrame( frame );
-  EXPECT_EQ( frame.timestamp, 500 );
+  EXPECT_EQ( mock.Now(), 500 );
 }

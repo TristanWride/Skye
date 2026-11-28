@@ -15,6 +15,7 @@ if (SKYE_BUILD_TESTING)
   # Code still includes the googletest headers it uses directly.
   add_library(skye_testing STATIC
     testing/src/MockInputService.cpp
+    testing/src/RecordingEventHandler.cpp
   )
   add_library(skye::testing ALIAS skye_testing)
   target_include_directories(skye_testing PUBLIC testing/include)
@@ -22,7 +23,7 @@ if (SKYE_BUILD_TESTING)
 endif ()
 
 # SDL 3 backends for Skye's platform interfaces. The headers do not include SDL, but code that
-# feeds SDL events in (the application's event loop) includes and links SDL itself.
+# calls SDL itself (initialising it, creating the window) includes and links SDL directly.
 add_library(skye_sdl STATIC
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
