@@ -252,7 +252,6 @@ TEST( SDLInputServiceTest, DrivesAnInputSystemsActions ) {
   std::ignore = service.ProcessEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 0, true ) );
   input.Update();
   EXPECT_EQ( count, 1 );
-  EXPECT_TRUE( input.WasPressed( jump ) );
 }
 
 // Reading SDL's keyboard and mouse state needs SDL's video subsystem and real device events, so only the

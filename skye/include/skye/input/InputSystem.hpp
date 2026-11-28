@@ -41,13 +41,11 @@ public:
 // Turns raw device input from an InputService into actions and states, and delivers them to input components.
 //
 // Actions come from the service's ordered raw events: they fire on a mapped key or button being pressed or released
-// (value 1 or 0). Key repeats are never new presses. Besides being delivered as events, actions can be polled:
-// WasPressed() and WasReleased() report whether an action fired that way during the latest Update(), whether or not
-// any component received the event.
+// (value 1 or 0). Key repeats are never new presses. Actions exist only as events: nothing records that one fired.
 //
 // States come from polling: MapState() registers its key or button with the service for polling, and once per
 // Update() each state's value becomes clamp( defaultValue + the values of all its mapped keys and buttons that the
-// service reports held, min, max ). A state sends at most one Changed per Update(), after the frame's action events,
+// service reports held, min, max ). A state sends at most one Changed per Update(), before the frame's action events,
 // and only if its value differs from the previous Update()'s. So a key pressed and released between two updates fires
 // its actions but leaves states unchanged.
 // IsDown() polls the service too, for keys and buttons registered through MapState() or TrackForPolling().
@@ -57,11 +55,13 @@ public:
 // to the event's input receives it, in unspecified order. If any of them returns Consume, the rest of that layer still
 // receives the event but lower layers do not.
 //
-// Dispatch: Update() takes the service's frame and polls every state, so State() already returns this frame's values
-// while the actions are delivered. It then delivers the actions of each raw event in order, then the states' Changed
-// events in the order the states were created. Each input event is delivered to every layer before the next. Inside
-// OnInputEvent, handlers may change their own data, queue EventSystem events, call the queries below and destroy
-// entities through the registry:
+// Dispatch: events are delivered as they are produced and never kept afterwards. Update() takes the service's frame,
+// then polls the states in the order they were created, delivering each state's Changed as soon as it is polled.
+// So during a state's Changed, State() returns this frame's values for states created before it and the previous
+// Update()'s for states created after it; every action handler sees this frame's values for all states. Update() then
+// delivers the actions of each raw event in device order. Each input event is delivered to every layer before the
+// next. Inside OnInputEvent, handlers may change their own data, queue EventSystem events, call the queries below and
+// destroy entities through the registry:
 // - A destroyed entity's component receives no further events. Its object is deleted only once the current event's
 //   dispatch ends, so a handler may destroy its own entity and keep running until it returns.
 // - AddComponent, RemoveComponent, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction and MapState are
@@ -70,9 +70,12 @@ public:
 //   component removed by RemoveComponent can still receive it), and IsSubscribed() and HasComponent() report the
 //   old state. CreateLayer() returns the new ID at once, usable in other deferred calls. Deferred calls about an
 //   entity that is destroyed before they are applied are dropped.
-//   A MapState() made during dispatch shows in state values from the next Update(), since states are polled before
-//   any event goes out.
-// - NewAction(), NewState() and TrackForPolling() take effect at once. Update() may not be called.
+//   A MapAction() made during dispatch fires from the next raw event, even when the current raw event still has
+//   other actions to deliver.
+//   A MapState() made during dispatch shows the next time its state is polled: later in the same Update() if that
+//   state has not been polled yet, otherwise from the next Update().
+// - NewAction(), NewState() and TrackForPolling() take effect at once, but a state created during an Update() is first
+//   polled at the next one. Update() may not be called.
 //
 // Input components are stored in a ComponentStorage registered with the registry, so EntityRegistry::DestroyEntity()
 // deletes them. One input component per entity. The registry and service must outlive the system.
@@ -95,10 +98,8 @@ private:
     float                    defaultValue = 0.0f;
     float                    min          = 0.0f;
     float                    max          = 0.0f;
-    float                    value        = 0.0f;  // Current clamped value, for states.
-    std::vector<StateSource> sources;              // For states.
-    uint64_t                 pressedOnUpdate  = 0; // For actions: the latest Update() that fired Pressed (0 for none).
-    uint64_t                 releasedOnUpdate = 0; // For actions: the latest Update() that fired Released (0 for none).
+    float                    value        = 0.0f; // Current clamped value, for states.
+    std::vector<StateSource> sources;             // For states.
   };
 
   struct ActionBinding {
@@ -138,12 +139,9 @@ private:
   std::array<bool, SOURCE_COUNT>                       tracked_{};      // Registered with the service for polling.
   std::array<bool, SOURCE_COUNT>                       heldByEvents_{}; // From raw events: only filters repeats and stray releases out of actions.
   InputFrame                                           frame_;
-  std::vector<InputEvent>                              events_;      // Input events produced by the current raw event.
-  std::vector<InputEvent>                              stateEvents_; // Changed events produced by polling this frame.
-  std::vector<EntityID>                                recipients_;  // Copy of one layer's subscribers for the current event.
-  std::vector<std::unique_ptr<InputComponent>>         released_;    // Components destroyed during dispatch, deleted after it.
+  std::vector<EntityID>                                recipients_; // Copy of one layer's subscribers for the current event.
+  std::vector<std::unique_ptr<InputComponent>>         released_;   // Components destroyed during dispatch, deleted after it.
   std::vector<DeferredCall>                            deferred_;
-  uint64_t                                             updates_{ 0 }; // Update() calls so far, numbering them from 1.
   bool                                                 dispatching_{ false };
 
 public:
@@ -183,14 +181,6 @@ public:
   // Returns the state's value as of the latest Update() (its clamped default before the first). Fails if the ID is not
   // a state.
   [[nodiscard]] float State( InputID state ) const;
-
-  // Returns whether the action fired Pressed at least once during the latest Update() (so far, when called during
-  // dispatch). Fails if the ID is not an action.
-  [[nodiscard]] bool WasPressed( InputID action ) const;
-
-  // Returns whether the action fired Released at least once during the latest Update() (so far, when called during
-  // dispatch). Fails if the ID is not an action.
-  [[nodiscard]] bool WasReleased( InputID action ) const;
 
   // Creates a layer with the lowest priority so far.
   [[nodiscard]] InputLayerID CreateLayer();
@@ -342,7 +332,7 @@ private:
   // Returns the layer's subscriber list for an input, growing it if needed.
   [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
 
-  // Turns one raw event into action events and delivers them.
+  // Turns one raw event into action events, delivering each as it is produced.
   void ProcessRawEvent( const RawInputEvent & raw );
 
   // Delivers one input event to the layers, then applies deferred calls.

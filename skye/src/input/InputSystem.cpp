@@ -66,18 +66,6 @@ float InputSystem::State( InputID state ) const {
   return InputOf( state, InputKind::State ).value;
 }
 
-bool InputSystem::WasPressed( InputID action ) const {
-  // Checked first, so a wrong ID fails even before the first Update().
-  const uint64_t firedOn = InputOf( action, InputKind::Action ).pressedOnUpdate;
-  return updates_ != 0 && firedOn == updates_;
-}
-
-bool InputSystem::WasReleased( InputID action ) const {
-  // Checked first, so a wrong ID fails even before the first Update().
-  const uint64_t firedOn = InputOf( action, InputKind::Action ).releasedOnUpdate;
-  return updates_ != 0 && firedOn == updates_;
-}
-
 InputLayerID InputSystem::CreateLayer() {
   const InputLayerID layer = layerIDs_.CreateID();
   ++layerCount_;
@@ -195,27 +183,22 @@ void InputSystem::Update() {
   // Calls left over from a dispatch that a handler aborted by throwing.
   ApplyDeferred();
 
-  // Numbering updates resets WasPressed() and WasReleased() without visiting every action.
-  ++updates_;
-
   service_.TakeFrame( frame_ );
 
-  // States are polled before any event goes out, so every handler this frame sees this frame's values. Their Changed
-  // events wait until the actions, which carry the frame's finer-grained ordering, have been delivered.
-  stateEvents_.clear();
-  for ( const InputID state : states_ ) {
-    const float before = inputs_[state].value;
-    const float after  = RecomputeState( state );
+  // Each state's Changed goes out as soon as the state is polled, before any action. Handlers may call NewState(),
+  // which appends to states_ at once, so the loop goes by index up to the count at the start: a state created during
+  // the loop is first polled at the next Update(). Each state is polled once, so it sends at most one Changed.
+  const size_t stateCount = states_.size();
+  for ( size_t i = 0; i < stateCount; ++i ) {
+    const InputID state  = states_[i];
+    const float   before = inputs_[state].value;
+    const float   after  = RecomputeState( state );
     if ( after != before )
-      stateEvents_.push_back( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = frame_.timestamp } );
+      Dispatch( InputEvent{ .input = state, .trigger = Trigger::Changed, .value = after, .timestamp = frame_.timestamp } );
   }
 
   for ( const RawInputEvent & raw : frame_.events )
     ProcessRawEvent( raw );
-
-  // Handlers cannot change stateEvents_: Update() is not re-entrant.
-  for ( const InputEvent & event : stateEvents_ )
-    Dispatch( event );
 }
 
 void InputSystem::TrackForPolling( Key key ) {
@@ -490,19 +473,18 @@ void InputSystem::ProcessRawEvent( const RawInputEvent & raw ) {
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
 
-  events_.clear();
-  const Trigger trigger = down ? Trigger::Pressed : Trigger::Released;
-  for ( const ActionBinding & binding : actionBindings_[source] ) {
-    if ( binding.trigger != trigger ) continue;
-
-    Input & action                                              = inputs_[binding.action];
-    ( down ? action.pressedOnUpdate : action.releasedOnUpdate ) = updates_;
-    events_.push_back( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .timestamp = raw.timestamp } );
+  // Each matching binding's event goes out as soon as it is found. A MapAction() from a handler is applied after that
+  // event, while this loop is still walking the bindings, and may grow the vector. So the loop goes by index up to the
+  // count at the start (bindings are never removed): a binding added while this raw event is delivered fires from the
+  // next raw event.
+  const Trigger                      trigger  = down ? Trigger::Pressed : Trigger::Released;
+  const std::vector<ActionBinding> & bindings = actionBindings_[source];
+  const size_t                       count    = bindings.size();
+  for ( size_t i = 0; i < count; ++i ) {
+    const ActionBinding binding = bindings[i];
+    if ( binding.trigger == trigger )
+      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .timestamp = raw.timestamp } );
   }
-
-  // Handlers cannot change events_: Update() is not re-entrant and mapping changes are deferred.
-  for ( const InputEvent & event : events_ )
-    Dispatch( event );
 }
 
 void InputSystem::Dispatch( const InputEvent & event ) {
