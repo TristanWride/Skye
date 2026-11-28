@@ -1,0 +1,272 @@
+#include "skye/IDAllocator.hpp"
+#include "skye/IVec2.hpp"
+#include "skye/Util.hpp"
+#include "skye/WindowID.hpp"
+#include "skye/testing/MockWindowManager.hpp"
+#include "skye/window/WindowManager.hpp"
+
+#include <gtest/gtest.h>
+
+#include <tuple>
+#include <vector>
+
+namespace {
+
+using skye::IVec2;
+using skye::WindowID;
+using skye::testing::MockWindowManager;
+using skye::util::Failure;
+using skye::window::WindowDesc;
+using skye::window::WindowManager;
+using skye::window::WindowMode;
+using WindowIDs = skye::IDAllocator<WindowID, skye::WINDOW_GENERATION_BITS>;
+
+class MockWindowManagerTest : public ::testing::Test {
+protected:
+  MockWindowManager windows;
+};
+
+}
+
+TEST_F( MockWindowManagerTest, OpensWindowsWithTheirDescription ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{ .title = "Main", .size = IVec2{ 800, 600 }, .mode = WindowMode::Fullscreen, .resizable = false } );
+
+  EXPECT_NE( id, 0u );
+  EXPECT_TRUE( windows.IsOpen( id ) );
+  EXPECT_EQ( windows.Title( id ), "Main" );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 800, 600 } ) );
+  EXPECT_EQ( windows.PixelSize( id ), ( IVec2{ 800, 600 } ) );
+  EXPECT_EQ( windows.DisplayScale( id ), 1.0f );
+  EXPECT_EQ( windows.Position( id ), ( IVec2{ 0, 0 } ) );
+  EXPECT_EQ( windows.MinimumSize( id ), ( IVec2{ 0, 0 } ) );
+  EXPECT_EQ( windows.MaximumSize( id ), ( IVec2{ 0, 0 } ) );
+  EXPECT_EQ( windows.Mode( id ), WindowMode::Fullscreen );
+  EXPECT_FALSE( windows.IsResizable( id ) );
+  EXPECT_FALSE( windows.IsHidden( id ) );
+  EXPECT_FALSE( windows.IsMinimised( id ) );
+  EXPECT_FALSE( windows.IsMaximised( id ) );
+  EXPECT_TRUE( windows.IsFocused( id ) );
+}
+
+TEST_F( MockWindowManagerTest, DescriptionDefaults ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{} );
+
+  EXPECT_EQ( windows.Title( id ), "" );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 1280, 720 } ) );
+  EXPECT_EQ( windows.Mode( id ), WindowMode::Windowed );
+  EXPECT_TRUE( windows.IsResizable( id ) );
+  EXPECT_FALSE( windows.IsHidden( id ) );
+}
+
+TEST_F( MockWindowManagerTest, TracksSeveralWindows ) {
+  EXPECT_EQ( windows.WindowCount(), 0u );
+  EXPECT_TRUE( windows.Windows().empty() );
+
+  const WindowID a = windows.OpenWindow( WindowDesc{ .title = "A" } );
+  const WindowID b = windows.OpenWindow( WindowDesc{ .title = "B" } );
+  const WindowID c = windows.OpenWindow( WindowDesc{ .title = "C" } );
+  EXPECT_NE( a, b );
+  EXPECT_NE( b, c );
+  EXPECT_EQ( windows.WindowCount(), 3u );
+  EXPECT_EQ( windows.Windows(), ( std::vector<WindowID>{ a, b, c } ) );
+
+  windows.CloseWindow( b );
+  EXPECT_FALSE( windows.IsOpen( b ) );
+  EXPECT_EQ( windows.WindowCount(), 2u );
+  EXPECT_EQ( windows.Windows(), ( std::vector<WindowID>{ a, c } ) );
+  EXPECT_EQ( windows.Title( a ), "A" );
+  EXPECT_EQ( windows.Title( c ), "C" );
+}
+
+TEST_F( MockWindowManagerTest, ReusedSlotsGetNewIDsAndFreshState ) {
+  const WindowID first = windows.OpenWindow( WindowDesc{ .title = "First", .size = IVec2{ 100, 100 } } );
+  windows.SetPosition( first, IVec2{ 5, 5 } );
+  windows.CloseWindow( first );
+
+  const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second", .size = IVec2{ 200, 200 } } );
+  EXPECT_NE( second, first );
+  EXPECT_FALSE( windows.IsOpen( first ) );
+  EXPECT_TRUE( windows.IsOpen( second ) );
+  EXPECT_EQ( windows.Title( second ), "Second" );
+  EXPECT_EQ( windows.Position( second ), ( IVec2{ 0, 0 } ) );
+}
+
+TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
+  EXPECT_FALSE( windows.IsOpen( 0 ) );
+  EXPECT_FALSE( windows.IsOpen( 12345 ) );
+  EXPECT_THROW( std::ignore = windows.Title( 0 ), Failure );
+  EXPECT_THROW( windows.CloseWindow( 12345 ), Failure );
+
+  const WindowID stale = windows.OpenWindow( WindowDesc{} );
+  windows.CloseWindow( stale );
+  const WindowID reused = windows.OpenWindow( WindowDesc{} );
+  ASSERT_EQ( WindowIDs::IndexOf( reused ), WindowIDs::IndexOf( stale ) );
+
+  // Every function taking a WindowID fails for the stale ID, even though its slot is in use again.
+  WindowManager & manager = windows;
+  EXPECT_THROW( manager.CloseWindow( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.Title( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.Size( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.PixelSize( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.DisplayScale( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.Position( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.MinimumSize( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.MaximumSize( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.Mode( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.IsMinimised( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.IsMaximised( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.IsFocused( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.IsHidden( stale ), Failure );
+  EXPECT_THROW( std::ignore = manager.IsResizable( stale ), Failure );
+  EXPECT_THROW( manager.SetTitle( stale, "x" ), Failure );
+  EXPECT_THROW( manager.SetSize( stale, IVec2{ 1, 1 } ), Failure );
+  EXPECT_THROW( manager.SetPosition( stale, IVec2{} ), Failure );
+  EXPECT_THROW( manager.SetMode( stale, WindowMode::Windowed ), Failure );
+  EXPECT_THROW( manager.SetResizable( stale, true ), Failure );
+  EXPECT_THROW( manager.SetMinimumSize( stale, IVec2{} ), Failure );
+  EXPECT_THROW( manager.SetMaximumSize( stale, IVec2{} ), Failure );
+  EXPECT_THROW( manager.Minimise( stale ), Failure );
+  EXPECT_THROW( manager.Maximise( stale ), Failure );
+  EXPECT_THROW( manager.Restore( stale ), Failure );
+  EXPECT_THROW( manager.Show( stale ), Failure );
+  EXPECT_THROW( manager.Hide( stale ), Failure );
+  EXPECT_THROW( manager.Raise( stale ), Failure );
+  EXPECT_THROW( windows.SimulateFocus( stale, true ), Failure );
+  EXPECT_THROW( windows.SimulateDisplayScale( stale, 2.0f ), Failure );
+
+  EXPECT_TRUE( windows.IsOpen( reused ) );
+}
+
+TEST_F( MockWindowManagerTest, InvalidArgumentsFail ) {
+  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .size = IVec2{ 0, 100 } } ), Failure );
+  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .size = IVec2{ 100, -1 } } ), Failure );
+  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ), Failure );
+  EXPECT_EQ( windows.WindowCount(), 0u );
+
+  const WindowID id = windows.OpenWindow( WindowDesc{} );
+  EXPECT_THROW( windows.SetSize( id, IVec2{ 0, 0 } ), Failure );
+  EXPECT_THROW( windows.SetMode( id, static_cast<WindowMode>( 7 ) ), Failure );
+  EXPECT_THROW( windows.SetMinimumSize( id, IVec2{ -1, 0 } ), Failure );
+  EXPECT_THROW( windows.SetMaximumSize( id, IVec2{ 0, -1 } ), Failure );
+  EXPECT_THROW( windows.SimulateDisplayScale( id, 0.0f ), Failure );
+}
+
+TEST_F( MockWindowManagerTest, AppliesChanges ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{} );
+
+  windows.SetTitle( id, "Renamed" );
+  windows.SetSize( id, IVec2{ 640, 480 } );
+  windows.SetPosition( id, IVec2{ -20, 30 } );
+  windows.SetMode( id, WindowMode::Fullscreen );
+  windows.SetResizable( id, false );
+
+  EXPECT_EQ( windows.Title( id ), "Renamed" );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 640, 480 } ) );
+  EXPECT_EQ( windows.Position( id ), ( IVec2{ -20, 30 } ) );
+  EXPECT_EQ( windows.Mode( id ), WindowMode::Fullscreen );
+  EXPECT_FALSE( windows.IsResizable( id ) );
+}
+
+TEST_F( MockWindowManagerTest, SizeLimitsClampTheSize ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{ .size = IVec2{ 500, 500 } } );
+
+  windows.SetMinimumSize( id, IVec2{ 600, 0 } );
+  EXPECT_EQ( windows.MinimumSize( id ), ( IVec2{ 600, 0 } ) );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 600, 500 } ) );
+
+  windows.SetMaximumSize( id, IVec2{ 0, 400 } );
+  EXPECT_EQ( windows.MaximumSize( id ), ( IVec2{ 0, 400 } ) );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 600, 400 } ) );
+
+  windows.SetSize( id, IVec2{ 100, 1000 } );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 600, 400 } ) );
+
+  windows.SetMinimumSize( id, IVec2{} );
+  windows.SetMaximumSize( id, IVec2{} );
+  windows.SetSize( id, IVec2{ 100, 1000 } );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 100, 1000 } ) );
+}
+
+TEST_F( MockWindowManagerTest, PixelSizeFollowsTheDisplayScale ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{ .size = IVec2{ 101, 200 } } );
+
+  windows.SimulateDisplayScale( id, 1.5f );
+  EXPECT_EQ( windows.DisplayScale( id ), 1.5f );
+  EXPECT_EQ( windows.Size( id ), ( IVec2{ 101, 200 } ) );
+  EXPECT_EQ( windows.PixelSize( id ), ( IVec2{ 152, 300 } ) );
+}
+
+TEST_F( MockWindowManagerTest, MinimiseMaximiseAndRestore ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{} );
+
+  windows.Minimise( id );
+  EXPECT_TRUE( windows.IsMinimised( id ) );
+  EXPECT_FALSE( windows.IsFocused( id ) );
+
+  windows.Maximise( id );
+  EXPECT_TRUE( windows.IsMaximised( id ) );
+  EXPECT_FALSE( windows.IsMinimised( id ) );
+
+  windows.Restore( id );
+  EXPECT_FALSE( windows.IsMaximised( id ) );
+  EXPECT_FALSE( windows.IsMinimised( id ) );
+}
+
+TEST_F( MockWindowManagerTest, OnlyResizableWindowsMaximise ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{ .resizable = false } );
+  windows.Maximise( id );
+  EXPECT_FALSE( windows.IsMaximised( id ) );
+
+  windows.SetResizable( id, true );
+  windows.Maximise( id );
+  EXPECT_TRUE( windows.IsMaximised( id ) );
+}
+
+TEST_F( MockWindowManagerTest, ShowAndHide ) {
+  const WindowID id = windows.OpenWindow( WindowDesc{ .hidden = true } );
+  EXPECT_TRUE( windows.IsHidden( id ) );
+  EXPECT_FALSE( windows.IsFocused( id ) );
+
+  windows.Show( id );
+  EXPECT_FALSE( windows.IsHidden( id ) );
+  EXPECT_FALSE( windows.IsFocused( id ) );
+
+  windows.Raise( id );
+  EXPECT_TRUE( windows.IsFocused( id ) );
+
+  windows.Hide( id );
+  EXPECT_TRUE( windows.IsHidden( id ) );
+  EXPECT_FALSE( windows.IsFocused( id ) );
+}
+
+TEST_F( MockWindowManagerTest, OneWindowHasFocusAtATime ) {
+  const WindowID a = windows.OpenWindow( WindowDesc{} );
+  EXPECT_TRUE( windows.IsFocused( a ) );
+
+  const WindowID b = windows.OpenWindow( WindowDesc{} );
+  EXPECT_FALSE( windows.IsFocused( a ) );
+  EXPECT_TRUE( windows.IsFocused( b ) );
+
+  windows.Raise( a );
+  EXPECT_TRUE( windows.IsFocused( a ) );
+  EXPECT_FALSE( windows.IsFocused( b ) );
+
+  windows.SimulateFocus( b, true );
+  EXPECT_FALSE( windows.IsFocused( a ) );
+  EXPECT_TRUE( windows.IsFocused( b ) );
+
+  windows.SimulateFocus( b, false );
+  EXPECT_FALSE( windows.IsFocused( a ) );
+  EXPECT_FALSE( windows.IsFocused( b ) );
+}
+
+TEST_F( MockWindowManagerTest, RaiseDoesNotFocusHiddenOrMinimisedWindows ) {
+  const WindowID hidden    = windows.OpenWindow( WindowDesc{ .hidden = true } );
+  const WindowID minimised = windows.OpenWindow( WindowDesc{} );
+  windows.Minimise( minimised );
+
+  windows.Raise( hidden );
+  windows.Raise( minimised );
+  EXPECT_FALSE( windows.IsFocused( hidden ) );
+  EXPECT_FALSE( windows.IsFocused( minimised ) );
+}

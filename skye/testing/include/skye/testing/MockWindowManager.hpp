@@ -1,0 +1,167 @@
+#pragma once
+
+#include "skye/IDAllocator.hpp"
+#include "skye/IVec2.hpp"
+#include "skye/WindowID.hpp"
+#include "skye/window/WindowManager.hpp"
+
+#include <cstddef>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace skye::testing {
+
+// WindowManager that keeps each window's state itself instead of asking a platform. Every change applies at once, as a
+// platform that honoured every request immediately would:
+// - SetSize() and new size limits clamp the size to the minimum and maximum, as SDL does.
+// - A window opened shown, Raise() on a shown window that is not minimised, and SimulateFocus( window, true ) give
+//   that window focus and take it from every other window. Hiding or minimising a window takes its focus.
+// - Maximise() does nothing to a window that is not resizable. Restore() clears both minimised and maximised.
+// - Fullscreen changes only the mode: the mock has no display, so the size stays the windowed size.
+// Windows open at position ( 0, 0 ) with a display scale of 1; PixelSize() is the size times the display scale,
+// rounded. SimulateFocus() and SimulateDisplayScale() stand in for changes only the platform or the user make.
+class MockWindowManager final : public window::WindowManager {
+private:
+  struct MockWindow {
+    WindowID           id = 0; // 0 while the slot is free.
+    std::string        title;
+    IVec2              size;
+    IVec2              position;
+    IVec2              minimumSize;
+    IVec2              maximumSize;
+    float              displayScale = 1.0f;
+    window::WindowMode mode         = window::WindowMode::Windowed;
+    bool               resizable    = false;
+    bool               hidden       = false;
+    bool               minimised    = false;
+    bool               maximised    = false;
+    bool               focused      = false;
+  };
+
+private:
+  IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ 1 }; // 0 is reserved as never valid.
+  std::vector<MockWindow>                       windows_;  // Indexed by the ID's index.
+
+public:
+  // Starts with no windows.
+  explicit MockWindowManager() = default;
+
+  MockWindowManager( const MockWindowManager & )             = delete;
+  MockWindowManager & operator=( const MockWindowManager & ) = delete;
+
+  // Gives the window focus (taking it from every other window), or takes its focus away, as the user clicking between
+  // windows would, whatever its state.
+  void SimulateFocus( WindowID window, bool focused );
+
+  // Sets the window's display scale, as moving it to another display would. Fails unless the scale is positive.
+  void SimulateDisplayScale( WindowID window, float scale );
+
+  // Opens a window with the description's state. Fails if the size is not positive or the mode is invalid.
+  [[nodiscard]] WindowID OpenWindow( const window::WindowDesc & desc ) override;
+
+  // Closes the window.
+  void CloseWindow( WindowID window ) override;
+
+  // Returns whether the ID names an open window.
+  [[nodiscard]] bool IsOpen( WindowID window ) const override;
+
+  // Returns the IDs of all open windows, in slot order.
+  [[nodiscard]] std::vector<WindowID> Windows() const override;
+
+  // Returns how many windows are open.
+  [[nodiscard]] size_t WindowCount() const override;
+
+  // Returns the stored title.
+  [[nodiscard]] std::string Title( WindowID window ) const override;
+
+  // Returns the stored size.
+  [[nodiscard]] IVec2 Size( WindowID window ) const override;
+
+  // Returns the size times the display scale, rounded.
+  [[nodiscard]] IVec2 PixelSize( WindowID window ) const override;
+
+  // Returns the display scale (1 unless simulated).
+  [[nodiscard]] float DisplayScale( WindowID window ) const override;
+
+  // Returns the stored position.
+  [[nodiscard]] IVec2 Position( WindowID window ) const override;
+
+  // Returns the stored minimum size.
+  [[nodiscard]] IVec2 MinimumSize( WindowID window ) const override;
+
+  // Returns the stored maximum size.
+  [[nodiscard]] IVec2 MaximumSize( WindowID window ) const override;
+
+  // Returns the stored mode.
+  [[nodiscard]] window::WindowMode Mode( WindowID window ) const override;
+
+  // Returns whether the window is minimised.
+  [[nodiscard]] bool IsMinimised( WindowID window ) const override;
+
+  // Returns whether the window is maximised.
+  [[nodiscard]] bool IsMaximised( WindowID window ) const override;
+
+  // Returns whether the window has focus.
+  [[nodiscard]] bool IsFocused( WindowID window ) const override;
+
+  // Returns whether the window is hidden.
+  [[nodiscard]] bool IsHidden( WindowID window ) const override;
+
+  // Returns whether the window is resizable.
+  [[nodiscard]] bool IsResizable( WindowID window ) const override;
+
+  // Stores the title.
+  void SetTitle( WindowID window, std::string_view title ) override;
+
+  // Stores the size, clamped to the size limits. Fails if the size is not positive.
+  void SetSize( WindowID window, IVec2 size ) override;
+
+  // Stores the position.
+  void SetPosition( WindowID window, IVec2 position ) override;
+
+  // Stores the mode. Fails if the mode is invalid.
+  void SetMode( WindowID window, window::WindowMode mode ) override;
+
+  // Stores whether the window is resizable.
+  void SetResizable( WindowID window, bool resizable ) override;
+
+  // Stores the minimum size and grows the window to it if needed. Fails if negative.
+  void SetMinimumSize( WindowID window, IVec2 size ) override;
+
+  // Stores the maximum size and shrinks the window to it if needed. Fails if negative.
+  void SetMaximumSize( WindowID window, IVec2 size ) override;
+
+  // Minimises the window and takes its focus.
+  void Minimise( WindowID window ) override;
+
+  // Maximises the window if it is resizable, and un-minimises it.
+  void Maximise( WindowID window ) override;
+
+  // Clears minimised and maximised.
+  void Restore( WindowID window ) override;
+
+  // Shows the window. Focus does not change.
+  void Show( WindowID window ) override;
+
+  // Hides the window and takes its focus.
+  void Hide( WindowID window ) override;
+
+  // Gives the window focus if it is shown and not minimised.
+  void Raise( WindowID window ) override;
+
+private:
+  // Returns the open window's state. Fails if the ID is unknown or stale.
+  [[nodiscard]] MockWindow & Get( WindowID window );
+
+  // Returns the open window's state. Fails if the ID is unknown or stale.
+  [[nodiscard]] const MockWindow & Get( WindowID window ) const;
+
+  // Gives the window focus and takes it from every other window.
+  void Focus( MockWindow & window );
+
+  // Clamps the window's size to its size limits.
+  static void Clamp( MockWindow & window );
+};
+
+}

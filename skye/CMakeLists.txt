@@ -5,6 +5,7 @@ add_library(skye STATIC
   src/SparseSet.cpp
   src/Util.cpp
   src/input/InputSystem.cpp
+  src/window/WindowManager.cpp
 )
 add_library(skye::skye ALIAS skye)
 target_include_directories(skye PUBLIC include)
@@ -15,6 +16,7 @@ if (SKYE_BUILD_TESTING)
   # Code still includes the googletest headers it uses directly.
   add_library(skye_testing STATIC
     testing/src/MockInputService.cpp
+    testing/src/MockWindowManager.cpp
     testing/src/RecordingEventHandler.cpp
   )
   add_library(skye::testing ALIAS skye_testing)
@@ -27,6 +29,7 @@ endif ()
 add_library(skye_sdl STATIC
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
+  sdl/src/SDLWindowManager.cpp
 )
 add_library(skye::sdl ALIAS skye_sdl)
 target_include_directories(skye_sdl PUBLIC sdl/include)
