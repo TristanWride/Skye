@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <map>
+#include <memory>
 #include <ranges>
 #include <string>
 #include <tuple>
@@ -199,4 +200,42 @@ TEST( ComponentStorageTest, WorksWithViews ) {
     ++visits;
   }
   EXPECT_EQ( visits, 1 );
+}
+
+TEST( ComponentStorageTest, ReleaseHookRunsWhenTheRegistryReleases ) {
+  auto registry = skye::EntityRegistry{};
+  auto released = std::vector<std::pair<skye::EntityID, int>>{};
+  auto storage  = skye::ComponentStorage<Health>{ registry, [&]( skye::EntityID entity, Health & health ) {
+                                                  EXPECT_TRUE( registry.HasComponent<Health>( entity ) );
+                                                  released.emplace_back( entity, health.points );
+                                                } };
+
+  const skye::EntityID destroyed = registry.CreateEntity();
+  const skye::EntityID removed   = registry.CreateEntity();
+  std::ignore                    = storage.Create( destroyed, Health{ 1 } );
+  std::ignore                    = storage.Create( removed, Health{ 2 } );
+
+  // Destroy() is the owner's own call, so the hook only runs for registry releases.
+  storage.Destroy( removed );
+  EXPECT_TRUE( released.empty() );
+
+  registry.DestroyEntity( destroyed );
+  EXPECT_EQ( released, ( std::vector<std::pair<skye::EntityID, int>>{ { destroyed, 1 } } ) );
+  EXPECT_EQ( storage.Size(), 0 );
+}
+
+TEST( ComponentStorageTest, ReleaseHookCanMoveTheValueOut ) {
+  auto registry = skye::EntityRegistry{};
+  auto kept     = std::vector<std::unique_ptr<int>>{};
+  auto storage  = skye::ComponentStorage<std::unique_ptr<int>>{ registry, [&]( skye::EntityID, std::unique_ptr<int> & value ) {
+                                                                kept.push_back( std::move( value ) );
+                                                              } };
+
+  const skye::EntityID entity = registry.CreateEntity();
+  std::ignore                 = storage.Create( entity, std::make_unique<int>( 42 ) );
+  registry.DestroyEntity( entity );
+
+  ASSERT_EQ( kept.size(), 1 );
+  EXPECT_EQ( *kept.front(), 42 );
+  EXPECT_EQ( storage.Size(), 0 );
 }

@@ -7,6 +7,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <tuple>
@@ -22,12 +23,18 @@ namespace skye {
 // Registers T with the registry on construction, with a release callback that frees T's slot when an entity is
 // destroyed, and unregisters T on destruction (forgetting any remaining T components). So T can have only one
 // storage per registry at a time, and the registry must outlive the storage.
+// An optional release hook lets the owning system react when the registry releases a component (its entity was
+// destroyed), for example to unlink it from its own indices or to move resources out before the value is destroyed.
 // Neither copyable nor movable: the registry's callback points at this storage.
 // Not thread-safe.
 template <class T>
 class ComponentStorage {
 public:
   using size_type = uint64_t;
+
+  // Called when the registry releases the entity's component, just before its value is destroyed. May modify or move
+  // from the value, but must not modify the registry or this storage.
+  using ReleaseHook = std::function<void( EntityID, T & )>;
 
   static_assert( std::is_move_constructible_v<T>, "Components must be movable." );
 
@@ -109,6 +116,7 @@ public:
 
 private:
   EntityRegistry &     registry_;
+  ReleaseHook          onRelease_;
   ComponentIDAllocator componentIDs_;
   Slots                slots_;
   size_type            size_{ 0 };
@@ -116,8 +124,14 @@ private:
 public:
   // Registers T with the registry. Fails if T is already registered there.
   explicit ComponentStorage( EntityRegistry & registry )
-    : registry_{ registry } {
-    registry_.RegisterComponentType<T>( [this]( EntityID, ComponentID componentID ) { Release( componentID ); } );
+    : ComponentStorage{ registry, ReleaseHook{} } {}
+
+  // Registers T with the registry, calling onRelease (if not empty) whenever the registry releases a T component.
+  // Fails if T is already registered there.
+  explicit ComponentStorage( EntityRegistry & registry, ReleaseHook onRelease )
+    : registry_{ registry }
+    , onRelease_{ std::move( onRelease ) } {
+    registry_.RegisterComponentType<T>( [this]( EntityID entity, ComponentID componentID ) { ReleaseFromRegistry( entity, componentID ); } );
   }
 
   ComponentStorage( const ComponentStorage & )             = delete;
@@ -221,6 +235,16 @@ public:
   }
 
 private:
+  // Runs the release hook, then destroys the component. Fails if the ID is stale or unknown.
+  void ReleaseFromRegistry( EntityID entity, ComponentID componentID ) {
+    if ( onRelease_ && IsAlive( componentID ) ) {
+      Slot & slot = slots_[ComponentIDAllocator::IndexOf( componentID )];
+      if ( slot.value ) onRelease_( entity, *slot.value );
+    }
+
+    Release( componentID );
+  }
+
   // Destroys the component's value, if any, and frees its ComponentID. Leaves the registry alone. Fails if the ID is
   // stale or unknown.
   void Release( ComponentID componentID ) {
