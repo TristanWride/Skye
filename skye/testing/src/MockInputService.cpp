@@ -3,7 +3,6 @@
 #include "skye/Util.hpp"
 
 #include <string>
-#include <utility>
 
 namespace skye::testing {
 
@@ -28,35 +27,39 @@ namespace {
 void Deliver( const PlatformInput & event, PlatformEventHandler & handler ) {
   switch ( event.type ) {
     case PlatformInputType::Key:
-      handler.OnKey( event.key, event.down, event.timestamp );
+      handler.OnKey( event.window, event.key, event.down, event.timestamp );
       break;
 
     case PlatformInputType::MouseButton:
-      handler.OnMouseButton( event.button, event.down, event.position, event.timestamp );
+      handler.OnMouseButton( event.window, event.button, event.down, event.position, event.timestamp );
       break;
 
     case PlatformInputType::MouseMotion:
-      handler.OnMouseMotion( event.position, event.vector, event.timestamp );
+      handler.OnMouseMotion( event.window, event.position, event.vector, event.timestamp );
       break;
 
     case PlatformInputType::MouseWheel:
-      handler.OnMouseWheel( event.vector, event.timestamp );
+      handler.OnMouseWheel( event.window, event.vector, event.timestamp );
       break;
 
     case PlatformInputType::Text:
-      handler.OnText( event.text, event.timestamp );
+      handler.OnText( event.window, event.text, event.timestamp );
       break;
 
     case PlatformInputType::Quit:
       handler.OnQuit( event.timestamp );
       break;
 
+    case PlatformInputType::WindowCloseRequested:
+      handler.OnWindowCloseRequested( event.window, event.timestamp );
+      break;
+
     case PlatformInputType::WindowResized:
-      handler.OnWindowResized( event.vector, event.timestamp );
+      handler.OnWindowResized( event.window, event.vector, event.timestamp );
       break;
 
     case PlatformInputType::WindowFocus:
-      handler.OnWindowFocus( event.down, event.timestamp );
+      handler.OnWindowFocus( event.window, event.down, event.timestamp );
       break;
 
     case PlatformInputType::Unhandled:
@@ -66,64 +69,65 @@ void Deliver( const PlatformInput & event, PlatformEventHandler & handler ) {
 
 }
 
-void MockInputService::Press( Key key, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = true, .timestamp = timestamp } );
+MockInputService::MockInputService( window::WindowManager & windows )
+  : windows_{ windows } {}
+
+void MockInputService::HandleEvent( const PlatformInput & event, PlatformEventHandler & handler ) {
+  Apply( event );
+  Deliver( event, handler );
 }
 
-void MockInputService::Release( Key key, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = false, .timestamp = timestamp } );
+void MockInputService::Press( PlatformEventHandler & handler, Key key, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = true, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::PressButton( MouseButton button, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = true, .position = queuedMousePosition_, .timestamp = timestamp } );
+void MockInputService::Release( PlatformEventHandler & handler, Key key, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = false, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::ReleaseButton( MouseButton button, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = false, .position = queuedMousePosition_, .timestamp = timestamp } );
+void MockInputService::PressButton( PlatformEventHandler & handler, MouseButton button, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = true, .position = mousePosition_, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::MoveMouse( Vec2 delta, uint64_t timestamp ) {
-  const auto position = Vec2{ queuedMousePosition_.x + delta.x, queuedMousePosition_.y + delta.y };
-  Queue( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .timestamp = timestamp } );
+void MockInputService::ReleaseButton( PlatformEventHandler & handler, MouseButton button, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = false, .position = mousePosition_, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::MoveMouse( PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp, WindowID window ) {
+  const auto position = Vec2{ mousePosition_.x + delta.x, mousePosition_.y + delta.y };
+  HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::Scroll( PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = delta, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::TypeText( PlatformEventHandler & handler, std::string_view text, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::Text, .text = std::string{ text }, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::RequestQuit( PlatformEventHandler & handler, uint64_t timestamp ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::Quit, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::RequestWindowClose( PlatformEventHandler & handler, WindowID window, uint64_t timestamp ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::ResizeWindow( PlatformEventHandler & handler, Vec2 size, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::WindowResized, .vector = size, .window = window, .timestamp = timestamp }, handler );
+}
+
+void MockInputService::FocusWindow( PlatformEventHandler & handler, bool focused, uint64_t timestamp, WindowID window ) {
+  HandleEvent( PlatformInput{ .type = PlatformInputType::WindowFocus, .down = focused, .window = window, .timestamp = timestamp }, handler );
 }
 
 void MockInputService::SetMousePosition( Vec2 position ) {
-  mousePosition_       = position;
-  queuedMousePosition_ = position;
+  mousePosition_ = position;
 }
 
-void MockInputService::Scroll( Vec2 delta, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = delta, .timestamp = timestamp } );
-}
-
-void MockInputService::TypeText( std::string_view text, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::Text, .text = std::string{ text }, .timestamp = timestamp } );
-}
-
-void MockInputService::RequestQuit( uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::Quit, .timestamp = timestamp } );
-}
-
-void MockInputService::ResizeWindow( Vec2 size, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::WindowResized, .vector = size, .timestamp = timestamp } );
-}
-
-void MockInputService::FocusWindow( bool focused, uint64_t timestamp ) {
-  Queue( PlatformInput{ .type = PlatformInputType::WindowFocus, .down = focused, .timestamp = timestamp } );
-}
-
-void MockInputService::Queue( PlatformInput event ) {
-  if ( event.type == PlatformInputType::MouseMotion )
-    queuedMousePosition_ = event.position;
-  queue_.push_back( std::move( event ) );
-}
-
-size_t MockInputService::PendingEvents() const noexcept {
-  return queue_.size();
-}
-
-uint64_t MockInputService::EventsTaken() const noexcept {
-  return eventsTaken_;
+void MockInputService::SetMouseFocusWindow( WindowID window ) noexcept {
+  mouseFocusWindow_ = window;
 }
 
 void MockInputService::SetTime( uint64_t now ) noexcept {
@@ -136,19 +140,6 @@ bool MockInputService::IsTracked( Key key ) const {
 
 bool MockInputService::IsTracked( MouseButton button ) const {
   return buttonsTracked_[IndexOf( button )];
-}
-
-bool MockInputService::PollEvent( PlatformEventHandler & handler ) {
-  if ( queue_.empty() ) return false;
-
-  // Moved out before the callback, so the text it views stays put even if the handler queues more events.
-  const PlatformInput event = std::move( queue_.front() );
-  queue_.pop_front();
-  ++eventsTaken_;
-
-  Apply( event );
-  Deliver( event, handler );
-  return true;
 }
 
 uint64_t MockInputService::Now() const {
@@ -183,24 +174,31 @@ Vec2 MockInputService::MousePosition() const {
   return mousePosition_;
 }
 
-void MockInputService::SetCursorMode( CursorMode mode ) {
-  cursorMode_ = mode;
+WindowID MockInputService::MouseFocusWindow() const {
+  return mouseFocusWindow_;
 }
 
-CursorMode MockInputService::CurrentCursorMode() const {
-  return cursorMode_;
+void MockInputService::SetCursorMode( WindowID window, CursorMode mode ) {
+  if ( mode != CursorMode::Normal && mode != CursorMode::Hidden && mode != CursorMode::Relative )
+    util::Fail( "Cursor mode {} is not a valid mode.", static_cast<int>( mode ) );
+
+  StateOf( window ).cursorMode = mode;
 }
 
-void MockInputService::StartTextInput() {
-  textInputActive_ = true;
+CursorMode MockInputService::CurrentCursorMode( WindowID window ) const {
+  return StateOf( window ).cursorMode;
 }
 
-void MockInputService::StopTextInput() {
-  textInputActive_ = false;
+void MockInputService::StartTextInput( WindowID window ) {
+  StateOf( window ).textInputActive = true;
 }
 
-bool MockInputService::IsTextInputActive() const {
-  return textInputActive_;
+void MockInputService::StopTextInput( WindowID window ) {
+  StateOf( window ).textInputActive = false;
+}
+
+bool MockInputService::IsTextInputActive( WindowID window ) const {
+  return StateOf( window ).textInputActive;
 }
 
 size_t MockInputService::IndexOf( Key key ) {
@@ -215,6 +213,22 @@ size_t MockInputService::IndexOf( MouseButton button ) {
     util::Fail( "Mouse button {} is not a valid button.", static_cast<size_t>( button ) );
 
   return static_cast<size_t>( button );
+}
+
+void MockInputService::CheckWindow( WindowID window ) const {
+  if ( !windows_.IsOpen( window ) )
+    util::Fail( "Window {:d} is not open.", window );
+}
+
+MockInputService::WindowState & MockInputService::StateOf( WindowID window ) {
+  CheckWindow( window );
+  return windowStates_[window];
+}
+
+MockInputService::WindowState MockInputService::StateOf( WindowID window ) const {
+  CheckWindow( window );
+  const auto found = windowStates_.find( window );
+  return found != windowStates_.end() ? found->second : WindowState{};
 }
 
 void MockInputService::Apply( const PlatformInput & event ) {

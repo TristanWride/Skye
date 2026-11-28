@@ -1,6 +1,7 @@
 #pragma once
 
 #include "skye/Vec2.hpp"
+#include "skye/WindowID.hpp"
 
 #include <cstdint>
 #include <string_view>
@@ -30,6 +31,7 @@ struct InputEvent {
   Vec2             position;       // The mouse position, for MouseMotion and for actions fired by mouse buttons.
   Vec2             vector;         // The motion for MouseMotion, the scrolling for MouseWheel, the new size for WindowResized.
   std::string_view text;           // The typed UTF-8 text, for TextInput. Valid only during the OnInputEvent() call: copy it to keep it.
+  WindowID         window    = 0;  // The platform event's window, or 0 if it has none or the service does not know it. Always 0 for a state's Changed and for Quit.
   uint64_t         timestamp = 0;  // From the platform event, or the time of polling for a state, in the service's units.
 };
 

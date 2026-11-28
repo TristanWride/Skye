@@ -16,12 +16,13 @@ InputSystem::InputSystem( EntityRegistry & registry, InputService & service )
   , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
   , layers_( 1 ) {
   builtIns_ = BuiltIns{
-    .mouseMotion   = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .mouseWheel    = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .textInput     = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .quit          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .windowResized = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .windowFocus   = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .mouseMotion          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .mouseWheel           = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .textInput            = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .quit                 = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .windowCloseRequested = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .windowResized        = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+    .windowFocus          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
   };
 }
 
@@ -60,6 +61,10 @@ InputID InputSystem::TextInput() const noexcept {
 
 InputID InputSystem::Quit() const noexcept {
   return builtIns_.quit;
+}
+
+InputID InputSystem::WindowCloseRequested() const noexcept {
+  return builtIns_.windowCloseRequested;
 }
 
 InputID InputSystem::WindowResized() const noexcept {
@@ -200,14 +205,8 @@ bool InputSystem::IsSubscribed( EntityID entity, InputID input ) const {
   return std::ranges::contains( entries_.Get( *componentID ).subscribed, input );
 }
 
-bool InputSystem::PollEvent() {
-  CheckNotDispatching( "PollEvent" );
-
-  // Calls left over from a dispatch that a handler aborted by throwing.
-  ApplyDeferred();
-
-  // The service calls handler_ back with the event before returning, and handler_ dispatches at once.
-  return service_.PollEvent( handler_ );
+PlatformEventHandler & InputSystem::EventHandler() noexcept {
+  return handler_;
 }
 
 void InputSystem::PollStates() {
@@ -256,24 +255,28 @@ Vec2 InputSystem::MousePosition() const {
   return service_.MousePosition();
 }
 
-void InputSystem::SetCursorMode( CursorMode mode ) {
-  service_.SetCursorMode( mode );
+WindowID InputSystem::MouseFocusWindow() const {
+  return service_.MouseFocusWindow();
 }
 
-CursorMode InputSystem::CurrentCursorMode() const {
-  return service_.CurrentCursorMode();
+void InputSystem::SetCursorMode( WindowID window, CursorMode mode ) {
+  service_.SetCursorMode( window, mode );
 }
 
-void InputSystem::StartTextInput() {
-  service_.StartTextInput();
+CursorMode InputSystem::CurrentCursorMode( WindowID window ) const {
+  return service_.CurrentCursorMode( window );
 }
 
-void InputSystem::StopTextInput() {
-  service_.StopTextInput();
+void InputSystem::StartTextInput( WindowID window ) {
+  service_.StartTextInput( window );
 }
 
-bool InputSystem::IsTextInputActive() const {
-  return service_.IsTextInputActive();
+void InputSystem::StopTextInput( WindowID window ) {
+  service_.StopTextInput( window );
+}
+
+bool InputSystem::IsTextInputActive( WindowID window ) const {
+  return service_.IsTextInputActive( window );
 }
 
 size_t InputSystem::SourceOf( Key key ) {
@@ -326,6 +329,15 @@ void InputSystem::CheckLayer( InputLayerID layer ) const {
 void InputSystem::CheckNotDispatching( std::string_view caller ) const {
   if ( dispatching_ )
     util::Fail( "InputSystem::{}() cannot be called from inside OnInputEvent().", caller );
+}
+
+void InputSystem::BeginPlatformEvent() {
+  // An event pushed from inside OnInputEvent() would be delivered in the middle of another event's dispatch.
+  if ( dispatching_ )
+    util::Fail( "A platform event cannot be handled from inside OnInputEvent()." );
+
+  // Calls left over from a dispatch that a handler aborted by throwing.
+  ApplyDeferred();
 }
 
 void InputSystem::RunOrDefer( DeferredCall call ) {
@@ -478,7 +490,7 @@ std::vector<EntityID> & InputSystem::SubscribersOf( InputLayerID layer, InputID 
   return subscribers[input];
 }
 
-void InputSystem::ProcessSource( size_t source, bool down, Vec2 position, uint64_t timestamp ) {
+void InputSystem::ProcessSource( size_t source, bool down, Vec2 position, WindowID window, uint64_t timestamp ) {
   // A press of a held key is a repeat, and a release of a key that is not held was pressed before we started.
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
@@ -493,7 +505,7 @@ void InputSystem::ProcessSource( size_t source, bool down, Vec2 position, uint64
   for ( size_t i = 0; i < count; ++i ) {
     const ActionBinding binding = bindings[i];
     if ( binding.trigger == trigger )
-      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .timestamp = timestamp } );
+      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .window = window, .timestamp = timestamp } );
   }
 }
 
@@ -546,42 +558,57 @@ void InputSystem::Dispatch( const InputEvent & event ) {
 InputSystem::PlatformHandler::PlatformHandler( InputSystem & system ) noexcept
   : system_{ system } {}
 
-void InputSystem::PlatformHandler::OnKey( Key key, bool down, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+
   // Platform data is not trusted to be valid: unknown codes are ignored rather than failing.
   if ( key == Key::Unknown || static_cast<size_t>( key ) >= KEY_COUNT ) return;
 
-  system_.ProcessSource( static_cast<size_t>( key ), down, Vec2{}, timestamp );
+  system_.ProcessSource( static_cast<size_t>( key ), down, Vec2{}, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseButton( MouseButton button, bool down, Vec2 position, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseButton( WindowID window, MouseButton button, bool down, Vec2 position, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
   if ( static_cast<size_t>( button ) >= MOUSE_BUTTON_COUNT ) return;
 
-  system_.ProcessSource( KEY_COUNT + static_cast<size_t>( button ), down, position, timestamp );
+  system_.ProcessSource( KEY_COUNT + static_cast<size_t>( button ), down, position, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseMotion( Vec2 position, Vec2 delta, uint64_t timestamp ) {
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseMotion, .trigger = Trigger::Occurred, .position = position, .vector = delta, .timestamp = timestamp } );
+void InputSystem::PlatformHandler::OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseMotion, .trigger = Trigger::Occurred, .position = position, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnMouseWheel( Vec2 delta, uint64_t timestamp ) {
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseWheel, .trigger = Trigger::Occurred, .vector = delta, .timestamp = timestamp } );
+void InputSystem::PlatformHandler::OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseWheel, .trigger = Trigger::Occurred, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnText( std::string_view text, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnText( WindowID window, std::string_view text, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+
   // The view goes out uncopied: it is valid for this whole call, and the dispatch happens inside it.
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.textInput, .trigger = Trigger::Occurred, .text = text, .timestamp = timestamp } );
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.textInput, .trigger = Trigger::Occurred, .text = text, .window = window, .timestamp = timestamp } );
 }
 
 void InputSystem::PlatformHandler::OnQuit( uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.quit, .trigger = Trigger::Occurred, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowResized( Vec2 size, uint64_t timestamp ) {
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowResized, .trigger = Trigger::Occurred, .vector = size, .timestamp = timestamp } );
+void InputSystem::PlatformHandler::OnWindowCloseRequested( WindowID window, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowCloseRequested, .trigger = Trigger::Occurred, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowFocus( bool focused, uint64_t timestamp ) {
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? 1.0f : 0.0f, .timestamp = timestamp } );
+void InputSystem::PlatformHandler::OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowResized, .trigger = Trigger::Occurred, .vector = size, .window = window, .timestamp = timestamp } );
+}
+
+void InputSystem::PlatformHandler::OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) {
+  system_.BeginPlatformEvent();
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? 1.0f : 0.0f, .window = window, .timestamp = timestamp } );
 }
 
 }

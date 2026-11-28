@@ -1,6 +1,7 @@
 #pragma once
 
 #include "skye/Vec2.hpp"
+#include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 
 #include <cstdint>
@@ -16,12 +17,13 @@ enum class PlatformInputType : uint8_t {
   MouseWheel,
   Text,
   Quit,
+  WindowCloseRequested,
   WindowResized,
   WindowFocus,
-  Unhandled // A platform event with no callback: taken, but invokes nothing.
+  Unhandled // A platform event with no callback: handled, but invokes nothing.
 };
 
-// One platform event as test code describes it: queued by MockInputService and recorded by RecordingEventHandler.
+// One platform event as test code describes it: handled by MockInputService and recorded by RecordingEventHandler.
 // Only test code keeps events like this; services and InputSystem never do.
 struct PlatformInput {
   PlatformInputType  type   = PlatformInputType::Unhandled;
@@ -31,6 +33,7 @@ struct PlatformInput {
   Vec2               position;                          // For MouseButton and MouseMotion.
   Vec2               vector;                            // The motion, the scrolling or the size.
   std::string        text;                              // For Text.
+  WindowID           window    = 0;                     // For every type but Quit and Unhandled; 0 for none.
   uint64_t           timestamp = 0;
 
   // Compares every field.

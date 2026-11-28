@@ -11,14 +11,11 @@
 
 namespace skye::input {
 
-SDLInputService::SDLInputService( SDL_Window * window )
-  : window_{ window } {}
+SDLInputService::SDLInputService( window::SDLWindowManager & windows )
+  : windows_{ windows } {}
 
-bool SDLInputService::PollEvent( PlatformEventHandler & handler ) {
-  auto event = SDL_Event{};
-  if ( !SDL_PollEvent( &event ) ) return false;
-
-  // Every case invokes at most one callback, and events with none are still taken.
+void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler & handler ) {
+  // Every case invokes at most one callback.
   switch ( event.type ) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
@@ -26,7 +23,7 @@ bool SDLInputService::PollEvent( PlatformEventHandler & handler ) {
 
       const Key key = KeyFromSDLScancode( event.key.scancode );
       if ( key != Key::Unknown )
-        handler.OnKey( key, event.type == SDL_EVENT_KEY_DOWN, event.key.timestamp );
+        handler.OnKey( ToWindowID( event.key.windowID ), key, event.type == SDL_EVENT_KEY_DOWN, event.key.timestamp );
       break;
     }
 
@@ -34,44 +31,47 @@ bool SDLInputService::PollEvent( PlatformEventHandler & handler ) {
     case SDL_EVENT_MOUSE_BUTTON_UP: {
       const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
       if ( button )
-        handler.OnMouseButton( *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, Vec2{ event.button.x, event.button.y }, event.button.timestamp );
+        handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, Vec2{ event.button.x, event.button.y }, event.button.timestamp );
       break;
     }
 
     case SDL_EVENT_MOUSE_MOTION:
-      handler.OnMouseMotion( Vec2{ event.motion.x, event.motion.y }, Vec2{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
+      handler.OnMouseMotion( ToWindowID( event.motion.windowID ), Vec2{ event.motion.x, event.motion.y }, Vec2{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
       break;
 
     case SDL_EVENT_MOUSE_WHEEL: {
       // Flipped wheels report reversed values; undo that so scrolling means the same everywhere.
       const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-      handler.OnMouseWheel( Vec2{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
+      handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), Vec2{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
       break;
     }
 
     case SDL_EVENT_TEXT_INPUT:
-      // SDL owns the text until the next poll, so the view stays valid for the whole callback.
+      // The event outlives this call and SDL keeps its text at least as long, so the view is valid for the whole callback.
       if ( event.text.text != nullptr )
-        handler.OnText( event.text.text, event.text.timestamp );
+        handler.OnText( ToWindowID( event.text.windowID ), event.text.text, event.text.timestamp );
       break;
 
     case SDL_EVENT_QUIT:
       handler.OnQuit( event.quit.timestamp );
       break;
 
+    case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+      handler.OnWindowCloseRequested( ToWindowID( event.window.windowID ), event.window.timestamp );
+      break;
+
     case SDL_EVENT_WINDOW_RESIZED:
-      handler.OnWindowResized( Vec2{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
+      handler.OnWindowResized( ToWindowID( event.window.windowID ), Vec2{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
       break;
 
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-      handler.OnWindowFocus( event.type == SDL_EVENT_WINDOW_FOCUS_GAINED, event.window.timestamp );
+      handler.OnWindowFocus( ToWindowID( event.window.windowID ), event.type == SDL_EVENT_WINDOW_FOCUS_GAINED, event.window.timestamp );
       break;
 
     default:
       break;
   }
-  return true;
 }
 
 uint64_t SDLInputService::Now() const {
@@ -109,46 +109,56 @@ Vec2 SDLInputService::MousePosition() const {
   return position;
 }
 
-void SDLInputService::SetCursorMode( CursorMode mode ) {
-  cursorMode_ = mode;
-  if ( window_ == nullptr ) return;
+WindowID SDLInputService::MouseFocusWindow() const {
+  SDL_Window * focus = SDL_GetMouseFocus();
+  if ( focus == nullptr ) return 0;
 
-  // Failures (for example no mouse) leave the cursor as it was; there is nothing better to do.
+  return ToWindowID( SDL_GetWindowID( focus ) );
+}
+
+void SDLInputService::SetCursorMode( WindowID window, CursorMode mode ) {
+  SDL_Window * native = windows_.NativeWindow( window );
+
+  // Failures (for example no mouse) leave the cursor as it was; there is nothing better to do, and CurrentCursorMode()
+  // reads SDL's state, so it reports what SDL actually did.
   switch ( mode ) {
     case CursorMode::Normal:
-      SDL_SetWindowRelativeMouseMode( window_, false );
-      SDL_ShowCursor();
+      std::ignore = SDL_SetWindowRelativeMouseMode( native, false );
+      std::ignore = SDL_ShowCursor();
       break;
 
     case CursorMode::Hidden:
-      SDL_SetWindowRelativeMouseMode( window_, false );
-      SDL_HideCursor();
+      std::ignore = SDL_SetWindowRelativeMouseMode( native, false );
+      std::ignore = SDL_HideCursor();
       break;
 
     case CursorMode::Relative:
-      SDL_SetWindowRelativeMouseMode( window_, true );
+      std::ignore = SDL_SetWindowRelativeMouseMode( native, true );
       break;
+
+    default:
+      util::Fail( "Cursor mode {} is not a valid mode.", static_cast<int>( mode ) );
   }
 }
 
-CursorMode SDLInputService::CurrentCursorMode() const {
-  return cursorMode_;
+CursorMode SDLInputService::CurrentCursorMode( WindowID window ) const {
+  SDL_Window * native = windows_.NativeWindow( window );
+  if ( SDL_GetWindowRelativeMouseMode( native ) ) return CursorMode::Relative;
+
+  // SDL's cursor visibility is global, not per window.
+  return SDL_CursorVisible() ? CursorMode::Normal : CursorMode::Hidden;
 }
 
-void SDLInputService::StartTextInput() {
-  textInputActive_ = true;
-  if ( window_ != nullptr )
-    SDL_StartTextInput( window_ );
+void SDLInputService::StartTextInput( WindowID window ) {
+  std::ignore = SDL_StartTextInput( windows_.NativeWindow( window ) );
 }
 
-void SDLInputService::StopTextInput() {
-  textInputActive_ = false;
-  if ( window_ != nullptr )
-    SDL_StopTextInput( window_ );
+void SDLInputService::StopTextInput( WindowID window ) {
+  std::ignore = SDL_StopTextInput( windows_.NativeWindow( window ) );
 }
 
-bool SDLInputService::IsTextInputActive() const {
-  return textInputActive_;
+bool SDLInputService::IsTextInputActive( WindowID window ) const {
+  return SDL_TextInputActive( windows_.NativeWindow( window ) );
 }
 
 size_t SDLInputService::IndexOf( Key key ) {
@@ -165,6 +175,10 @@ size_t SDLInputService::IndexOf( MouseButton button ) {
     util::Fail( "Mouse button {} is not a valid button.", index );
 
   return index;
+}
+
+WindowID SDLInputService::ToWindowID( uint32_t sdlWindowID ) const {
+  return windows_.FromSDLWindowID( sdlWindowID ).value_or( 0 );
 }
 
 }

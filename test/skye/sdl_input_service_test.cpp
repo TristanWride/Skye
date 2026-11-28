@@ -2,13 +2,16 @@
 #include "skye/EntityID.hpp"
 #include "skye/Util.hpp"
 #include "skye/Vec2.hpp"
+#include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/sdl/SDLInputService.hpp"
+#include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/testing/RecordingEventHandler.hpp"
+#include "skye/window/WindowManager.hpp"
 
 #include <SDL3/SDL.h>
 #include <gtest/gtest.h>
@@ -16,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -23,6 +27,7 @@
 namespace {
 
 using skye::Vec2;
+using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::Key;
 using skye::input::MouseButton;
@@ -30,6 +35,9 @@ using skye::input::SDLInputService;
 using skye::testing::PlatformInput;
 using skye::testing::PlatformInputType;
 using skye::testing::RecordingEventHandler;
+using skye::util::Failure;
+using skye::window::SDLWindowManager;
+using skye::window::WindowDesc;
 
 // Builds a keyboard event as SDL would deliver it.
 SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 1, bool repeat = false ) {
@@ -104,65 +112,82 @@ SDL_Event WindowEvent( SDL_EventType type, int data1 = 0, int data2 = 0, uint64_
   return event;
 }
 
-// Runs SDL's events subsystem, which works without a display, so tests can push events for the service to poll.
+// Returns the event with its SDL window ID set, in whichever member its type uses.
+SDL_Event InWindow( SDL_Event event, SDL_WindowID windowID ) {
+  switch ( event.type ) {
+    case SDL_EVENT_KEY_DOWN:
+    case SDL_EVENT_KEY_UP:
+      event.key.windowID = windowID;
+      break;
+
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP:
+      event.button.windowID = windowID;
+      break;
+
+    case SDL_EVENT_MOUSE_MOTION:
+      event.motion.windowID = windowID;
+      break;
+
+    case SDL_EVENT_MOUSE_WHEEL:
+      event.wheel.windowID = windowID;
+      break;
+
+    case SDL_EVENT_TEXT_INPUT:
+      event.text.windowID = windowID;
+      break;
+
+    default:
+      event.window.windowID = windowID;
+      break;
+  }
+  return event;
+}
+
+// Runs SDL's offscreen video driver through a window manager, which needs no display, so that SDL window IDs can be
+// mapped to WindowIDs. Events are built directly and handed to the service; SDL's queue is never used.
 class SDLInputServiceTest : public ::testing::Test {
 protected:
-  SDLInputService       service{ nullptr };
-  RecordingEventHandler handler;
+  std::optional<SDLWindowManager> windows;
+  std::optional<SDLInputService>  service;
+  RecordingEventHandler           handler;
 
   void SetUp() override {
-    ASSERT_TRUE( SDL_Init( SDL_INIT_EVENTS ) ) << SDL_GetError();
-    SDL_FlushEvents( SDL_EVENT_FIRST, SDL_EVENT_LAST );
+    ASSERT_TRUE( SDL_SetHint( SDL_HINT_VIDEO_DRIVER, "offscreen" ) );
+    windows.emplace();
+    ASSERT_STREQ( SDL_GetCurrentVideoDriver(), "offscreen" );
+    service.emplace( *windows );
   }
 
   void TearDown() override {
+    service.reset();
+    windows.reset();
     SDL_Quit();
   }
 
-  // Adds an event to SDL's queue.
-  static void Push( SDL_Event event ) {
-    ASSERT_TRUE( SDL_PushEvent( &event ) ) << SDL_GetError();
+  // Hands the event to the service.
+  void Handle( const SDL_Event & event ) {
+    service->HandleEvent( event, handler );
   }
 
-  // Polls until SDL's queue is empty. Returns how many events were taken.
-  int Drain() {
-    auto taken = 0;
-    while ( service.PollEvent( handler ) )
-      ++taken;
-    return taken;
+  // Returns the SDL window ID of a window the manager opened.
+  SDL_WindowID SDLIDOf( WindowID window ) const {
+    return SDL_GetWindowID( windows->NativeWindow( window ) );
   }
 };
 
 }
 
-TEST_F( SDLInputServiceTest, PollEventTakesOneEventPerCallAndReturnsFalseWhenEmpty ) {
-  EXPECT_FALSE( service.PollEvent( handler ) );
-
-  Push( KeyEvent( SDL_SCANCODE_W, true ) );
-  Push( KeyEvent( SDL_SCANCODE_W, false ) );
-  EXPECT_TRUE( service.PollEvent( handler ) );
+TEST_F( SDLInputServiceTest, HandleEventInvokesOneCallbackBeforeReturning ) {
+  Handle( KeyEvent( SDL_SCANCODE_W, true ) );
   EXPECT_EQ( handler.Events().size(), 1 );
-  EXPECT_TRUE( service.PollEvent( handler ) );
+  Handle( KeyEvent( SDL_SCANCODE_W, false ) );
   EXPECT_EQ( handler.Events().size(), 2 );
-  EXPECT_FALSE( service.PollEvent( handler ) );
-}
-
-TEST_F( SDLInputServiceTest, StoppingMidQueueLeavesTheRestInSDL ) {
-  Push( PlainEvent( SDL_EVENT_QUIT ) );
-  Push( KeyEvent( SDL_SCANCODE_A, true ) );
-  EXPECT_TRUE( service.PollEvent( handler ) );
-  EXPECT_EQ( SDL_PeepEvents( nullptr, 0, SDL_PEEKEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST ), 1 );
-
-  EXPECT_EQ( Drain(), 1 );
-  ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0].type, PlatformInputType::Quit );
-  EXPECT_EQ( handler.Events()[1].key, Key::A );
 }
 
 TEST_F( SDLInputServiceTest, TranslatesKeyPressesAndReleases ) {
-  Push( KeyEvent( SDL_SCANCODE_W, true, 1000 ) );
-  Push( KeyEvent( SDL_SCANCODE_W, false, 2000 ) );
-  EXPECT_EQ( Drain(), 2 );
+  Handle( KeyEvent( SDL_SCANCODE_W, true, 1000 ) );
+  Handle( KeyEvent( SDL_SCANCODE_W, false, 2000 ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
   EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = true, .timestamp = 1000 } ) );
@@ -198,31 +223,26 @@ TEST_F( SDLInputServiceTest, MapsScancodesToKeys ) {
   };
 
   for ( const auto & [scancode, key] : expected )
-    Push( KeyEvent( scancode, true ) );
-  std::ignore = Drain();
+    Handle( KeyEvent( scancode, true ) );
 
   ASSERT_EQ( handler.Events().size(), expected.size() );
   for ( size_t i = 0; i < expected.size(); ++i )
     EXPECT_EQ( handler.Events()[i].key, expected[i].second ) << "scancode " << expected[i].first;
 }
 
-TEST_F( SDLInputServiceTest, DropsRepeatsAndUnknownKeysButStillTakesThem ) {
-  Push( KeyEvent( SDL_SCANCODE_A, true, 1, true ) );
-  Push( KeyEvent( SDL_SCANCODE_MUTE, true ) );
-  EXPECT_TRUE( service.PollEvent( handler ) );
-  EXPECT_TRUE( service.PollEvent( handler ) );
-  EXPECT_FALSE( service.PollEvent( handler ) );
+TEST_F( SDLInputServiceTest, DropsRepeatsAndUnknownKeys ) {
+  Handle( KeyEvent( SDL_SCANCODE_A, true, 1, true ) );
+  Handle( KeyEvent( SDL_SCANCODE_MUTE, true ) );
   EXPECT_TRUE( handler.Events().empty() );
 }
 
 TEST_F( SDLInputServiceTest, TranslatesMouseButtons ) {
-  Push( ButtonEvent( SDL_BUTTON_LEFT, true, Vec2{ 5, 6 }, 10 ) );
-  Push( ButtonEvent( SDL_BUTTON_RIGHT, true ) );
-  Push( ButtonEvent( SDL_BUTTON_MIDDLE, true ) );
-  Push( ButtonEvent( SDL_BUTTON_X1, true ) );
-  Push( ButtonEvent( SDL_BUTTON_X2, false, Vec2{ 7, 8 } ) );
-  Push( ButtonEvent( 9, true ) ); // Skye has no code for it: taken, but dropped.
-  EXPECT_EQ( Drain(), 6 );
+  Handle( ButtonEvent( SDL_BUTTON_LEFT, true, Vec2{ 5, 6 }, 10 ) );
+  Handle( ButtonEvent( SDL_BUTTON_RIGHT, true ) );
+  Handle( ButtonEvent( SDL_BUTTON_MIDDLE, true ) );
+  Handle( ButtonEvent( SDL_BUTTON_X1, true ) );
+  Handle( ButtonEvent( SDL_BUTTON_X2, false, Vec2{ 7, 8 } ) );
+  Handle( ButtonEvent( 9, true ) ); // Skye has no code for it: dropped.
 
   ASSERT_EQ( handler.Events().size(), 5 );
   EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = Vec2{ 5, 6 }, .timestamp = 10 } ) );
@@ -233,9 +253,8 @@ TEST_F( SDLInputServiceTest, TranslatesMouseButtons ) {
 }
 
 TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
-  Push( MotionEvent( Vec2{ 10, 10 }, Vec2{ 2, 3 }, 5 ) );
-  Push( MotionEvent( Vec2{ 11, 9 }, Vec2{ 1, -1 }, 6 ) );
-  EXPECT_EQ( Drain(), 2 );
+  Handle( MotionEvent( Vec2{ 10, 10 }, Vec2{ 2, 3 }, 5 ) );
+  Handle( MotionEvent( Vec2{ 11, 9 }, Vec2{ 1, -1 }, 6 ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
   EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 10, 10 }, .vector = Vec2{ 2, 3 }, .timestamp = 5 } ) );
@@ -243,9 +262,8 @@ TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
 }
 
 TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
-  Push( WheelEvent( Vec2{ 0, 1 }, SDL_MOUSEWHEEL_NORMAL, 7 ) );
-  Push( WheelEvent( Vec2{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
-  EXPECT_EQ( Drain(), 2 );
+  Handle( WheelEvent( Vec2{ 0, 1 }, SDL_MOUSEWHEEL_NORMAL, 7 ) );
+  Handle( WheelEvent( Vec2{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
   EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = Vec2{ 0, 1 }, .timestamp = 7 } ) );
@@ -253,9 +271,9 @@ TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
 }
 
 TEST_F( SDLInputServiceTest, TranslatesTextOneEventAtATime ) {
-  Push( TextEvent( "ab", 3 ) );
-  Push( TextEvent( "\xC3\xA9" ) );
-  EXPECT_EQ( Drain(), 2 );
+  Handle( TextEvent( "ab", 3 ) );
+  Handle( TextEvent( "\xC3\xA9" ) );
+  Handle( TextEvent( nullptr ) ); // No text: dropped.
 
   ASSERT_EQ( handler.Events().size(), 2 );
   EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Text, .text = "ab", .timestamp = 3 } ) );
@@ -263,57 +281,174 @@ TEST_F( SDLInputServiceTest, TranslatesTextOneEventAtATime ) {
 }
 
 TEST_F( SDLInputServiceTest, TranslatesQuitAndWindowEvents ) {
-  Push( PlainEvent( SDL_EVENT_QUIT, 11 ) );
-  Push( WindowEvent( SDL_EVENT_WINDOW_RESIZED, 1280, 720, 12 ) );
-  Push( WindowEvent( SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0, 13 ) );
-  Push( WindowEvent( SDL_EVENT_WINDOW_FOCUS_GAINED, 0, 0, 14 ) );
-  EXPECT_EQ( Drain(), 4 );
+  const WindowID window = windows->OpenWindow( WindowDesc{ .title = "Main" } );
+  const auto     sdlID  = SDLIDOf( window );
+  Handle( PlainEvent( SDL_EVENT_QUIT, 11 ) );
+  Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_RESIZED, 1280, 720, 12 ), sdlID ) );
+  Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_FOCUS_LOST, 0, 0, 13 ), sdlID ) );
+  Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_FOCUS_GAINED, 0, 0, 14 ), sdlID ) );
+  Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0, 15 ), sdlID ) );
 
   const auto expected = std::vector<PlatformInput>{
     { .type = PlatformInputType::Quit, .timestamp = 11 },
-    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 1280, 720 }, .timestamp = 12 },
-    { .type = PlatformInputType::WindowFocus, .down = false, .timestamp = 13 },
-    { .type = PlatformInputType::WindowFocus, .down = true, .timestamp = 14 },
+    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 1280, 720 }, .window = window, .timestamp = 12 },
+    { .type = PlatformInputType::WindowFocus, .down = false, .window = window, .timestamp = 13 },
+    { .type = PlatformInputType::WindowFocus, .down = true, .window = window, .timestamp = 14 },
+    { .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = 15 },
   };
   ASSERT_EQ( handler.Events().size(), expected.size() );
   for ( size_t i = 0; i < expected.size(); ++i )
     EXPECT_EQ( handler.Events()[i], expected[i] ) << "event " << i;
+
+  // A close request is only a request: the window stays open.
+  EXPECT_TRUE( windows->IsOpen( window ) );
 }
 
-TEST_F( SDLInputServiceTest, OtherEventsAreTakenButInvokeNothing ) {
+TEST_F( SDLInputServiceTest, OtherEventsInvokeNothing ) {
   // Pixel size changes are not resizes: sizes are reported in window coordinates only.
-  Push( WindowEvent( SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 2560, 1440 ) );
-  Push( WindowEvent( SDL_EVENT_WINDOW_MOVED, 10, 10 ) );
-  Push( PlainEvent( SDL_EVENT_USER ) );
-  EXPECT_EQ( Drain(), 3 );
+  Handle( WindowEvent( SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED, 2560, 1440 ) );
+  Handle( WindowEvent( SDL_EVENT_WINDOW_MOVED, 10, 10 ) );
+  Handle( PlainEvent( SDL_EVENT_USER ) );
   EXPECT_TRUE( handler.Events().empty() );
 }
 
-TEST_F( SDLInputServiceTest, RecordsCursorModeAndTextInputWithoutAWindow ) {
-  EXPECT_EQ( service.CurrentCursorMode(), CursorMode::Normal );
-  service.SetCursorMode( CursorMode::Relative );
-  EXPECT_EQ( service.CurrentCursorMode(), CursorMode::Relative );
+TEST_F( SDLInputServiceTest, EventsCarryTheirWindow ) {
+  const WindowID first  = windows->OpenWindow( WindowDesc{ .title = "First" } );
+  const WindowID second = windows->OpenWindow( WindowDesc{ .title = "Second" } );
+  const auto     events = std::vector<SDL_Event>{
+    KeyEvent( SDL_SCANCODE_A, true ),
+    ButtonEvent( SDL_BUTTON_LEFT, true ),
+    MotionEvent( Vec2{ 1, 1 }, Vec2{ 1, 1 } ),
+    WheelEvent( Vec2{ 0, 1 } ),
+    TextEvent( "a" ),
+    WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ),
+    WindowEvent( SDL_EVENT_WINDOW_RESIZED, 10, 10 ),
+    WindowEvent( SDL_EVENT_WINDOW_FOCUS_GAINED ),
+  };
 
-  EXPECT_FALSE( service.IsTextInputActive() );
-  service.StartTextInput();
-  EXPECT_TRUE( service.IsTextInputActive() );
-  service.StopTextInput();
-  EXPECT_FALSE( service.IsTextInputActive() );
+  for ( const WindowID window : { first, second } ) {
+    handler.Clear();
+    for ( const SDL_Event & event : events )
+      Handle( InWindow( event, SDLIDOf( window ) ) );
+
+    ASSERT_EQ( handler.Events().size(), events.size() );
+    for ( size_t i = 0; i < events.size(); ++i )
+      EXPECT_EQ( handler.Events()[i].window, window ) << "event " << i;
+  }
+}
+
+TEST_F( SDLInputServiceTest, EventsFromUnknownWindowsCarryWindowZero ) {
+  // A window SDL has but the manager did not open, one the manager has closed, and no window at all.
+  SDL_Window * foreign = SDL_CreateWindow( "Foreign", 100, 100, 0 );
+  ASSERT_NE( foreign, nullptr ) << SDL_GetError();
+  const WindowID closed   = windows->OpenWindow( WindowDesc{} );
+  const auto     closedID = SDLIDOf( closed );
+  windows->CloseWindow( closed );
+
+  for ( const SDL_WindowID sdlID : { SDL_GetWindowID( foreign ), closedID, SDL_WindowID{ 0 } } ) {
+    handler.Clear();
+    Handle( InWindow( KeyEvent( SDL_SCANCODE_A, true ), sdlID ) );
+    Handle( InWindow( ButtonEvent( SDL_BUTTON_LEFT, true ), sdlID ) );
+    Handle( InWindow( MotionEvent( Vec2{}, Vec2{} ), sdlID ) );
+    Handle( InWindow( WheelEvent( Vec2{ 0, 1 } ), sdlID ) );
+    Handle( InWindow( TextEvent( "a" ), sdlID ) );
+    Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), sdlID ) );
+    Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_RESIZED, 1, 1 ), sdlID ) );
+    Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_FOCUS_LOST ), sdlID ) );
+
+    ASSERT_EQ( handler.Events().size(), 8 );
+    for ( const PlatformInput & event : handler.Events() )
+      EXPECT_EQ( event.window, 0u );
+  }
+  SDL_DestroyWindow( foreign );
+}
+
+TEST_F( SDLInputServiceTest, CursorModeIsPerWindowAndReadFromSDL ) {
+  const WindowID first  = windows->OpenWindow( WindowDesc{ .title = "First" } );
+  const WindowID second = windows->OpenWindow( WindowDesc{ .title = "Second" } );
+  EXPECT_EQ( service->CurrentCursorMode( first ), CursorMode::Normal );
+
+  // Relative mode is a per-window SDL flag, which the offscreen driver keeps.
+  service->SetCursorMode( first, CursorMode::Relative );
+  EXPECT_TRUE( SDL_GetWindowRelativeMouseMode( windows->NativeWindow( first ) ) );
+  EXPECT_EQ( service->CurrentCursorMode( first ), CursorMode::Relative );
+  EXPECT_EQ( service->CurrentCursorMode( second ), CursorMode::Normal );
+
+  // Hiding is global in SDL, so every window not in relative mode reports Hidden.
+  service->SetCursorMode( second, CursorMode::Hidden );
+  EXPECT_FALSE( SDL_CursorVisible() );
+  EXPECT_EQ( service->CurrentCursorMode( second ), CursorMode::Hidden );
+  EXPECT_EQ( service->CurrentCursorMode( first ), CursorMode::Relative );
+
+  service->SetCursorMode( first, CursorMode::Normal );
+  EXPECT_FALSE( SDL_GetWindowRelativeMouseMode( windows->NativeWindow( first ) ) );
+  EXPECT_TRUE( SDL_CursorVisible() );
+  EXPECT_EQ( service->CurrentCursorMode( first ), CursorMode::Normal );
+  EXPECT_EQ( service->CurrentCursorMode( second ), CursorMode::Normal );
+}
+
+TEST_F( SDLInputServiceTest, TextInputIsPerWindowAndReadFromSDL ) {
+  const WindowID first  = windows->OpenWindow( WindowDesc{ .title = "First" } );
+  const WindowID second = windows->OpenWindow( WindowDesc{ .title = "Second" } );
+  EXPECT_FALSE( service->IsTextInputActive( first ) );
+
+  service->StartTextInput( first );
+  EXPECT_TRUE( SDL_TextInputActive( windows->NativeWindow( first ) ) );
+  EXPECT_TRUE( service->IsTextInputActive( first ) );
+  EXPECT_FALSE( service->IsTextInputActive( second ) );
+
+  service->StopTextInput( first );
+  EXPECT_FALSE( service->IsTextInputActive( first ) );
+}
+
+TEST_F( SDLInputServiceTest, BadWindowIDsFail ) {
+  const WindowID closed = windows->OpenWindow( WindowDesc{} );
+  windows->CloseWindow( closed );
+  for ( const WindowID window : { WindowID{ 0 }, closed } ) {
+    EXPECT_THROW( service->SetCursorMode( window, CursorMode::Hidden ), Failure );
+    EXPECT_THROW( std::ignore = service->CurrentCursorMode( window ), Failure );
+    EXPECT_THROW( service->StartTextInput( window ), Failure );
+    EXPECT_THROW( service->StopTextInput( window ), Failure );
+    EXPECT_THROW( std::ignore = service->IsTextInputActive( window ), Failure );
+  }
+
+  const WindowID open = windows->OpenWindow( WindowDesc{} );
+  EXPECT_THROW( service->SetCursorMode( open, static_cast<CursorMode>( 7 ) ), Failure );
+}
+
+// The offscreen driver gives a newly shown window mouse focus, which stands in for the mouse entering it.
+TEST_F( SDLInputServiceTest, MouseFocusWindowMapsSDLsMouseFocus ) {
+  EXPECT_EQ( SDL_GetMouseFocus(), nullptr );
+  EXPECT_EQ( service->MouseFocusWindow(), 0u );
+
+  const WindowID window = windows->OpenWindow( WindowDesc{} );
+  ASSERT_EQ( SDL_GetMouseFocus(), windows->NativeWindow( window ) );
+  EXPECT_EQ( service->MouseFocusWindow(), window );
+
+  // A window the manager does not know maps to 0.
+  SDL_Window * foreign = SDL_CreateWindow( "Foreign", 100, 100, 0 );
+  ASSERT_NE( foreign, nullptr ) << SDL_GetError();
+  ASSERT_EQ( SDL_GetMouseFocus(), foreign );
+  EXPECT_EQ( service->MouseFocusWindow(), 0u );
+  SDL_DestroyWindow( foreign );
+
+  windows->CloseWindow( window );
+  EXPECT_EQ( service->MouseFocusWindow(), 0u );
 }
 
 namespace {
 
-// Counts the events it receives.
-class CountingComponent final : public skye::input::InputComponent {
+// Logs the events it receives.
+class LoggingComponent final : public skye::input::InputComponent {
 private:
-  int & count_;
+  std::vector<skye::input::InputEvent> & log_;
 
 public:
-  explicit CountingComponent( int & count )
-    : count_{ count } {}
+  explicit LoggingComponent( std::vector<skye::input::InputEvent> & log )
+    : log_{ log } {}
 
-  skye::input::InputHandlerResult OnInputEvent( skye::EntityID, const skye::input::InputEvent &, skye::input::InputSystem & ) override {
-    ++count_;
+  skye::input::InputHandlerResult OnInputEvent( skye::EntityID, const skye::input::InputEvent & event, skye::input::InputSystem & ) override {
+    log_.push_back( event );
     return skye::input::InputHandlerResult::Continue;
   }
 };
@@ -321,42 +456,48 @@ public:
 }
 
 TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
-  // States and IsDown() poll SDL's device state, which needs SDL's video subsystem, so only events are driven here.
-  auto       registry = skye::EntityRegistry{};
-  auto       input    = skye::input::InputSystem{ registry, service };
-  const auto jump     = input.NewAction();
-  auto       jumps    = 0;
-  auto       quits    = 0;
+  // States and IsDown() poll SDL's device state, which only SDL's own event pumping updates, so only events are driven
+  // here.
+  const WindowID window   = windows->OpenWindow( WindowDesc{} );
+  auto           registry = skye::EntityRegistry{};
+  auto           input    = skye::input::InputSystem{ registry, *service };
+  const auto     jump     = input.NewAction();
+  auto           log      = std::vector<skye::input::InputEvent>{};
   input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
-  const skye::input::InputLayerID layer = input.CreateLayer();
-  input.AddComponent( layer, registry.CreateEntity(), std::make_unique<CountingComponent>( jumps ), { jump } );
-  input.AddComponent( layer, registry.CreateEntity(), std::make_unique<CountingComponent>( quits ), { input.Quit() } );
+  input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { jump, input.Quit(), input.WindowCloseRequested() } );
 
-  Push( KeyEvent( SDL_SCANCODE_SPACE, true ) );
-  Push( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ) );
-  Push( PlainEvent( SDL_EVENT_QUIT ) );
-  while ( input.PollEvent() ) {
-  }
-  EXPECT_EQ( jumps, 1 );
-  EXPECT_EQ( quits, 1 );
+  service->HandleEvent( InWindow( KeyEvent( SDL_SCANCODE_SPACE, true ), SDLIDOf( window ) ), input.EventHandler() );
+  service->HandleEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ), input.EventHandler() );
+  service->HandleEvent( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), SDLIDOf( window ) ), input.EventHandler() );
+  service->HandleEvent( PlainEvent( SDL_EVENT_QUIT ), input.EventHandler() );
+  input.PollStates();
+
+  ASSERT_EQ( log.size(), 3 );
+  EXPECT_EQ( log[0].input, jump );
+  EXPECT_EQ( log[0].window, window );
+  EXPECT_EQ( log[1].input, input.WindowCloseRequested() );
+  EXPECT_EQ( log[1].window, window );
+  EXPECT_EQ( log[2].input, input.Quit() );
+  EXPECT_EQ( log[2].window, 0u );
 }
 
-// Reading SDL's keyboard and mouse state needs SDL's video subsystem and real device events, so only the
-// registration checks, which fail before SDL is asked, are tested here.
+// Reading SDL's keyboard and mouse state needs real device events, so only the registration checks, which fail before
+// SDL is asked, are tested here.
 TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
-  EXPECT_THROW( std::ignore = service.IsDown( Key::W ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = service.IsDown( MouseButton::Left ), skye::util::Failure );
-  EXPECT_THROW( service.TrackForPolling( Key::Unknown ), skye::util::Failure );
-  EXPECT_THROW( service.TrackForPolling( Key::Count ), skye::util::Failure );
-  EXPECT_THROW( service.TrackForPolling( static_cast<MouseButton>( 9 ) ), skye::util::Failure );
+  EXPECT_THROW( std::ignore = service->IsDown( Key::W ), Failure );
+  EXPECT_THROW( std::ignore = service->IsDown( MouseButton::Left ), Failure );
+  EXPECT_THROW( service->TrackForPolling( Key::Unknown ), Failure );
+  EXPECT_THROW( service->TrackForPolling( Key::Count ), Failure );
+  EXPECT_THROW( service->TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
 
-  service.TrackForPolling( Key::W );
-  EXPECT_THROW( std::ignore = service.IsDown( Key::S ), skye::util::Failure );
+  service->TrackForPolling( Key::W );
+  EXPECT_THROW( std::ignore = service->IsDown( Key::S ), Failure );
+  EXPECT_FALSE( service->IsDown( Key::W ) );
 }
 
 TEST_F( SDLInputServiceTest, NowIsSDLTime ) {
   const uint64_t before = SDL_GetTicksNS();
-  const uint64_t now    = service.Now();
+  const uint64_t now    = service->Now();
   EXPECT_GE( now, before );
   EXPECT_LE( now, SDL_GetTicksNS() );
 }

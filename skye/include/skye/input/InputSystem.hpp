@@ -5,6 +5,7 @@
 #include "skye/EntityID.hpp"
 #include "skye/IDAllocator.hpp"
 #include "skye/Vec2.hpp"
+#include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
@@ -40,30 +41,33 @@ public:
 };
 
 // Turns platform events from an InputService into input events, and delivers them to input components as they
-// happen. Nothing is buffered: each PollEvent() takes one platform event from the service and delivers what it
-// produces before returning. Intended loop, once per frame:
+// happen. Nothing is buffered: events are pushed in, and each platform event's input events are delivered before the
+// call that handed it over returns. The platform layer (Skye's app layer, not game code) drives it:
 //
-//   while ( input.PollEvent() ) {
-//     if ( quitRequested ) break; // Set by a component subscribed to Quit(); the rest wait for the next frame.
-//   }
-//   input.PollStates(); // After the events, so the platform's key state is current.
+//   service.HandleEvent( platformEvent, input.EventHandler() ); // For each platform event, as it arrives.
+//   input.PollStates();                                         // Once per frame, after the frame's events.
+//
+// PollStates() goes after the events so that the platform's key state is current.
 //
 // Inputs come in three kinds, all subscribed to by InputID and delivered the same way:
 // - Actions fire on a mapped key or button being pressed or released (Pressed with value 1, Released with value 0),
-//   from PollEvent(). Key repeats are never new presses. Actions fired by a mouse button carry the mouse position.
-//   Actions exist only as events: nothing records that one fired.
+//   as the platform event is handled. Key repeats are never new presses. Actions carry the platform event's window,
+//   and those fired by a mouse button carry the mouse position. Actions exist only as events: nothing records that
+//   one fired.
 // - States come from polling: MapState() registers its key or button with the service for polling, and each
 //   PollStates() sets each state's value to clamp( defaultValue + the values of all its mapped keys and buttons that
 //   the service reports held, min, max ). A state sends at most one Changed per PollStates(), stamped with the
 //   service's Now(), and only if its value differs from the previous PollStates()'s. So a key pressed and released
-//   between two PollStates() fires its actions but leaves states unchanged.
-// - Built-in inputs, created with the system, fire Occurred for the platform's other events, from PollEvent():
+//   between two PollStates() fires its actions but leaves states unchanged. Changed events carry window 0: a state
+//   belongs to no window.
+// - Built-in inputs, created with the system, fire Occurred for the platform's other events, as they are handled:
 //   MouseMotion() (position and vector, the motion), MouseWheel() (vector: x right, y away from the user),
-//   TextInput() (text, a view valid only during the OnInputEvent() call), Quit(), WindowResized() (vector, the new
-//   size in window coordinates) and WindowFocus() (value 1 on gaining focus, 0 on losing it). They cannot be mapped.
-// IsDown() and MousePosition() ask the service, which reads the platform's current state. During an event that state
-// may already be ahead of the event being delivered. IsDown() needs the key or button registered through MapState()
-// or TrackForPolling().
+//   TextInput() (text, a view valid only during the OnInputEvent() call), Quit(), WindowCloseRequested(),
+//   WindowResized() (vector, the new size in window coordinates) and WindowFocus() (value 1 on gaining focus, 0 on
+//   losing it). Each carries its platform event's window, except Quit(), which carries 0. They cannot be mapped.
+// IsDown(), MousePosition() and MouseFocusWindow() ask the service, which reads the platform's current state. During
+// an event that state may already be ahead of the event being delivered. IsDown() needs the key or button registered
+// through MapState() or TrackForPolling(). Cursor mode and text input are per window and go to the service.
 //
 // Layers: every input component belongs to one layer. Events visit layers in priority order, highest first: creation
 // order until SetLayerOrder() is called, and layers created later go last. Within a layer, every component subscribed
@@ -73,10 +77,10 @@ public:
 // Dispatch: events are delivered as they are produced and never kept afterwards. A platform event's actions go out
 // one by one in mapping order. PollStates() polls the states in the order they were created, delivering each
 // state's Changed as soon as it is polled, so during a state's Changed, State() returns the new values of states
-// created before it and the previous ones of states created after it; during PollEvent(), State() returns the values
-// from the latest PollStates(). Each input event is delivered to every layer before the next. Inside OnInputEvent,
-// handlers may change their own data, queue EventSystem events, call the queries below and destroy entities through
-// the registry:
+// created before it and the previous ones of states created after it; while a platform event is handled, State()
+// returns the values from the latest PollStates(). Each input event is delivered to every layer before the next.
+// Inside OnInputEvent, handlers may change their own data, queue EventSystem events, call the queries below and
+// destroy entities through the registry:
 // - A destroyed entity's component receives no further events. Its object is deleted only once the current event's
 //   dispatch ends, so a handler may destroy its own entity and keep running until it returns.
 // - AddComponent, RemoveComponent, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction and MapState are
@@ -90,7 +94,8 @@ public:
 //   A MapState() made during dispatch shows the next time its state is polled: later in the same PollStates() if that
 //   state has not been polled yet, otherwise at the next PollStates().
 // - NewAction(), NewState() and TrackForPolling() take effect at once, but a state created during a PollStates() is
-//   first polled at the next one. PollEvent() and PollStates() may not be called.
+//   first polled at the next one. PollStates() may not be called and no platform event may be handled (pushed
+//   through EventHandler()): both fail.
 //
 // Input components are stored in a ComponentStorage registered with the registry, so EntityRegistry::DestroyEntity()
 // deletes them. One input component per entity. The registry and service must outlive the system.
@@ -137,12 +142,13 @@ private:
 
   // The built-in inputs' IDs.
   struct BuiltIns {
-    InputID mouseMotion   = 0;
-    InputID mouseWheel    = 0;
-    InputID textInput     = 0;
-    InputID quit          = 0;
-    InputID windowResized = 0;
-    InputID windowFocus   = 0;
+    InputID mouseMotion          = 0;
+    InputID mouseWheel           = 0;
+    InputID textInput            = 0;
+    InputID quit                 = 0;
+    InputID windowCloseRequested = 0;
+    InputID windowResized        = 0;
+    InputID windowFocus          = 0;
   };
 
   // Receives the service's platform events for the system, keeping the callbacks out of InputSystem's public API.
@@ -153,14 +159,15 @@ private:
   public:
     explicit PlatformHandler( InputSystem & system ) noexcept;
 
-    void OnKey( Key key, bool down, uint64_t timestamp ) override;
-    void OnMouseButton( MouseButton button, bool down, Vec2 position, uint64_t timestamp ) override;
-    void OnMouseMotion( Vec2 position, Vec2 delta, uint64_t timestamp ) override;
-    void OnMouseWheel( Vec2 delta, uint64_t timestamp ) override;
-    void OnText( std::string_view text, uint64_t timestamp ) override;
+    void OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) override;
+    void OnMouseButton( WindowID window, MouseButton button, bool down, Vec2 position, uint64_t timestamp ) override;
+    void OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) override;
+    void OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) override;
+    void OnText( WindowID window, std::string_view text, uint64_t timestamp ) override;
     void OnQuit( uint64_t timestamp ) override;
-    void OnWindowResized( Vec2 size, uint64_t timestamp ) override;
-    void OnWindowFocus( bool focused, uint64_t timestamp ) override;
+    void OnWindowCloseRequested( WindowID window, uint64_t timestamp ) override;
+    void OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) override;
+    void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) override;
   };
 
   using DeferredCall = std::move_only_function<void()>;
@@ -218,13 +225,18 @@ public:
   // Returns the built-in input fired by typed text while text input is active, with a view of the UTF-8 text.
   [[nodiscard]] InputID TextInput() const noexcept;
 
-  // Returns the built-in input fired when the user or the system asks the application to quit.
+  // Returns the built-in input fired when the user or the system asks the application to quit, for example by closing
+  // its last window. It carries window 0.
   [[nodiscard]] InputID Quit() const noexcept;
 
-  // Returns the built-in input fired when the window is resized, with its new size in window coordinates.
+  // Returns the built-in input fired when the user asks for a window to close, for example with its close button. The
+  // window stays open until the application closes it.
+  [[nodiscard]] InputID WindowCloseRequested() const noexcept;
+
+  // Returns the built-in input fired when a window is resized, with its new size in window coordinates.
   [[nodiscard]] InputID WindowResized() const noexcept;
 
-  // Returns the built-in input fired when the window gains (value 1) or loses (value 0) keyboard focus.
+  // Returns the built-in input fired when a window gains (value 1) or loses (value 0) keyboard focus.
   [[nodiscard]] InputID WindowFocus() const noexcept;
 
   // Fires the action when the key is pressed or released. Mapping the same thing twice does nothing. Fails if the key
@@ -284,13 +296,13 @@ public:
   // Returns whether the entity's component is subscribed to the input (false if it has no input component).
   [[nodiscard]] bool IsSubscribed( EntityID entity, InputID input ) const;
 
-  // Takes one platform event from the service and delivers the input events it produces before returning. Returns
-  // false if the service had no event. Call it in a loop until it returns false; stopping early leaves the remaining
-  // events for later calls. Fails if called during dispatch.
-  bool PollEvent();
+  // Engine-internal: called by Skye's app layer, not by game code. Returns the handler the platform layer passes to
+  // the service with each platform event. Each of its callbacks delivers the input events the platform event produces
+  // before returning, and fails if called during dispatch.
+  [[nodiscard]] PlatformEventHandler & EventHandler() noexcept;
 
-  // Polls every state and delivers a Changed for each whose value changed. Call once per frame, after PollEvent()
-  // returns false. Fails if called during dispatch.
+  // Engine-internal: called by Skye's app layer, not by game code. Polls every state and delivers a Changed for each
+  // whose value changed. Call once per frame, after the frame's platform events. Fails if called during dispatch.
   void PollStates();
 
   // Registers the key with the service for polling, so IsDown() can be asked about it. Registering twice does nothing.
@@ -313,23 +325,27 @@ public:
   // Returns whether the service reports the button held now. Fails if the button is not registered for polling.
   [[nodiscard]] bool IsDown( MouseButton button ) const;
 
-  // Returns the service's current mouse position.
+  // Returns the service's current mouse position, in the coordinates of the window under the mouse.
   [[nodiscard]] Vec2 MousePosition() const;
 
-  // Changes how the cursor behaves, through the service.
-  void SetCursorMode( CursorMode mode );
+  // Returns the window under the mouse, from the service, or 0 if there is none.
+  [[nodiscard]] WindowID MouseFocusWindow() const;
 
-  // Returns the service's cursor mode.
-  [[nodiscard]] CursorMode CurrentCursorMode() const;
+  // Changes how the cursor behaves over the window, through the service. Fails if the window is not open.
+  void SetCursorMode( WindowID window, CursorMode mode );
 
-  // Starts reporting typed text through TextInput(), through the service.
-  void StartTextInput();
+  // Returns the window's cursor mode, from the service. Fails if the window is not open.
+  [[nodiscard]] CursorMode CurrentCursorMode( WindowID window ) const;
 
-  // Stops reporting typed text, through the service.
-  void StopTextInput();
+  // Starts reporting text typed in the window through TextInput(), through the service. Fails if the window is not
+  // open.
+  void StartTextInput( WindowID window );
 
-  // Returns whether the service is reporting typed text.
-  [[nodiscard]] bool IsTextInputActive() const;
+  // Stops reporting text typed in the window, through the service. Fails if the window is not open.
+  void StopTextInput( WindowID window );
+
+  // Returns whether the service is reporting text typed in the window. Fails if the window is not open.
+  [[nodiscard]] bool IsTextInputActive( WindowID window ) const;
 
 private:
   // Returns the source index of a key. Fails if the key is Unknown or out of range.
@@ -352,6 +368,10 @@ private:
 
   // Fails if called during dispatch, naming the caller.
   void CheckNotDispatching( std::string_view caller ) const;
+
+  // Starts handling a platform event: fails if called during dispatch, then applies the calls left over from a
+  // dispatch that a handler aborted by throwing.
+  void BeginPlatformEvent();
 
   // Runs call now, or after the current event if dispatching.
   void RunOrDefer( DeferredCall call );
@@ -399,7 +419,7 @@ private:
   [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
 
   // Turns a key or button transition into action events, delivering each as it is produced.
-  void ProcessSource( size_t source, bool down, Vec2 position, uint64_t timestamp );
+  void ProcessSource( size_t source, bool down, Vec2 position, WindowID window, uint64_t timestamp );
 
   // Delivers one input event to the layers, then applies deferred calls.
   void Dispatch( const InputEvent & event );

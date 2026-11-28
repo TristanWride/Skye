@@ -2,22 +2,28 @@
 #include "skye/EntityID.hpp"
 #include "skye/Util.hpp"
 #include "skye/Vec2.hpp"
+#include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
+#include "skye/input/PlatformEventHandler.hpp"
 #include "skye/testing/MockInputService.hpp"
+#include "skye/testing/MockWindowManager.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/testing/RecordingEventHandler.hpp"
+#include "skye/window/WindowManager.hpp"
 
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
 #include <functional>
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -27,6 +33,7 @@ namespace {
 
 using skye::EntityID;
 using skye::Vec2;
+using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::InputComponent;
 using skye::input::InputEvent;
@@ -38,7 +45,11 @@ using skye::input::Key;
 using skye::input::MouseButton;
 using skye::input::Trigger;
 using skye::testing::MockInputService;
+using skye::testing::MockWindowManager;
+using skye::testing::PlatformInput;
+using skye::testing::PlatformInputType;
 using skye::util::Failure;
+using skye::window::WindowDesc;
 
 using Handler = std::function<InputHandlerResult( EntityID, const InputEvent &, InputSystem & )>;
 
@@ -78,7 +89,8 @@ public:
 class InputSystemTest : public ::testing::Test {
 protected:
   skye::EntityRegistry  registry;
-  MockInputService      service;
+  MockWindowManager     windows;
+  MockInputService      service{ windows };
   InputSystem           input{ registry, service };
   std::vector<Delivery> log;
 
@@ -111,17 +123,30 @@ protected:
     return events;
   }
 
-  // Delivers every queued event, then polls the states, as the documented loop does.
+  // The platform events below push one event through the system's handler, as the platform layer does.
+
+  void Handle( const PlatformInput & event ) { service.HandleEvent( event, input.EventHandler() ); }
+  void Press( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Press( input.EventHandler(), key, timestamp, window ); }
+  void Release( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Release( input.EventHandler(), key, timestamp, window ); }
+  void PressButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.PressButton( input.EventHandler(), button, timestamp, window ); }
+  void ReleaseButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.ReleaseButton( input.EventHandler(), button, timestamp, window ); }
+  void MoveMouse( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.MoveMouse( input.EventHandler(), delta, timestamp, window ); }
+  void Scroll( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.Scroll( input.EventHandler(), delta, timestamp, window ); }
+  void TypeText( std::string_view text, uint64_t timestamp = 0, WindowID window = 0 ) { service.TypeText( input.EventHandler(), text, timestamp, window ); }
+  void RequestQuit( uint64_t timestamp = 0 ) { service.RequestQuit( input.EventHandler(), timestamp ); }
+  void RequestWindowClose( WindowID window, uint64_t timestamp = 0 ) { service.RequestWindowClose( input.EventHandler(), window, timestamp ); }
+  void ResizeWindow( Vec2 size, uint64_t timestamp = 0, WindowID window = 0 ) { service.ResizeWindow( input.EventHandler(), size, timestamp, window ); }
+  void FocusWindow( bool focused, uint64_t timestamp = 0, WindowID window = 0 ) { service.FocusWindow( input.EventHandler(), focused, timestamp, window ); }
+
+  // Polls the states, as the platform layer does once per frame after the frame's events.
   void Pump() {
-    while ( input.PollEvent() ) {
-    }
     input.PollStates();
   }
 
   // Presses and releases the key, then pumps.
   void Tap( Key key ) {
-    service.Press( key );
-    service.Release( key );
+    Press( key );
+    Release( key );
     Pump();
   }
 };
@@ -137,73 +162,38 @@ static_assert( !std::is_copy_constructible_v<InputSystem> );
 static_assert( !std::is_move_constructible_v<InputSystem> );
 static_assert( std::is_trivially_copyable_v<InputEvent> );
 
-// Polling
+// Pushing events
 
-TEST_F( InputSystemTest, PollEventTakesOneEventPerCall ) {
+TEST_F( InputSystemTest, EachPlatformEventIsDeliveredBeforeItsCallReturns ) {
   const InputID  jump   = input.NewAction();
   const EntityID entity = Spawn( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
-  EXPECT_FALSE( input.PollEvent() );
 
-  service.Press( Key::Space );
-  service.Release( Key::Space );
-  EXPECT_TRUE( input.PollEvent() );
+  Press( Key::Space );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
-  EXPECT_EQ( service.PendingEvents(), 1 );
-
-  EXPECT_TRUE( input.PollEvent() );
+  Release( Key::Space );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
-  EXPECT_FALSE( input.PollEvent() );
-  EXPECT_EQ( service.EventsTaken(), 2 );
 }
 
-TEST_F( InputSystemTest, EventsThatFireNothingStillCountAsTaken ) {
+TEST_F( InputSystemTest, EventsThatFireNothingDeliverNothing ) {
   const InputID  jump   = input.NewAction();
   const EntityID entity = Spawn( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
-  // An unmapped key, an event with no callback and one with an invalid key each take one call.
-  service.Press( Key::A );
-  service.Queue( skye::testing::PlatformInput{ .type = skye::testing::PlatformInputType::Unhandled } );
-  service.Press( Key::Unknown );
-  service.Press( Key::Space );
-  EXPECT_TRUE( input.PollEvent() );
-  EXPECT_TRUE( input.PollEvent() );
-  EXPECT_TRUE( input.PollEvent() );
+  // An unmapped key, an event with no callback and one with an invalid key.
+  Press( Key::A );
+  Handle( PlatformInput{ .type = PlatformInputType::Unhandled } );
+  Press( Key::Unknown );
+  PressButton( static_cast<MouseButton>( 9 ) );
   EXPECT_TRUE( log.empty() );
-  EXPECT_TRUE( input.PollEvent() );
+
+  Press( Key::Space );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
-  EXPECT_FALSE( input.PollEvent() );
 }
 
-TEST_F( InputSystemTest, StoppingMidQueueLeavesTheRestForLater ) {
-  const InputID  jump   = input.NewAction();
-  auto           quit   = false;
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, input.Quit() }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
-    if ( event.input == system.Quit() ) quit = true;
-    return CONTINUE;
-  } );
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-
-  service.Press( Key::Space, 1 );
-  service.RequestQuit( 2 );
-  service.Release( Key::Space, 3 );
-  service.Press( Key::Space, 4 );
-
-  // The documented loop: stop as soon as quit is requested.
-  while ( input.PollEvent() )
-    if ( quit ) break;
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { input.Quit(), Trigger::Occurred, 0.0f } } ) );
-  EXPECT_EQ( service.PendingEvents(), 2 );
-
-  // Nothing was lost: the next poll carries on where the loop stopped.
-  log.clear();
-  while ( input.PollEvent() ) {
-  }
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
-  ASSERT_EQ( log.size(), 1 );
-  EXPECT_EQ( log[0].event.timestamp, 4 );
+TEST_F( InputSystemTest, EventHandlerIsAlwaysTheSame ) {
+  EXPECT_EQ( &input.EventHandler(), &input.EventHandler() );
 }
 
 TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
@@ -213,10 +203,8 @@ TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
   input.MapState( Key::W, move, 1.0f );
   input.MapAction( Key::W, Trigger::Pressed, step );
 
-  // PollEvent() never touches states.
-  service.Press( Key::W );
-  while ( input.PollEvent() ) {
-  }
+  // Handling an event never touches states.
+  Press( Key::W );
   EXPECT_EQ( input.State( move ), 0.0f );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f } } ) );
 
@@ -226,12 +214,33 @@ TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
   EXPECT_EQ( input.State( move ), 1.0f );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
   EXPECT_EQ( log.back().event.timestamp, 77 );
+  EXPECT_EQ( log.back().event.window, 0u );
 
-  // And takes no events.
-  service.Release( Key::W );
-  input.PollStates();
+  // A release goes unseen by the state until the next PollStates().
+  Release( Key::W );
   EXPECT_EQ( input.State( move ), 1.0f );
-  EXPECT_EQ( service.PendingEvents(), 1 );
+  input.PollStates();
+  EXPECT_EQ( input.State( move ), 0.0f );
+}
+
+TEST_F( InputSystemTest, AFramesEventsSendAtMostOneChangedPerState ) {
+  const InputID  move   = input.NewState();
+  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  input.MapState( Key::W, move, 1.0f );
+  input.MapState( Key::S, move, -1.0f );
+
+  // Many transitions in one frame: only the value at PollStates() counts.
+  Press( Key::W );
+  Release( Key::W );
+  Press( Key::S );
+  Press( Key::W );
+  Release( Key::S );
+  EXPECT_TRUE( log.empty() );
+  input.PollStates();
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+
+  input.PollStates();
+  EXPECT_EQ( EventsOf( entity ).size(), 1 );
 }
 
 TEST_F( InputSystemTest, OnlyOneSystemPerRegistry ) {
@@ -248,7 +257,7 @@ TEST_F( InputSystemTest, ActionsFireOnPressAndRelease ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, land );
 
-  service.Press( Key::Space, 100 );
+  Press( Key::Space, 100 );
   Pump();
   ASSERT_EQ( log.size(), 1 );
   EXPECT_EQ( log[0].entity, entity );
@@ -257,7 +266,7 @@ TEST_F( InputSystemTest, ActionsFireOnPressAndRelease ) {
   EXPECT_EQ( log[0].event.value, 1.0f );
   EXPECT_EQ( log[0].event.timestamp, 100 );
 
-  service.Release( Key::Space, 200 );
+  Release( Key::Space, 200 );
   Pump();
   ASSERT_EQ( log.size(), 2 );
   EXPECT_EQ( log[1].event.input, land );
@@ -273,10 +282,10 @@ TEST_F( InputSystemTest, ActionsFireOnMouseButtons ) {
   input.MapAction( MouseButton::Left, Trigger::Released, fire );
 
   service.SetMousePosition( Vec2{ 30, 40 } );
-  service.PressButton( MouseButton::Left );
-  service.PressButton( MouseButton::Right );
-  service.MoveMouse( Vec2{ 5, 0 } );
-  service.ReleaseButton( MouseButton::Left );
+  PressButton( MouseButton::Left );
+  PressButton( MouseButton::Right );
+  MoveMouse( Vec2{ 5, 0 } );
+  ReleaseButton( MouseButton::Left );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f } } ) );
 
@@ -292,13 +301,13 @@ TEST_F( InputSystemTest, KeyRepeatsAreNotPresses ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
 
-  service.Press( Key::Space );
-  service.Press( Key::Space );
+  Press( Key::Space );
+  Press( Key::Space );
   Pump();
-  service.Press( Key::Space );
+  Press( Key::Space );
   Pump();
-  service.Release( Key::Space );
-  service.Release( Key::Space ); // Not held any more: ignored too.
+  Release( Key::Space );
+  Release( Key::Space ); // Not held any more: ignored too.
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
 }
@@ -312,8 +321,8 @@ TEST_F( InputSystemTest, OneKeyCanFireSeveralActionsAndOneActionHaveSeveralKeys 
   input.MapAction( Key::Enter, Trigger::Pressed, first );
   input.MapAction( Key::Enter, Trigger::Pressed, first ); // Mapping twice does nothing.
 
-  service.Press( Key::E );
-  service.Press( Key::Enter );
+  Press( Key::E );
+  Press( Key::Enter );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f } } ) );
 }
@@ -334,32 +343,30 @@ TEST_F( InputSystemTest, IsDownPollsTheService ) {
   EXPECT_TRUE( service.IsTracked( MouseButton::X2 ) );
   EXPECT_FALSE( input.IsDown( Key::W ) );
 
-  // The answer comes straight from the service: the events are taken by another handler, so the system never sees
-  // them, and no PollStates() is needed.
+  // The answer comes straight from the service: the events go to another handler, so the system never sees them, and
+  // no PollStates() is needed.
   auto other = skye::testing::RecordingEventHandler{};
-  service.Press( Key::W );
-  service.PressButton( MouseButton::X2 );
-  while ( service.PollEvent( other ) ) {
-  }
+  service.Press( other, Key::W );
+  service.PressButton( other, MouseButton::X2 );
   EXPECT_TRUE( input.IsDown( Key::W ) );
   EXPECT_TRUE( input.IsDown( MouseButton::X2 ) );
 
-  service.Release( Key::W );
-  EXPECT_TRUE( input.IsDown( Key::W ) ); // Queued, but not yet taken from the platform.
-  while ( service.PollEvent( other ) ) {
-  }
+  service.Release( other, Key::W );
   EXPECT_FALSE( input.IsDown( Key::W ) );
   EXPECT_TRUE( input.IsDown( MouseButton::X2 ) );
 }
 
-TEST_F( InputSystemTest, MousePositionComesFromTheService ) {
+TEST_F( InputSystemTest, MousePositionAndFocusComeFromTheService ) {
   service.SetMousePosition( Vec2{ 10, 20 } );
   EXPECT_EQ( input.MousePosition(), ( Vec2{ 10, 20 } ) );
 
-  service.MoveMouse( Vec2{ 1, 2 } );
-  EXPECT_EQ( input.MousePosition(), ( Vec2{ 10, 20 } ) );
-  EXPECT_TRUE( input.PollEvent() );
+  MoveMouse( Vec2{ 1, 2 } );
   EXPECT_EQ( input.MousePosition(), ( Vec2{ 11, 22 } ) );
+
+  EXPECT_EQ( input.MouseFocusWindow(), 0u );
+  const WindowID window = windows.OpenWindow( WindowDesc{} );
+  service.SetMouseFocusWindow( window );
+  EXPECT_EQ( input.MouseFocusWindow(), window );
 }
 
 TEST_F( InputSystemTest, IsDownNeedsRegistration ) {
@@ -399,8 +406,8 @@ TEST_F( InputSystemTest, IsDownDuringDispatchAsksTheService ) {
   } );
 
   // The mock updates its state as each event is taken, so the service agrees with the event being delivered.
-  service.Press( Key::Space );
-  service.Release( Key::Space );
+  Press( Key::Space );
+  Release( Key::Space );
   Pump();
   EXPECT_EQ( seen, ( std::vector<bool>{ true, false } ) );
 }
@@ -414,16 +421,16 @@ TEST_F( InputSystemTest, StatesSumHeldValues ) {
   input.MapState( Key::A, move, -1.0f );
   EXPECT_EQ( input.State( move ), 0.0f );
 
-  service.Press( Key::D );
+  Press( Key::D );
   Pump();
   EXPECT_EQ( input.State( move ), 1.0f );
-  service.Press( Key::A );
+  Press( Key::A );
   Pump();
   EXPECT_EQ( input.State( move ), 0.0f );
-  service.Release( Key::D );
+  Release( Key::D );
   Pump();
   EXPECT_EQ( input.State( move ), -1.0f );
-  service.Release( Key::A );
+  Release( Key::A );
   Pump();
   EXPECT_EQ( input.State( move ), 0.0f );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, 0.0f } } ) );
@@ -435,15 +442,15 @@ TEST_F( InputSystemTest, StatesClampAndSendChangedOnlyWhenTheValueChanges ) {
   input.MapState( Key::D, move, 1.0f );
   input.MapState( Key::Right, move, 1.0f );
 
-  service.Press( Key::D );
-  service.Press( Key::Right ); // 2 clamps to 1.
+  Press( Key::D );
+  Press( Key::Right ); // 2 clamps to 1.
   Pump();
   EXPECT_EQ( input.State( move ), 1.0f );
 
-  service.Release( Key::D ); // Still 1 from Right: no Changed.
+  Release( Key::D ); // Still 1 from Right: no Changed.
   Pump();
   Pump(); // Nothing new: no Changed.
-  service.Release( Key::Right );
+  Release( Key::Right );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
@@ -457,9 +464,9 @@ TEST_F( InputSystemTest, StatesStartAtTheirDefault ) {
   EXPECT_EQ( input.State( low ), 0.0f ); // The default is clamped too.
 
   Pump(); // Nothing held: the default stands, without a Changed.
-  service.PressButton( MouseButton::Right );
+  PressButton( MouseButton::Right );
   Pump();
-  service.ReleaseButton( MouseButton::Right );
+  ReleaseButton( MouseButton::Right );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { zoom, Trigger::Changed, 1.5f }, { zoom, Trigger::Changed, 0.5f } } ) );
 }
@@ -468,7 +475,7 @@ TEST_F( InputSystemTest, RemappingAKeyReplacesItsValue ) {
   const InputID move = input.NewState( 0.0f, -10.0f, 10.0f );
   input.MapState( Key::D, move, 1.0f );
   input.MapState( Key::D, move, 3.0f );
-  service.Press( Key::D );
+  Press( Key::D );
   Pump();
   EXPECT_EQ( input.State( move ), 3.0f );
 }
@@ -476,7 +483,7 @@ TEST_F( InputSystemTest, RemappingAKeyReplacesItsValue ) {
 TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateAtTheNextPollStates ) {
   const InputID  move   = input.NewState();
   const EntityID entity = Spawn( input.CreateLayer(), { move } );
-  service.Press( Key::D );
+  Press( Key::D );
   Pump();
 
   input.MapState( Key::D, move, 1.0f );
@@ -484,7 +491,7 @@ TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateAtTheNextPollStates ) {
   Pump();
   EXPECT_EQ( input.State( move ), 1.0f );
 
-  service.Release( Key::D );
+  Release( Key::D );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
@@ -495,15 +502,15 @@ TEST_F( InputSystemTest, StatesChangeAtMostOncePerPollStates ) {
   input.MapState( Key::D, move, 1.0f );
 
   // A tap between two PollStates() is invisible to polling.
-  service.Press( Key::D );
-  service.Release( Key::D );
+  Press( Key::D );
+  Release( Key::D );
   Pump();
   EXPECT_TRUE( log.empty() );
 
   // However often the key moves, the state reports where it ends up, once.
-  service.Press( Key::D );
-  service.Release( Key::D );
-  service.Press( Key::D );
+  Press( Key::D );
+  Release( Key::D );
+  Press( Key::D );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
 }
@@ -519,7 +526,7 @@ TEST_F( InputSystemTest, RemappingAStateDuringItsChangedSendsNoSecondChanged ) {
 
   // The new value applies once the Changed has been delivered, but the state is not polled again until the next
   // PollStates().
-  service.Press( Key::D );
+  Press( Key::D );
   Pump();
   EXPECT_EQ( input.State( move ), 1.0f );
   Pump();
@@ -539,9 +546,9 @@ TEST_F( InputSystemTest, StateChangesComeAfterTheEventsInCreationOrder ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
   service.SetTime( 77 );
-  service.Press( Key::W, 10 );
-  service.Press( Key::Space, 20 );
-  service.Press( Key::Up, 30 );
+  Press( Key::W, 10 );
+  Press( Key::Space, 20 );
+  Press( Key::Up, 30 );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
 
@@ -564,8 +571,8 @@ TEST_F( InputSystemTest, StateHandlersSeeEarlierStatesNewValuesAndLaterOnesOldVa
     return CONTINUE;
   } );
 
-  service.Press( Key::A );
-  service.Press( Key::B );
+  Press( Key::A );
+  Press( Key::B );
   Pump();
   EXPECT_EQ( seen, ( std::vector<std::tuple<InputID, float, float>>{ { first, 1.0f, 0.0f }, { second, 1.0f, 1.0f } } ) );
 }
@@ -584,8 +591,8 @@ TEST_F( InputSystemTest, MappingDuringAStateChangeReachesStatesNotYetPolled ) {
   input.MapState( Key::A, first, 1.0f );
 
   // Applied once first's Changed has been delivered, before second is polled.
-  service.Press( Key::A );
-  service.Press( Key::B );
+  Press( Key::A );
+  Press( Key::B );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
 }
@@ -607,7 +614,7 @@ TEST_F( InputSystemTest, StatesCreatedDuringPollingWaitForTheNextPollStates ) {
     return CONTINUE;
   } );
 
-  service.Press( Key::D );
+  Press( Key::D );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
   ASSERT_EQ( created.size(), 8 );
@@ -633,9 +640,9 @@ TEST_F( InputSystemTest, ActionHandlersSeeStatesFromTheLatestPollStates ) {
     return CONTINUE;
   } );
 
-  service.Press( Key::W );
+  Press( Key::W );
   Pump();
-  service.Release( Key::W );
+  Release( Key::W );
   Pump();
   EXPECT_EQ( seen, ( std::vector<float>{ 0.0f, 1.0f } ) );
 }
@@ -992,11 +999,9 @@ TEST_F( InputSystemTest, MappingDuringDispatchAppliesAfterTheEvent ) {
   } );
 
   // The action mapping is in place for the next platform event. The state mapping shows at the next PollStates().
-  service.Press( Key::Space );
-  service.Press( Key::Enter );
-  service.Press( Key::D );
-  EXPECT_TRUE( input.PollEvent() );
-  EXPECT_TRUE( input.PollEvent() );
+  Press( Key::Space );
+  Press( Key::Enter );
+  Press( Key::D );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
 
   Pump();
@@ -1019,7 +1024,7 @@ TEST_F( InputSystemTest, APlatformEventsActionsAreDeliveredOneAtATimeInBindingOr
   } );
 
   // The subscription made during second's delivery is applied before third goes out.
-  service.Press( Key::E );
+  Press( Key::E );
   Pump();
   EXPECT_EQ( EventsOf( watcher ), ( Events{ { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f }, { third, Trigger::Pressed, 1.0f } } ) );
   EXPECT_EQ( EventsOf( late ), ( Events{ { third, Trigger::Pressed, 1.0f } } ) );
@@ -1045,9 +1050,9 @@ TEST_F( InputSystemTest, MappingAnActionDuringAPlatformEventsDeliveryFiresFromTh
   } );
 
   // The new bindings are in place before second goes out, but only fire from the next platform event.
-  service.Press( Key::Space );
-  service.Release( Key::Space );
-  service.Press( Key::Space );
+  Press( Key::Space );
+  Release( Key::Space );
+  Press( Key::Space );
   Pump();
 
   auto expected = Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } };
@@ -1108,32 +1113,51 @@ TEST_F( InputSystemTest, DeferredCallsForAnEntityDestroyedFirstAreDropped ) {
   EXPECT_TRUE( EventsOf( fresh ).empty() );
 }
 
-TEST_F( InputSystemTest, PollingDuringDispatchFails ) {
+TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
   const InputID jump = input.NewAction();
+  const InputID duck = input.NewAction();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  auto eventThrew  = false;
-  auto statesThrew = false;
-  std::ignore      = Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  input.MapAction( Key::C, Trigger::Pressed, duck );
+  auto       failures = 0;
+  auto       attempts = 0;
+  const auto attempt  = [&]( const std::function<void()> & call ) {
+    ++attempts;
     try {
-      system.PollEvent();
+      call();
     } catch ( const Failure & ) {
-      eventThrew = true;
+      ++failures;
     }
-    try {
-      system.PollStates();
-    } catch ( const Failure & ) {
-      statesThrew = true;
-    }
+  };
+  const EntityID entity = Spawn( input.CreateLayer(), { jump, duck, input.Quit() }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+    if ( event.input != jump ) return CONTINUE;
+
+    // Every callback fails, even for events that would deliver nothing.
+    skye::input::PlatformEventHandler & handler = system.EventHandler();
+    attempt( [&] { handler.OnKey( 0, Key::C, true, 0 ); } );
+    attempt( [&] { handler.OnKey( 0, Key::Unknown, true, 0 ); } );
+    attempt( [&] { handler.OnMouseButton( 0, MouseButton::Left, true, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnMouseMotion( 0, Vec2{}, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnMouseWheel( 0, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnText( 0, "a", 0 ); } );
+    attempt( [&] { handler.OnQuit( 0 ); } );
+    attempt( [&] { handler.OnWindowCloseRequested( 0, 0 ); } );
+    attempt( [&] { handler.OnWindowResized( 0, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnWindowFocus( 0, true, 0 ); } );
+    attempt( [&] { service.Press( handler, Key::C ); } );
+    attempt( [&] { system.PollStates(); } );
     return CONTINUE;
   } );
 
-  service.Press( Key::Space );
-  service.Press( Key::C );
+  Press( Key::Space );
+  EXPECT_EQ( attempts, 12 );
+  EXPECT_EQ( failures, 12 );
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+
+  // The system is not left in dispatch.
+  Release( Key::C );
+  Press( Key::C );
   Pump();
-  EXPECT_TRUE( eventThrew );
-  EXPECT_TRUE( statesThrew );
-  EXPECT_EQ( service.PendingEvents(), 0 ); // The nested PollEvent() failed before taking anything.
-  EXPECT_EQ( service.EventsTaken(), 2 );
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { duck, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
@@ -1146,8 +1170,7 @@ TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
     return CONTINUE;
   } );
 
-  service.Press( Key::Space );
-  EXPECT_THROW( input.PollEvent(), Failure );
+  EXPECT_THROW( Press( Key::Space ), Failure );
 
   // Not stuck in dispatch: changes apply at once and later events are delivered.
   input.Unsubscribe( entity, jump );
@@ -1241,9 +1264,9 @@ TEST_F( InputSystemTest, AHandlerCanDestroyItsOwnEntity ) {
 
   // Pressing Space fires the action and then, at PollStates(), a state change: the self-destroying component gets the
   // first and consumes it, but not the second.
-  service.Press( Key::Space );
+  Press( Key::Space );
   Pump();
-  service.Release( Key::Space );
+  Release( Key::Space );
   Pump();
   EXPECT_TRUE( deleted );
   EXPECT_FALSE( registry.IsAlive( self ) );
@@ -1253,7 +1276,7 @@ TEST_F( InputSystemTest, AHandlerCanDestroyItsOwnEntity ) {
 // Built-in inputs
 
 TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
-  const auto builtIns = std::vector<InputID>{ input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowResized(), input.WindowFocus() };
+  const auto builtIns = std::vector<InputID>{ input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowCloseRequested(), input.WindowResized(), input.WindowFocus() };
   for ( size_t i = 0; i < builtIns.size(); ++i ) {
     EXPECT_NE( builtIns[i], 0 );
     for ( size_t j = i + 1; j < builtIns.size(); ++j )
@@ -1271,18 +1294,20 @@ TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
 }
 
 TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
-  const EntityID entity = Spawn( input.CreateLayer(), { input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowResized(), input.WindowFocus() } );
+  const EntityID entity = Spawn( input.CreateLayer(), { input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowCloseRequested(), input.WindowResized(), input.WindowFocus() } );
 
   service.SetMousePosition( Vec2{ 100, 50 } );
-  service.MoveMouse( Vec2{ 10, -5 }, 1 );
-  service.Scroll( Vec2{ 0, -1 }, 2 );
-  service.ResizeWindow( Vec2{ 1280, 720 }, 3 );
-  service.FocusWindow( false, 4 );
-  service.FocusWindow( true, 5 );
-  service.RequestQuit( 6 );
+  MoveMouse( Vec2{ 10, -5 }, 1, 11 );
+  Scroll( Vec2{ 0, -1 }, 2, 12 );
+  ResizeWindow( Vec2{ 1280, 720 }, 3, 13 );
+  FocusWindow( false, 4, 14 );
+  FocusWindow( true, 5, 15 );
+  RequestQuit( 6 );
+  RequestWindowClose( 17, 7 );
+  TypeText( "x", 8, 18 );
   Pump();
 
-  ASSERT_EQ( log.size(), 6 );
+  ASSERT_EQ( log.size(), 8 );
   for ( const Delivery & delivery : log ) {
     EXPECT_EQ( delivery.entity, entity );
     EXPECT_EQ( delivery.event.trigger, Trigger::Occurred );
@@ -1291,20 +1316,67 @@ TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
   EXPECT_EQ( log[0].event.input, input.MouseMotion() );
   EXPECT_EQ( log[0].event.position, ( Vec2{ 110, 45 } ) );
   EXPECT_EQ( log[0].event.vector, ( Vec2{ 10, -5 } ) );
+  EXPECT_EQ( log[0].event.window, 11u );
   EXPECT_EQ( log[0].event.timestamp, 1 );
   EXPECT_EQ( log[1].event.input, input.MouseWheel() );
   EXPECT_EQ( log[1].event.vector, ( Vec2{ 0, -1 } ) );
+  EXPECT_EQ( log[1].event.window, 12u );
   EXPECT_EQ( log[1].event.timestamp, 2 );
   EXPECT_EQ( log[2].event.input, input.WindowResized() );
   EXPECT_EQ( log[2].event.vector, ( Vec2{ 1280, 720 } ) );
+  EXPECT_EQ( log[2].event.window, 13u );
   EXPECT_EQ( log[3].event.input, input.WindowFocus() );
   EXPECT_EQ( log[3].event.value, 0.0f );
+  EXPECT_EQ( log[3].event.window, 14u );
   EXPECT_EQ( log[4].event.input, input.WindowFocus() );
   EXPECT_EQ( log[4].event.value, 1.0f );
+  EXPECT_EQ( log[4].event.window, 15u );
   EXPECT_EQ( log[4].event.timestamp, 5 );
   EXPECT_EQ( log[5].event.input, input.Quit() );
+  EXPECT_EQ( log[5].event.window, 0u );
   EXPECT_EQ( log[5].event.timestamp, 6 );
+  EXPECT_EQ( log[6].event.input, input.WindowCloseRequested() );
+  EXPECT_EQ( log[6].event.window, 17u );
+  EXPECT_EQ( log[6].event.timestamp, 7 );
+  EXPECT_EQ( log[7].event.input, input.TextInput() );
+  EXPECT_EQ( log[7].event.window, 18u );
   EXPECT_EQ( input.MousePosition(), ( Vec2{ 110, 45 } ) );
+}
+
+TEST_F( InputSystemTest, ActionsCarryTheirEventsWindow ) {
+  const InputID  jump   = input.NewAction();
+  const InputID  fire   = input.NewAction();
+  const EntityID entity = Spawn( input.CreateLayer(), { jump, fire } );
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::Space, Trigger::Released, jump );
+  input.MapAction( MouseButton::Left, Trigger::Pressed, fire );
+
+  Press( Key::Space, 1, 5 );
+  Release( Key::Space, 2 );
+  PressButton( MouseButton::Left, 3, 6 );
+  ASSERT_EQ( log.size(), 3 );
+  EXPECT_EQ( log[0].entity, entity );
+  EXPECT_EQ( log[0].event.window, 5u );
+  EXPECT_EQ( log[1].event.window, 0u );
+  EXPECT_EQ( log[2].event.input, fire );
+  EXPECT_EQ( log[2].event.window, 6u );
+}
+
+TEST_F( InputSystemTest, WindowCloseRequestsAreNotQuits ) {
+  auto           closed = std::vector<WindowID>{};
+  const EntityID entity = Spawn( input.CreateLayer(), { input.Quit(), input.WindowCloseRequested() }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+    if ( event.input == system.WindowCloseRequested() ) closed.push_back( event.window );
+    return CONTINUE;
+  } );
+
+  RequestWindowClose( 3 );
+  RequestWindowClose( 4 );
+  EXPECT_EQ( closed, ( std::vector<WindowID>{ 3, 4 } ) );
+  EXPECT_EQ( EventsOf( entity ), ( Events{ { input.WindowCloseRequested(), Trigger::Occurred, 0.0f }, { input.WindowCloseRequested(), Trigger::Occurred, 0.0f } } ) );
+
+  RequestQuit();
+  EXPECT_EQ( closed.size(), 2 );
+  EXPECT_EQ( EventsOf( entity ).back(), ( std::tuple{ input.Quit(), Trigger::Occurred, 0.0f } ) );
 }
 
 TEST_F( InputSystemTest, TextIsAViewValidDuringTheCallback ) {
@@ -1314,12 +1386,10 @@ TEST_F( InputSystemTest, TextIsAViewValidDuringTheCallback ) {
     return CONTINUE;
   } );
 
-  service.TypeText( "h\xC3\xA9", 7 );
-  service.TypeText( "llo" );
-  EXPECT_TRUE( input.PollEvent() );
+  TypeText( "h\xC3\xA9", 7 );
   EXPECT_EQ( seen, ( std::vector<std::string>{ "h\xC3\xA9" } ) );
   EXPECT_EQ( log.back().event.timestamp, 7 );
-  EXPECT_TRUE( input.PollEvent() );
+  TypeText( "llo" );
   EXPECT_EQ( seen, ( std::vector<std::string>{ "h\xC3\xA9", "llo" } ) );
 }
 
@@ -1329,9 +1399,9 @@ TEST_F( InputSystemTest, BuiltInInputsReachOnlySubscribers ) {
   const EntityID jumper = Spawn( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
-  service.MoveMouse( Vec2{ 1, 1 } );
-  service.TypeText( "a" );
-  service.Press( Key::Space );
+  MoveMouse( Vec2{ 1, 1 } );
+  TypeText( "a" );
+  Press( Key::Space );
   Pump();
   EXPECT_EQ( EventsOf( typist ), ( Events{ { input.TextInput(), Trigger::Occurred, 0.0f } } ) );
   EXPECT_EQ( EventsOf( jumper ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
@@ -1344,26 +1414,43 @@ TEST_F( InputSystemTest, QuitGoesThroughTheLayers ) {
   const EntityID     confirm  = Spawn( menu, { input.Quit() }, CONSUME );
 
   // A top layer can catch the quit request, for example to ask for confirmation first.
-  service.RequestQuit();
+  RequestQuit();
   Pump();
   EXPECT_EQ( EventsOf( confirm ).size(), 1 );
   EXPECT_TRUE( EventsOf( gameSide ).empty() );
 
   input.Unsubscribe( confirm, input.Quit() );
-  service.RequestQuit();
+  RequestQuit();
   Pump();
   EXPECT_EQ( EventsOf( gameSide ).size(), 1 );
 }
 
-TEST_F( InputSystemTest, CursorModeAndTextInputGoToTheService ) {
-  input.SetCursorMode( CursorMode::Relative );
-  EXPECT_EQ( service.CurrentCursorMode(), CursorMode::Relative );
-  EXPECT_EQ( input.CurrentCursorMode(), CursorMode::Relative );
+TEST_F( InputSystemTest, CursorModeAndTextInputGoToTheServicePerWindow ) {
+  const WindowID first  = windows.OpenWindow( WindowDesc{} );
+  const WindowID second = windows.OpenWindow( WindowDesc{} );
 
-  input.StartTextInput();
-  EXPECT_TRUE( service.IsTextInputActive() );
-  EXPECT_TRUE( input.IsTextInputActive() );
-  input.StopTextInput();
-  EXPECT_FALSE( service.IsTextInputActive() );
-  EXPECT_FALSE( input.IsTextInputActive() );
+  input.SetCursorMode( first, CursorMode::Relative );
+  EXPECT_EQ( service.CurrentCursorMode( first ), CursorMode::Relative );
+  EXPECT_EQ( input.CurrentCursorMode( first ), CursorMode::Relative );
+  EXPECT_EQ( input.CurrentCursorMode( second ), CursorMode::Normal );
+
+  input.StartTextInput( second );
+  EXPECT_TRUE( service.IsTextInputActive( second ) );
+  EXPECT_TRUE( input.IsTextInputActive( second ) );
+  EXPECT_FALSE( input.IsTextInputActive( first ) );
+  input.StopTextInput( second );
+  EXPECT_FALSE( service.IsTextInputActive( second ) );
+  EXPECT_FALSE( input.IsTextInputActive( second ) );
+}
+
+TEST_F( InputSystemTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen ) {
+  const WindowID closed = windows.OpenWindow( WindowDesc{} );
+  windows.CloseWindow( closed );
+  for ( const WindowID window : { WindowID{ 0 }, closed } ) {
+    EXPECT_THROW( input.SetCursorMode( window, CursorMode::Hidden ), Failure );
+    EXPECT_THROW( std::ignore = input.CurrentCursorMode( window ), Failure );
+    EXPECT_THROW( input.StartTextInput( window ), Failure );
+    EXPECT_THROW( input.StopTextInput( window ), Failure );
+    EXPECT_THROW( std::ignore = input.IsTextInputActive( window ), Failure );
+  }
 }
