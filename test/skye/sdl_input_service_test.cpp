@@ -9,6 +9,7 @@
 #include "skye/input/InputSystem.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
+#include "skye/testing/InputDriver.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/testing/RecordingEventHandler.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -466,11 +467,11 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
   input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
   input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { jump, input.Quit(), input.WindowCloseRequested() } );
 
-  service->HandleEvent( InWindow( KeyEvent( SDL_SCANCODE_SPACE, true ), SDLIDOf( window ) ), input.EventHandler() );
-  service->HandleEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ), input.EventHandler() );
-  service->HandleEvent( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), SDLIDOf( window ) ), input.EventHandler() );
-  service->HandleEvent( PlainEvent( SDL_EVENT_QUIT ), input.EventHandler() );
-  input.PollStates();
+  service->HandleEvent( InWindow( KeyEvent( SDL_SCANCODE_SPACE, true ), SDLIDOf( window ) ), skye::testing::InputDriver::EventHandler( input ) );
+  service->HandleEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ), skye::testing::InputDriver::EventHandler( input ) );
+  service->HandleEvent( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), SDLIDOf( window ) ), skye::testing::InputDriver::EventHandler( input ) );
+  service->HandleEvent( PlainEvent( SDL_EVENT_QUIT ), skye::testing::InputDriver::EventHandler( input ) );
+  skye::testing::InputDriver::PollStates( input );
 
   ASSERT_EQ( log.size(), 3 );
   EXPECT_EQ( log[0].input, jump );

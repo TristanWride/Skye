@@ -10,6 +10,7 @@
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
+#include "skye/input/PlatformKey.hpp"
 
 #include <array>
 #include <cstddef>
@@ -42,12 +43,14 @@ public:
 
 // Turns platform events from an InputService into input events, and delivers them to input components as they
 // happen. Nothing is buffered: events are pushed in, and each platform event's input events are delivered before the
-// call that handed it over returns. The platform layer (Skye's app layer, not game code) drives it:
+// call that handed it over returns. The platform layer (Skye's app runner, never game code) drives it, which the
+// PlatformKey passkey enforces:
 //
-//   service.HandleEvent( platformEvent, input.EventHandler() ); // For each platform event, as it arrives.
-//   input.PollStates();                                         // Once per frame, after the frame's events.
+//   service.HandleEvent( platformEvent, input.EventHandler( key ) ); // For each platform event, as it arrives.
+//   input.PollStates( key );                                         // Once per frame, after the frame's events.
 //
-// PollStates() goes after the events so that the platform's key state is current.
+// PollStates() goes after the events so that the platform's key state is current. Tests drive it through
+// testing::InputDriver.
 //
 // Inputs come in three kinds, all subscribed to by InputID and delivered the same way:
 // - Actions fire on a mapped key or button being pressed or released (Pressed with value 1, Released with value 0),
@@ -296,14 +299,15 @@ public:
   // Returns whether the entity's component is subscribed to the input (false if it has no input component).
   [[nodiscard]] bool IsSubscribed( EntityID entity, InputID input ) const;
 
-  // Engine-internal: called by Skye's app layer, not by game code. Returns the handler the platform layer passes to
-  // the service with each platform event. Each of its callbacks delivers the input events the platform event produces
-  // before returning, and fails if called during dispatch.
-  [[nodiscard]] PlatformEventHandler & EventHandler() noexcept;
+  // Returns the handler the platform layer passes to the service with each platform event. Each of its callbacks
+  // delivers the input events the platform event produces before returning, and fails if called during dispatch. Only
+  // the platform layer and tests hold a PlatformKey.
+  [[nodiscard]] PlatformEventHandler & EventHandler( PlatformKey key ) noexcept;
 
-  // Engine-internal: called by Skye's app layer, not by game code. Polls every state and delivers a Changed for each
-  // whose value changed. Call once per frame, after the frame's platform events. Fails if called during dispatch.
-  void PollStates();
+  // Polls every state and delivers a Changed for each whose value changed. The platform layer calls it once per
+  // frame, after the frame's platform events. Fails if called during dispatch. Only the platform layer and tests hold
+  // a PlatformKey.
+  void PollStates( PlatformKey key );
 
   // Registers the key with the service for polling, so IsDown() can be asked about it. Registering twice does nothing.
   // Fails if the key is Unknown or out of range.

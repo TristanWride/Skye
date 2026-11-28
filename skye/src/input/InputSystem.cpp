@@ -205,11 +205,11 @@ bool InputSystem::IsSubscribed( EntityID entity, InputID input ) const {
   return std::ranges::contains( entries_.Get( *componentID ).subscribed, input );
 }
 
-PlatformEventHandler & InputSystem::EventHandler() noexcept {
+PlatformEventHandler & InputSystem::EventHandler( PlatformKey ) noexcept {
   return handler_;
 }
 
-void InputSystem::PollStates() {
+void InputSystem::PollStates( PlatformKey ) {
   CheckNotDispatching( "PollStates" );
   ApplyDeferred();
 

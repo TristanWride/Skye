@@ -7,6 +7,7 @@
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
+#include "skye/testing/InputDriver.hpp"
 #include "skye/testing/MockInputService.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/testing/PlatformInput.hpp"
@@ -44,6 +45,7 @@ using skye::input::InputSystem;
 using skye::input::Key;
 using skye::input::MouseButton;
 using skye::input::Trigger;
+using skye::testing::InputDriver;
 using skye::testing::MockInputService;
 using skye::testing::MockWindowManager;
 using skye::testing::PlatformInput;
@@ -125,22 +127,22 @@ protected:
 
   // The platform events below push one event through the system's handler, as the platform layer does.
 
-  void Handle( const PlatformInput & event ) { service.HandleEvent( event, input.EventHandler() ); }
-  void Press( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Press( input.EventHandler(), key, timestamp, window ); }
-  void Release( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Release( input.EventHandler(), key, timestamp, window ); }
-  void PressButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.PressButton( input.EventHandler(), button, timestamp, window ); }
-  void ReleaseButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.ReleaseButton( input.EventHandler(), button, timestamp, window ); }
-  void MoveMouse( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.MoveMouse( input.EventHandler(), delta, timestamp, window ); }
-  void Scroll( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.Scroll( input.EventHandler(), delta, timestamp, window ); }
-  void TypeText( std::string_view text, uint64_t timestamp = 0, WindowID window = 0 ) { service.TypeText( input.EventHandler(), text, timestamp, window ); }
-  void RequestQuit( uint64_t timestamp = 0 ) { service.RequestQuit( input.EventHandler(), timestamp ); }
-  void RequestWindowClose( WindowID window, uint64_t timestamp = 0 ) { service.RequestWindowClose( input.EventHandler(), window, timestamp ); }
-  void ResizeWindow( Vec2 size, uint64_t timestamp = 0, WindowID window = 0 ) { service.ResizeWindow( input.EventHandler(), size, timestamp, window ); }
-  void FocusWindow( bool focused, uint64_t timestamp = 0, WindowID window = 0 ) { service.FocusWindow( input.EventHandler(), focused, timestamp, window ); }
+  void Handle( const PlatformInput & event ) { service.HandleEvent( event, InputDriver::EventHandler( input ) ); }
+  void Press( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Press( InputDriver::EventHandler( input ), key, timestamp, window ); }
+  void Release( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Release( InputDriver::EventHandler( input ), key, timestamp, window ); }
+  void PressButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.PressButton( InputDriver::EventHandler( input ), button, timestamp, window ); }
+  void ReleaseButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.ReleaseButton( InputDriver::EventHandler( input ), button, timestamp, window ); }
+  void MoveMouse( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.MoveMouse( InputDriver::EventHandler( input ), delta, timestamp, window ); }
+  void Scroll( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.Scroll( InputDriver::EventHandler( input ), delta, timestamp, window ); }
+  void TypeText( std::string_view text, uint64_t timestamp = 0, WindowID window = 0 ) { service.TypeText( InputDriver::EventHandler( input ), text, timestamp, window ); }
+  void RequestQuit( uint64_t timestamp = 0 ) { service.RequestQuit( InputDriver::EventHandler( input ), timestamp ); }
+  void RequestWindowClose( WindowID window, uint64_t timestamp = 0 ) { service.RequestWindowClose( InputDriver::EventHandler( input ), window, timestamp ); }
+  void ResizeWindow( Vec2 size, uint64_t timestamp = 0, WindowID window = 0 ) { service.ResizeWindow( InputDriver::EventHandler( input ), size, timestamp, window ); }
+  void FocusWindow( bool focused, uint64_t timestamp = 0, WindowID window = 0 ) { service.FocusWindow( InputDriver::EventHandler( input ), focused, timestamp, window ); }
 
   // Polls the states, as the platform layer does once per frame after the frame's events.
   void Pump() {
-    input.PollStates();
+    InputDriver::PollStates( input );
   }
 
   // Presses and releases the key, then pumps.
@@ -193,7 +195,7 @@ TEST_F( InputSystemTest, EventsThatFireNothingDeliverNothing ) {
 }
 
 TEST_F( InputSystemTest, EventHandlerIsAlwaysTheSame ) {
-  EXPECT_EQ( &input.EventHandler(), &input.EventHandler() );
+  EXPECT_EQ( &InputDriver::EventHandler( input ), &InputDriver::EventHandler( input ) );
 }
 
 TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
@@ -210,7 +212,7 @@ TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
 
   // PollStates() sees the platform's state after the events, stamped with the service's time.
   service.SetTime( 77 );
-  input.PollStates();
+  InputDriver::PollStates( input );
   EXPECT_EQ( input.State( move ), 1.0f );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
   EXPECT_EQ( log.back().event.timestamp, 77 );
@@ -219,7 +221,7 @@ TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
   // A release goes unseen by the state until the next PollStates().
   Release( Key::W );
   EXPECT_EQ( input.State( move ), 1.0f );
-  input.PollStates();
+  InputDriver::PollStates( input );
   EXPECT_EQ( input.State( move ), 0.0f );
 }
 
@@ -236,10 +238,10 @@ TEST_F( InputSystemTest, AFramesEventsSendAtMostOneChangedPerState ) {
   Press( Key::W );
   Release( Key::S );
   EXPECT_TRUE( log.empty() );
-  input.PollStates();
+  InputDriver::PollStates( input );
   EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
 
-  input.PollStates();
+  InputDriver::PollStates( input );
   EXPECT_EQ( EventsOf( entity ).size(), 1 );
 }
 
@@ -1132,7 +1134,7 @@ TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
     if ( event.input != jump ) return CONTINUE;
 
     // Every callback fails, even for events that would deliver nothing.
-    skye::input::PlatformEventHandler & handler = system.EventHandler();
+    skye::input::PlatformEventHandler & handler = InputDriver::EventHandler( system );
     attempt( [&] { handler.OnKey( 0, Key::C, true, 0 ); } );
     attempt( [&] { handler.OnKey( 0, Key::Unknown, true, 0 ); } );
     attempt( [&] { handler.OnMouseButton( 0, MouseButton::Left, true, Vec2{}, 0 ); } );
@@ -1144,7 +1146,7 @@ TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
     attempt( [&] { handler.OnWindowResized( 0, Vec2{}, 0 ); } );
     attempt( [&] { handler.OnWindowFocus( 0, true, 0 ); } );
     attempt( [&] { service.Press( handler, Key::C ); } );
-    attempt( [&] { system.PollStates(); } );
+    attempt( [&] { InputDriver::PollStates( system ); } );
     return CONTINUE;
   } );
 

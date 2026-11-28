@@ -15,6 +15,7 @@ if (SKYE_BUILD_TESTING)
   # Games link this to get Skye, Skye's test helpers (such as MockInputService), googletest and gmock.
   # Code still includes the googletest headers it uses directly.
   add_library(skye_testing STATIC
+    testing/src/InputDriver.cpp
     testing/src/MockInputService.cpp
     testing/src/MockWindowManager.cpp
     testing/src/RecordingEventHandler.cpp
@@ -34,3 +35,13 @@ add_library(skye_sdl STATIC
 add_library(skye::sdl ALIAS skye_sdl)
 target_include_directories(skye_sdl PUBLIC sdl/include)
 target_link_libraries(skye_sdl PUBLIC skye::skye PRIVATE SDL3::SDL3)
+
+# The program's entry point for the SDL backend: main() (and WinMain() on Windows) runs the game's skye::CreateApp()
+# under SDL's main callbacks. Link it into the game's executable only, so tests and tools that link skye::sdl keep
+# their own main(). The linker pulls the entry point out of this static library because the C runtime's startup code
+# references main() (or WinMain() for a WIN32_EXECUTABLE), so either subsystem works.
+add_library(skye_sdl_main STATIC
+  sdl/src/SDLAppRunner.cpp
+)
+add_library(skye::sdl_main ALIAS skye_sdl_main)
+target_link_libraries(skye_sdl_main PUBLIC skye::sdl PRIVATE SDL3::SDL3)

@@ -8,3 +8,6 @@ macro(skye_add_example name)
 endmacro()
 
 skye_add_example(clear)
+
+skye_add_example(hello_window)
+target_link_libraries(skye_example_hello_window PRIVATE skye::sdl_main)
