@@ -2,6 +2,7 @@
 
 #include "skye/Util.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 
@@ -42,8 +43,26 @@ WindowID MockWindowManager::OpenWindow( const WindowDesc & desc ) {
   return id;
 }
 
+void MockWindowManager::AddObserver( MockWindowObserver & observer ) {
+  if ( std::ranges::contains( observers_, &observer ) )
+    util::Fail( "The window observer is already added." );
+
+  observers_.push_back( &observer );
+}
+
+void MockWindowManager::RemoveObserver( MockWindowObserver & observer ) {
+  const auto found = std::ranges::find( observers_, &observer );
+  if ( found == observers_.end() )
+    util::Fail( "The window observer was not added." );
+
+  observers_.erase( found );
+}
+
 void MockWindowManager::CloseWindow( WindowID window ) {
   MockWindow & state = Get( window );
+  for ( MockWindowObserver * observer : observers_ )
+    observer->OnWindowClosing( window );
+
   ids_.DestroyID( window );
   state = MockWindow{};
 }

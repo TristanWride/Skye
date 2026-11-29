@@ -13,6 +13,15 @@
 
 namespace skye::testing {
 
+// Told by a MockWindowManager just before it closes a window, like the SDL window manager's observers.
+class MockWindowObserver {
+public:
+  virtual ~MockWindowObserver() = default;
+
+  // Called just before the window is closed, while its ID is still valid. May fail to refuse the close.
+  virtual void OnWindowClosing( WindowID window ) = 0;
+};
+
 // WindowManager that keeps each window's state itself instead of asking a platform. Every change applies at once, as a
 // platform that honoured every request immediately would:
 // - SetSize() and new size limits clamp the size to the minimum and maximum, as SDL does.
@@ -22,6 +31,8 @@ namespace skye::testing {
 // - Fullscreen changes only the mode: the mock has no display, so the size stays the windowed size.
 // Windows open at position ( 0, 0 ) with a display scale of 1; PixelSize() is the size times the display scale,
 // rounded. SimulateFocus() and SimulateDisplayScale() stand in for changes only the platform or the user make.
+// Observers added with AddObserver() hear about every window CloseWindow() closes, before it does, as the SDL window
+// manager's observers do.
 class MockWindowManager final : public window::WindowManager {
 private:
   struct MockWindow {
@@ -43,6 +54,7 @@ private:
 private:
   IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ 1 }; // 0 is reserved as never valid.
   std::vector<MockWindow>                       windows_;  // Indexed by the ID's index.
+  std::vector<MockWindowObserver *>             observers_;
 
 public:
   // Starts with no windows.
@@ -63,6 +75,13 @@ public:
 
   // Closes the window.
   void CloseWindow( WindowID window ) override;
+
+  // Tells the observer about every window closed from now on, until it is removed. The observer is not owned and must
+  // be removed before it is destroyed. Fails if it is already added.
+  void AddObserver( MockWindowObserver & observer );
+
+  // Stops telling the observer about windows. Fails if it was not added.
+  void RemoveObserver( MockWindowObserver & observer );
 
   // Returns whether the ID names an open window. Without generations (release builds) a closed window's reused ID names
   // the new window, so never decide behaviour with it.

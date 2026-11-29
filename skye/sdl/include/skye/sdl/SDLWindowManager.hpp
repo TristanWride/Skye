@@ -19,7 +19,7 @@ struct SDL_Window;
 namespace skye::window {
 
 // Told by an SDLWindowManager just before it destroys a window, so SDL-based code holding on to the window (such as a
-// renderer's swapchain claim) can let go of it first.
+// render target's swapchain claim) can let go of it first, or fail if it cannot.
 class SDLWindowObserver {
 public:
   virtual ~SDLWindowObserver() = default;

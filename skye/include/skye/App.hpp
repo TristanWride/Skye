@@ -30,14 +30,14 @@ enum class AppResult : uint8_t {
 //
 // Each system keeps its own saved config and reads it when the runner creates it, before CreateApp(), so the first
 // frame uses the saved choices. Options menus change values at once and keep them only when asked: a graphics menu
-// goes through render.Renderer() (GetOptions(), then SaveConfig() or RestoreDefaults()), a controls menu through
+// goes through render.Device() (GetOptions(), then SaveConfig() or RestoreDefaults()), a controls menu through
 // input (rebinding, then SaveConfig() or RestoreDefaults()). Games never touch those files themselves.
 struct AppContext {
   EntityRegistry &        registry;
   EventSystem &           events;
   input::InputSystem &    input; // Also the saved controls.
   window::WindowManager & windows;
-  gfx::RenderSystem &     render; // Games draw by giving entities its components; Renderer() has the graphics options.
+  gfx::RenderSystem &     render; // Games draw by giving entities its components; Device() has the graphics options.
   ConfigManager &         config; // Every system's config files; games may take handlers for their own.
 };
 

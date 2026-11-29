@@ -4,7 +4,8 @@
 #include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
-#include "skye/gfx/Renderer2D.hpp"
+#include "skye/gfx/GraphicsDevice2D.hpp"
+#include "skye/gfx/RenderTarget2D.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
 #include <array>
@@ -30,7 +31,9 @@ struct SDL_Window;
 
 namespace skye::gfx {
 
-// Renderer2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
+class SDLGPURenderTarget2D;
+
+// GraphicsDevice2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
 // DXIL shaders, so Direct3D 12 and Vulkan.
 //
 // Meshes share GPU buffers: one vertex buffer per vertex attribute stream (today only positions) and one index buffer,
@@ -60,17 +63,19 @@ namespace skye::gfx {
 //
 // Rendering is multisampled (the ANTIALIASING option, 4 samples per pixel by default): each Render() draws into a
 // multisampled colour texture and resolves it into the window's swapchain texture; without multisampling it draws into
-// the swapchain texture directly. A window's colour and depth textures are made the first time it is drawn, sized to
-// its swapchain texture, remade when that size changes, and released with the window's claim. RenderToImage() makes
-// its own for each image, so it draws the same way.
+// the swapchain texture directly. A target's colour and depth textures are made the first time it is drawn, sized to
+// its swapchain texture, and remade when that size changes. RenderToImage() makes its own for each image, so it draws
+// the same way.
 //
-// Windows are claimed for the GPU lazily, the first time they are rendered, presenting with vsync unless the VSYNC
-// option is off, so rendering paces the app loop to the display. A window that is minimised or has no area gets no swapchain
-// texture (or is not claimed until it has one), and rendering into it does nothing. The renderer observes the window
-// manager, so it releases a window's claim before the window is destroyed; it also releases every claim when it is
-// destroyed.
-// The window manager must outlive the renderer. Windows must not be closed during a frame (between BeginFrame() and
-// EndFrame()).
+// One SDLGPURenderTarget2D per window (see CreateWindowTarget()) holds the window's SDL_Window, so drawing never looks
+// a window up. It claims the window for the GPU lazily, the first time it is rendered, presenting with vsync unless the
+// VSYNC option is off, so rendering paces the app loop to the display, and releases the claim when destroyed. A window
+// that is minimised or has no area gets no swapchain texture (or is not claimed until it has one), and rendering into
+// it does nothing. Closing a window that still has a target is a bug: the device observes the window manager and
+// fails when it happens. Targets share the device's instance and indirect buffers, which a Render() fills and draws in
+// the frame's command buffer before the next one refills them.
+// The window manager must outlive the device, and every target must be destroyed before it. Windows must not be closed
+// during a frame (between BeginFrame() and EndFrame()), nor targets destroyed during one in which they were rendered.
 //
 // Options (see GetOptions(), backend ID "sdl_gpu"):
 // - ANTIALIASING, key "antialiasing": a choice of "off" and the MSAA sample counts "msaa2", "msaa4" and "msaa8" that
@@ -78,7 +83,7 @@ namespace skye::gfx {
 //   only those are offered. The default is "msaa4", or the most samples below 4 the GPU can do.
 // - VSYNC, key "vsync": whether to present with vsync (true by default). Off, each window presents with mailbox (no
 //   tearing, unthrottled) where its swapchain supports it, else immediate, else still vsync: SDL can only tell what a
-//   window supports once it is claimed, so the option is always offered and WaitsForVsync() says what a window got.
+//   window supports once it is claimed, so the option is always offered and SDLGPURenderTarget2D::WaitsForVsync() says what a window got.
 // The options are saved in the backend's own config file, "graphics.sdl_gpu" (config/graphics/sdl_gpu.ini under the
 // default root), one "key = value" line per option that differs from its default, such as "antialiasing = off". The
 // constructor reads it once the options are described, so the first frame uses the saved choices; values this device
@@ -89,8 +94,10 @@ namespace skye::gfx {
 // takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
 // every pipeline and window target, which are remade at the new count as they are next drawn.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLGPURenderer2D final : public Renderer2D, private Options, private window::SDLWindowObserver {
+class SDLGPUDevice2D final : public GraphicsDevice2D, private Options, private window::SDLWindowObserver {
 private:
+  friend class SDLGPURenderTarget2D;
+
   // Destroys the GPU device.
   struct DeviceDeleter {
     void operator()( SDL_GPUDevice * device ) const noexcept;
@@ -145,30 +152,16 @@ private:
     std::array<Pipeline, PIPELINES_PER_FORMAT> pipelines;
   };
 
-  // The textures a target is drawn through: a multisampled colour texture that is resolved into it (null without
+  // The textures a render target is drawn through: a multisampled colour texture that is resolved into it (null without
   // multisampling, when the target is drawn into directly) and a depth texture, both of one pixel size.
-  struct RenderTargets {
+  struct TargetTextures {
     Texture                 colour;
     Texture                 depth;
     std::array<uint32_t, 2> size{};
   };
 
-  // A window claimed for the GPU, and its swapchain texture for the current frame.
-  struct Claim {
-    WindowID     window = 0;
-    SDL_Window * native = nullptr;
-    // Index into pipelines_ for the swapchain's format, found once SDL has made the swapchain: a window claimed while
-    // minimised may have none yet.
-    std::optional<size_t> pipeline;
-    RenderTargets         targets;               // Made the first time the window is drawn, then kept.
-    uint32_t              presentMode = 0;       // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
-    SDL_GPUTexture *      texture     = nullptr; // Borrowed from SDL until the frame is submitted; null if none this frame.
-    bool                  acquired    = false;   // Whether the texture was asked for this frame (it may still be null).
-    bool                  cleared     = false;   // Whether a Render() this frame has cleared it.
-  };
-
   // Where Draw() draws.
-  struct Target {
+  struct DrawTarget {
     SDL_GPUTexture *     colour   = nullptr; // Drawn into: the multisampled texture, or the target itself without MSAA.
     SDL_GPUTexture *     resolve  = nullptr; // The target colour is resolved into, or null without MSAA.
     SDL_GPUTexture *     depth    = nullptr;
@@ -261,7 +254,7 @@ private:
   std::vector<DrawBatch>               batches_;
   std::vector<uint32_t>                bucketStarts_;     // By BucketOf(): where the next opaque instance of each goes.
   uint32_t                             opaqueCount_{ 0 }; // The current Draw()'s opaque instances.
-  std::vector<Claim>                   claims_;
+  std::vector<SDLGPURenderTarget2D *>  targets_; // The live render targets, not owned.
   CommandBuffer                        commandBuffer_; // The current frame's; null between frames.
 
 public:
@@ -272,13 +265,13 @@ public:
   // manager lives. Fails with SDL's error if no device can be created, if the GPU has neither D32_FLOAT nor D24_UNORM
   // depth, or if another renderer of this backend uses the config manager. The window manager and config manager must
   // outlive the renderer.
-  explicit SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigManager & config );
+  explicit SDLGPUDevice2D( window::SDLWindowManager & windows, ConfigManager & config );
 
-  SDLGPURenderer2D( const SDLGPURenderer2D & )             = delete;
-  SDLGPURenderer2D & operator=( const SDLGPURenderer2D & ) = delete;
+  SDLGPUDevice2D( const SDLGPUDevice2D & )             = delete;
+  SDLGPUDevice2D & operator=( const SDLGPUDevice2D & ) = delete;
 
-  // Submits any unfinished frame, waits for the GPU, releases every claimed window and stops observing the manager.
-  ~SDLGPURenderer2D() override;
+  // Submits any unfinished frame, waits for the GPU, and stops observing the manager.
+  ~SDLGPUDevice2D() override;
 
   // Returns BACKEND_ID.
   [[nodiscard]] std::string_view BackendID() const noexcept override;
@@ -300,19 +293,11 @@ public:
   // Returns the name of the SDL_GPU driver in use, such as "vulkan" or "direct3d12".
   [[nodiscard]] const char * DriverName() const;
 
-  // Returns how many windows are claimed for the GPU.
-  [[nodiscard]] size_t ClaimedWindowCount() const noexcept;
+  // Returns how many render targets are alive.
+  [[nodiscard]] size_t TargetCount() const noexcept;
 
   // Returns the samples per pixel in use: ANTIALIASING's, once it has taken effect.
   [[nodiscard]] uint32_t SampleCount() const noexcept;
-
-  // Returns whether the window's swapchain presents with vsync, or nothing if the window is not claimed. With VSYNC
-  // off it still does if the swapchain supports neither mailbox nor immediate presentation.
-  [[nodiscard]] std::optional<bool> WaitsForVsync( WindowID window ) const;
-
-  // Returns the pixel size of the window's colour and depth textures, or nothing if it has none (it has not been drawn,
-  // or it is not claimed).
-  [[nodiscard]] std::optional<std::array<uint32_t, 2>> TargetSize( WindowID window ) const;
 
   // Returns the depth of a Render()'s instance at the index, as written to the depth buffer: 1 - ( index + 1 ) / 2^24.
   // Exact in a float, below the clear depth of 1 and decreasing, so later instances are on top.
@@ -331,13 +316,11 @@ public:
   // Starts a frame's command buffer. Fails if a frame is already started or SDL fails.
   void BeginFrame() override;
 
-  // Claims the window if new, takes its swapchain texture if this is its first Render() this frame, and draws the
-  // instances through the view, clearing first if this is its first Render() this frame. Does nothing if the window has
-  // no swapchain texture (minimised or zero-size). Fails if no frame is started, the window is not open, an instance's
-  // mesh does not exist or SDL fails.
-  void Render( WindowID window, const View2D & view, std::span<const MeshInstance> instances ) override;
+  // Makes the target for the window; it claims the window for the GPU when first rendered. Fails if the window is not
+  // open.
+  [[nodiscard]] std::unique_ptr<RenderTarget2D> CreateWindowTarget( WindowID window ) override;
 
-  // Submits the frame, presenting every window rendered in it, then puts options changed during the frame into use.
+  // Submits the frame, presenting every target rendered in it, then puts options changed during the frame into use.
   // Fails if no frame is started or SDL fails.
   void EndFrame() override;
 
@@ -366,29 +349,21 @@ private:
   // has the ID or the value is invalid, such as a sample count the GPU cannot do.
   void Set( OptionID option, const OptionValue & value ) override;
 
-  // Puts the options' values into use: drops the pipelines and window targets if the sample count changed, and sets
-  // every claimed window's present mode if vsync changed.
+  // Puts the options' values into use: drops the pipelines and targets' textures if the sample count changed, and sets
+  // every claimed target's present mode if vsync changed.
   void ApplyOptions();
 
-  // Sets the claimed window's present mode to what vsync_ asks for, as near as its swapchain allows. Logs a warning and
-  // keeps the present mode if SDL refuses.
-  void ApplyPresentMode( Claim & claim );
-
-  // Releases the window's claim before the window manager destroys it. Fails during a frame in which the window was
-  // rendered.
+  // Fails if the window still has a render target: closing it first is a bug, since the target would go on to use a
+  // destroyed window.
   void OnWindowClosing( WindowID window, SDL_Window * native ) override;
 
-  // Returns the window's claim, claiming the window first if new, or null if it is new and cannot be claimed yet
-  // (minimised or with no area). Fails if the window is not open or SDL fails.
-  [[nodiscard]] Claim * ClaimOf( WindowID window );
-
   // Returns the index in pipelines_ of the pipelines for a target format, creating them if new. Fails if the format
-  // cannot be multisampled at the renderer's sample count, or SDL fails.
+  // cannot be multisampled at the device's sample count, or SDL fails.
   [[nodiscard]] size_t PipelineFor( uint32_t format );
 
   // Makes the targets' textures for a colour format (an SDL_GPUTextureFormat) and pixel size, unless they already have
   // that size. Fails if SDL fails.
-  void ReserveTargets( RenderTargets & targets, uint32_t format, std::array<uint32_t, 2> size );
+  void ReserveTargets( TargetTextures & targets, uint32_t format, std::array<uint32_t, 2> size );
 
   // Returns the opaque instance's slot in bucketStarts_: unmirrored instances by mesh slot, then mirrored ones.
   [[nodiscard]] size_t BucketOf( const MeshInstance & instance ) const noexcept;
@@ -422,7 +397,65 @@ private:
 
   // Records the uploads of new geometry, the instances and their draw commands, and a render pass drawing them into
   // the target. Fails if an instance's mesh does not exist, there are too many instances or SDL fails.
-  void Draw( SDL_GPUCommandBuffer * commandBuffer, const Target & target, const View2D & view, std::span<const MeshInstance> instances );
+  void Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances );
+};
+
+// The RenderTarget2D of one window, made by SDLGPUDevice2D::CreateWindowTarget(): the window's swapchain claim, its
+// colour and depth textures and its swapchain texture for the current frame. Holds the SDL_Window and the device, so
+// Render() looks nothing up. Destroying it releases the window's claim.
+// Must be destroyed before the device and before its window is closed.
+class SDLGPURenderTarget2D final : public RenderTarget2D {
+private:
+  friend class SDLGPUDevice2D;
+
+private:
+  SDLGPUDevice2D &               device_;
+  WindowID                       window_ = 0;
+  SDL_Window *                   native_ = nullptr;
+  bool                           claimed_{ false }; // Whether the window is claimed for the GPU: lazily, when first drawn.
+  // Index into the device's pipelines for the swapchain's format, found once SDL has made the swapchain: a window
+  // claimed while minimised may have none yet.
+  std::optional<size_t>          pipeline_;
+  SDLGPUDevice2D::TargetTextures textures_;                // Made the first time the window is drawn, then kept.
+  uint32_t                       presentMode_{ 0 };        // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
+  SDL_GPUTexture *               texture_{ nullptr };      // Borrowed from SDL until the frame is submitted; null if none this frame.
+  bool                           acquired_{ false };       // Whether the texture was asked for this frame (it may still be null).
+  bool                           cleared_{ false };        // Whether a Render() this frame has cleared it.
+
+public:
+  // Registers with the device. Made by the device, for the open window with this SDL_Window.
+  explicit SDLGPURenderTarget2D( SDLGPUDevice2D & device, WindowID window, SDL_Window * native );
+
+  SDLGPURenderTarget2D( const SDLGPURenderTarget2D & )             = delete;
+  SDLGPURenderTarget2D & operator=( const SDLGPURenderTarget2D & ) = delete;
+
+  // Releases the window's claim, if it has one, and unregisters from the device.
+  ~SDLGPURenderTarget2D() override;
+
+  // Claims the window if new, takes its swapchain texture if this is its first Render() this frame, and draws the
+  // instances through the view, clearing first if this is its first Render() this frame. Does nothing if the window has
+  // no swapchain texture (minimised or zero-size). Fails if no frame is started, an instance's mesh does not exist or
+  // SDL fails.
+  void Render( const View2D & view, std::span<const MeshInstance> instances ) override;
+
+  // Returns whether the window is claimed for the GPU, which happens when it is first rendered with an area.
+  [[nodiscard]] bool IsClaimed() const noexcept;
+
+  // Returns whether the window's swapchain presents with vsync, or nothing if the window is not claimed. With VSYNC
+  // off it still does if the swapchain supports neither mailbox nor immediate presentation.
+  [[nodiscard]] std::optional<bool> WaitsForVsync() const;
+
+  // Returns the pixel size of the colour and depth textures, or nothing if it has none (it has not been drawn, or the
+  // window is not claimed).
+  [[nodiscard]] std::optional<std::array<uint32_t, 2>> TextureSize() const;
+
+private:
+  // Claims the window if it is not yet, returning whether it is: false while it is minimised or has no area.
+  [[nodiscard]] bool Claim();
+
+  // Sets the window's present mode to what the device's vsync asks for, as near as its swapchain allows. Logs a warning
+  // and keeps the present mode if SDL refuses.
+  void ApplyPresentMode();
 };
 
 }

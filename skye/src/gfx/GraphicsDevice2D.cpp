@@ -1,4 +1,4 @@
-#include "skye/gfx/Renderer2D.hpp"
+#include "skye/gfx/GraphicsDevice2D.hpp"
 
 #include "skye/Util.hpp"
 
@@ -9,14 +9,8 @@ namespace skye::gfx {
 namespace {
 
 constexpr std::string_view GRAPHICS_CONFIG_PREFIX = "graphics";
-constexpr size_t           ALPHA                  = 3; // The colour's last channel.
 constexpr size_t           INDICES_PER_TRIANGLE   = 3;
 
-}
-
-bool IsOpaque( const MeshInstance & instance ) noexcept {
-  // Written as "not below 1" so that a NaN alpha, which would blend into garbage, counts as opaque.
-  return !( instance.colour[ALPHA] < 1 );
 }
 
 std::string GraphicsConfigName( std::string_view backendID ) {

@@ -1,4 +1,4 @@
-#include "skye/sdl/SDLGPURenderer2D.hpp"
+#include "skye/sdl/SDLGPUDevice2D.hpp"
 
 #include "skye/OptionsConfig.hpp"
 #include "skye/Util.hpp"
@@ -156,7 +156,7 @@ template <class Supported>
   return samples;
 }
 
-// Claim::presentMode starts as 0, which must be the mode SDL claims windows with.
+// SDLGPURenderTarget2D::presentMode_ starts as 0, which must be the mode SDL claims windows with.
 static_assert( SDL_GPU_PRESENTMODE_VSYNC == 0 );
 
 // Releases a fence of the device it holds.
@@ -187,35 +187,35 @@ struct FenceDeleter {
 
 }
 
-void SDLGPURenderer2D::DeviceDeleter::operator()( SDL_GPUDevice * device ) const noexcept {
+void SDLGPUDevice2D::DeviceDeleter::operator()( SDL_GPUDevice * device ) const noexcept {
   SDL_DestroyGPUDevice( device );
 }
 
-void SDLGPURenderer2D::ShaderDeleter::operator()( SDL_GPUShader * shader ) const noexcept {
+void SDLGPUDevice2D::ShaderDeleter::operator()( SDL_GPUShader * shader ) const noexcept {
   SDL_ReleaseGPUShader( device, shader );
 }
 
-void SDLGPURenderer2D::PipelineDeleter::operator()( SDL_GPUGraphicsPipeline * pipeline ) const noexcept {
+void SDLGPUDevice2D::PipelineDeleter::operator()( SDL_GPUGraphicsPipeline * pipeline ) const noexcept {
   SDL_ReleaseGPUGraphicsPipeline( device, pipeline );
 }
 
-void SDLGPURenderer2D::BufferDeleter::operator()( SDL_GPUBuffer * buffer ) const noexcept {
+void SDLGPUDevice2D::BufferDeleter::operator()( SDL_GPUBuffer * buffer ) const noexcept {
   SDL_ReleaseGPUBuffer( device, buffer );
 }
 
-void SDLGPURenderer2D::TransferBufferDeleter::operator()( SDL_GPUTransferBuffer * buffer ) const noexcept {
+void SDLGPUDevice2D::TransferBufferDeleter::operator()( SDL_GPUTransferBuffer * buffer ) const noexcept {
   SDL_ReleaseGPUTransferBuffer( device, buffer );
 }
 
-void SDLGPURenderer2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept {
+void SDLGPUDevice2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept {
   SDL_SubmitGPUCommandBuffer( commandBuffer );
 }
 
-void SDLGPURenderer2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
+void SDLGPUDevice2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
   SDL_ReleaseGPUTexture( device, texture );
 }
 
-SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigManager & config )
+SDLGPUDevice2D::SDLGPUDevice2D( window::SDLWindowManager & windows, ConfigManager & config )
   : windows_{ windows }
   , config_{ config.HandlerFor( GraphicsConfigName( BACKEND_ID ) ) } {
   // The draw commands are uploaded byte for byte as SDL's.
@@ -306,69 +306,53 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigMa
   windows_.AddObserver( *this );
 }
 
-SDLGPURenderer2D::~SDLGPURenderer2D() {
+SDLGPUDevice2D::~SDLGPUDevice2D() {
   commandBuffer_.reset();
   SDL_WaitForGPUIdle( device_.get() );
-  for ( const Claim & claim : claims_ )
-    SDL_ReleaseWindowFromGPUDevice( device_.get(), claim.native );
   windows_.RemoveObserver( *this );
 }
 
-const char * SDLGPURenderer2D::DriverName() const {
+const char * SDLGPUDevice2D::DriverName() const {
   return SDL_GetGPUDeviceDriver( device_.get() );
 }
 
-size_t SDLGPURenderer2D::ClaimedWindowCount() const noexcept {
-  return claims_.size();
+size_t SDLGPUDevice2D::TargetCount() const noexcept {
+  return targets_.size();
 }
 
-std::string_view SDLGPURenderer2D::BackendID() const noexcept {
+std::string_view SDLGPUDevice2D::BackendID() const noexcept {
   return BACKEND_ID;
 }
 
-Options & SDLGPURenderer2D::GetOptions() {
+Options & SDLGPUDevice2D::GetOptions() {
   return *this;
 }
 
-std::expected<void, std::string> SDLGPURenderer2D::SaveConfig() {
+std::expected<void, std::string> SDLGPUDevice2D::SaveConfig() {
   return SaveOptions( *this, config_ );
 }
 
-std::expected<void, std::string> SDLGPURenderer2D::RestoreDefaults() {
+std::expected<void, std::string> SDLGPUDevice2D::RestoreDefaults() {
   return RestoreDefaultOptions( *this, config_ );
 }
 
-std::vector<std::string> SDLGPURenderer2D::TakeConfigMessages() {
+std::vector<std::string> SDLGPUDevice2D::TakeConfigMessages() {
   return std::exchange( configMessages_, {} );
 }
 
-uint32_t SDLGPURenderer2D::SampleCount() const noexcept {
+uint32_t SDLGPUDevice2D::SampleCount() const noexcept {
   return sampleCount_;
 }
 
-std::optional<bool> SDLGPURenderer2D::WaitsForVsync( WindowID window ) const {
-  const auto found = std::ranges::find( claims_, window, &Claim::window );
-  if ( found == claims_.end() ) return std::nullopt;
-
-  return found->presentMode == static_cast<uint32_t>( SDL_GPU_PRESENTMODE_VSYNC );
-}
-
-std::optional<std::array<uint32_t, 2>> SDLGPURenderer2D::TargetSize( WindowID window ) const {
-  const auto found = std::ranges::find( claims_, window, &Claim::window );
-  if ( found == claims_.end() || found->targets.depth == nullptr ) return std::nullopt;
-
-  return found->targets.size;
-}
-
-float SDLGPURenderer2D::InstanceDepth( size_t index ) noexcept {
+float SDLGPUDevice2D::InstanceDepth( size_t index ) noexcept {
   return 1.0f - static_cast<float>( index + 1 ) * DEPTH_STEP;
 }
 
-size_t SDLGPURenderer2D::StoredVertexCount() const noexcept {
+size_t SDLGPUDevice2D::StoredVertexCount() const noexcept {
   return positions_.data.size();
 }
 
-void SDLGPURenderer2D::CreateMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
+void SDLGPUDevice2D::CreateMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( mesh == 0 ) util::Fail( "Mesh ID 0 is never valid." );
   ValidateMeshGeometry( positions, indices );
 
@@ -394,7 +378,7 @@ void SDLGPURenderer2D::CreateMesh( MeshID mesh, std::span<const std::array<float
   indices_.data.insert( indices_.data.end(), indices.begin(), indices.end() );
 }
 
-void SDLGPURenderer2D::DestroyMesh( MeshID mesh ) {
+void SDLGPUDevice2D::DestroyMesh( MeshID mesh ) {
   const MeshRange & range = RangeOf( mesh );
   deadVertices_ += range.vertexCount;
   deadIndices_ += range.indexCount;
@@ -404,7 +388,7 @@ void SDLGPURenderer2D::DestroyMesh( MeshID mesh ) {
   if ( deadVertices_ * COMPACTION_HOLE_DIVISOR > positions_.data.size() || deadIndices_ * COMPACTION_HOLE_DIVISOR > indices_.data.size() ) Compact();
 }
 
-void SDLGPURenderer2D::BeginFrame() {
+void SDLGPUDevice2D::BeginFrame() {
   if ( commandBuffer_ != nullptr ) util::Fail( "BeginFrame() was called during a frame." );
 
   commandBuffer_ = CommandBuffer{ SDL_AcquireGPUCommandBuffer( device_.get() ) };
@@ -412,59 +396,17 @@ void SDLGPURenderer2D::BeginFrame() {
     util::Fail( "Could not acquire a GPU command buffer: {}", SDL_GetError() );
 }
 
-void SDLGPURenderer2D::Render( WindowID window, const View2D & view, std::span<const MeshInstance> instances ) {
-  if ( commandBuffer_ == nullptr ) util::Fail( "Render() was called outside a frame." );
-
-  Claim * found = ClaimOf( window );
-  if ( found == nullptr ) return;
-
-  Claim & claim = *found;
-  if ( !claim.acquired ) {
-    // Blocks until the window can take a frame, which is what paces the loop to vsync. The texture's own size, not the
-    // window's, is what the targets must match: the swapchain may lag a resize.
-    auto textureWidth  = uint32_t{ 0 };
-    auto textureHeight = uint32_t{ 0 };
-    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( commandBuffer_.get(), claim.native, &claim.texture, &textureWidth, &textureHeight ) )
-      util::Fail( "Could not acquire window {}'s swapchain texture: {}", window, SDL_GetError() );
-    claim.acquired = true;
-
-    if ( claim.texture != nullptr ) {
-      if ( !claim.pipeline ) claim.pipeline = PipelineFor( SDL_GetGPUSwapchainTextureFormat( device_.get(), claim.native ) );
-      ReserveTargets( claim.targets, pipelines_[*claim.pipeline].format, { textureWidth, textureHeight } );
-    }
-  }
-
-  // SDL gives no texture while the window is minimised or has no area.
-  if ( claim.texture == nullptr ) return;
-
-  auto width  = 0;
-  auto height = 0;
-  if ( !SDL_GetWindowSize( claim.native, &width, &height ) )
-    util::Fail( "Could not get window {}'s size: {}", window, SDL_GetError() );
-  if ( width <= 0 || height <= 0 ) return;
-
-  // A later Render() of the window this frame loads the multisampled colour, so it is always kept.
-  const bool multisampled = claim.targets.colour != nullptr;
-  const auto target       = Target{
-    .colour      = multisampled ? claim.targets.colour.get() : claim.texture,
-    .resolve     = multisampled ? claim.texture : nullptr,
-    .depth       = claim.targets.depth.get(),
-    .pipeline    = *claim.pipeline,
-    .size        = { static_cast<float>( width ), static_cast<float>( height ) },
-    .clear       = !claim.cleared,
-    .keepSamples = true,
-  };
-  Draw( commandBuffer_.get(), target, view, instances );
-  claim.cleared = true;
+std::unique_ptr<RenderTarget2D> SDLGPUDevice2D::CreateWindowTarget( WindowID window ) {
+  return std::make_unique<SDLGPURenderTarget2D>( *this, window, windows_.NativeWindow( window ) );
 }
 
-void SDLGPURenderer2D::EndFrame() {
+void SDLGPUDevice2D::EndFrame() {
   if ( commandBuffer_ == nullptr ) util::Fail( "EndFrame() was called outside a frame." );
 
-  for ( Claim & claim : claims_ ) {
-    claim.texture  = nullptr;
-    claim.acquired = false;
-    claim.cleared  = false;
+  for ( SDLGPURenderTarget2D * target : targets_ ) {
+    target->texture_  = nullptr;
+    target->acquired_ = false;
+    target->cleared_  = false;
   }
 
   if ( !SDL_SubmitGPUCommandBuffer( commandBuffer_.release() ) )
@@ -473,7 +415,7 @@ void SDLGPURenderer2D::EndFrame() {
   if ( optionsChanged_ ) ApplyOptions();
 }
 
-std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
+std::vector<uint8_t> SDLGPUDevice2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
   if ( commandBuffer_ != nullptr ) util::Fail( "RenderToImage() was called during a frame." );
   if ( size[0] <= 0 || size[1] <= 0 )
     util::Fail( "Image size ( {}, {} ) must be positive.", size[0], size[1] );
@@ -497,7 +439,7 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
     util::Fail( "Could not create an offscreen texture: {}", SDL_GetError() );
 
   const size_t pipeline = PipelineFor( IMAGE_FORMAT );
-  auto         targets  = RenderTargets{};
+  auto         targets  = TargetTextures{};
   ReserveTargets( targets, IMAGE_FORMAT, { width, height } );
 
   const auto downloadInfo = SDL_GPUTransferBufferCreateInfo{ .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = static_cast<uint32_t>( byteCount ), .props = 0 };
@@ -511,7 +453,7 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
 
   // Nothing draws into the image afterwards, so its samples can be dropped once resolved.
   const bool multisampled = targets.colour != nullptr;
-  const auto target       = Target{
+  const auto target       = DrawTarget{
     .colour      = multisampled ? targets.colour.get() : texture.get(),
     .resolve     = multisampled ? texture.get() : nullptr,
     .depth       = targets.depth.get(),
@@ -551,23 +493,23 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
   return pixels;
 }
 
-size_t SDLGPURenderer2D::LastDrawCount() const noexcept {
+size_t SDLGPUDevice2D::LastDrawCount() const noexcept {
   return batches_.size();
 }
 
-size_t SDLGPURenderer2D::LastCommandCount() const noexcept {
+size_t SDLGPUDevice2D::LastCommandCount() const noexcept {
   return commands_.size();
 }
 
-std::span<const OptionDescriptor> SDLGPURenderer2D::Descriptors() const {
+std::span<const OptionDescriptor> SDLGPUDevice2D::Descriptors() const {
   return options_.Descriptors();
 }
 
-OptionValue SDLGPURenderer2D::Get( OptionID option ) const {
+OptionValue SDLGPUDevice2D::Get( OptionID option ) const {
   return options_.Get( option );
 }
 
-void SDLGPURenderer2D::Set( OptionID option, const OptionValue & value ) {
+void SDLGPUDevice2D::Set( OptionID option, const OptionValue & value ) {
   if ( !options_.Set( option, value ) ) return;
 
   // A frame draws one way throughout: its pipelines and targets stay until it is submitted.
@@ -575,7 +517,7 @@ void SDLGPURenderer2D::Set( OptionID option, const OptionValue & value ) {
   if ( commandBuffer_ == nullptr ) ApplyOptions();
 }
 
-void SDLGPURenderer2D::ApplyOptions() {
+void SDLGPUDevice2D::ApplyOptions() {
   optionsChanged_ = false;
 
   const uint32_t samples = antialiasingSamples_[std::get<OptionChoice>( options_.Get( ANTIALIASING ) ).index];
@@ -583,76 +525,27 @@ void SDLGPURenderer2D::ApplyOptions() {
     // Pipelines and targets are made for one count. SDL keeps released ones alive while submitted commands use them.
     sampleCount_ = samples;
     pipelines_.clear();
-    for ( Claim & claim : claims_ ) {
-      claim.pipeline.reset();
-      claim.targets = RenderTargets{};
+    for ( SDLGPURenderTarget2D * target : targets_ ) {
+      target->pipeline_.reset();
+      target->textures_ = TargetTextures{};
     }
   }
 
   const bool vsync = std::get<bool>( options_.Get( VSYNC ) );
   if ( vsync != vsync_ ) {
     vsync_ = vsync;
-    for ( Claim & claim : claims_ )
-      ApplyPresentMode( claim );
+    for ( SDLGPURenderTarget2D * target : targets_ )
+      if ( target->claimed_ ) target->ApplyPresentMode();
   }
 }
 
-void SDLGPURenderer2D::ApplyPresentMode( Claim & claim ) {
-  // Mailbox replaces the queued frame rather than tearing, so it is preferred to immediate; vsync is always supported.
-  auto mode = SDL_GPU_PRESENTMODE_VSYNC;
-  if ( !vsync_ ) {
-    for ( const SDL_GPUPresentMode unsynced : { SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE } ) {
-      if ( SDL_WindowSupportsGPUPresentMode( device_.get(), claim.native, unsynced ) ) {
-        mode = unsynced;
-        break;
-      }
-    }
-  }
-  if ( static_cast<uint32_t>( mode ) == claim.presentMode ) return;
-
-  // A refusal is no reason to stop rendering: the window keeps presenting as it did.
-  if ( !SDL_SetGPUSwapchainParameters( device_.get(), claim.native, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode ) ) {
-    SDL_LogWarn( SDL_LOG_CATEGORY_GPU, "Could not change window %u's present mode: %s", claim.window, SDL_GetError() );
-    return;
-  }
-  claim.presentMode = static_cast<uint32_t>( mode );
+void SDLGPUDevice2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
+  const auto found = std::ranges::find( targets_, native, &SDLGPURenderTarget2D::native_ );
+  if ( found != targets_.end() )
+    util::Fail( "Window {} was closed while it still has a render target.", window );
 }
 
-void SDLGPURenderer2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
-  const auto found = std::ranges::find( claims_, window, &Claim::window );
-  if ( found == claims_.end() ) return;
-
-  // Its swapchain texture would be presented after SDL destroyed the window.
-  if ( found->acquired )
-    util::Fail( "Window {} was closed during a frame that rendered it.", window );
-
-  SDL_ReleaseWindowFromGPUDevice( device_.get(), native );
-  claims_.erase( found );
-}
-
-SDLGPURenderer2D::Claim * SDLGPURenderer2D::ClaimOf( WindowID window ) {
-  SDL_Window * native = windows_.NativeWindow( window );
-
-  const auto found = std::ranges::find( claims_, window, &Claim::window );
-  if ( found != claims_.end() ) return &*found;
-
-  // SDL 3.4's Vulkan driver reports success for a window it cannot make a swapchain for yet (minimised or with no
-  // area) without recording the claim, so such windows wait to be claimed until they can be drawn.
-  auto width  = 0;
-  auto height = 0;
-  if ( !SDL_GetWindowSizeInPixels( native, &width, &height ) )
-    util::Fail( "Could not get window {}'s size: {}", window, SDL_GetError() );
-  if ( ( SDL_GetWindowFlags( native ) & SDL_WINDOW_MINIMIZED ) != 0 || width <= 0 || height <= 0 ) return nullptr;
-
-  if ( !SDL_ClaimWindowForGPUDevice( device_.get(), native ) )
-    util::Fail( "Could not claim window {} for the GPU: {}", window, SDL_GetError() );
-
-  Claim & claim = claims_.emplace_back( Claim{ .window = window, .native = native } );
-  if ( !vsync_ ) ApplyPresentMode( claim );
-  return &claim;
-}
-
-size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
+size_t SDLGPUDevice2D::PipelineFor( uint32_t format ) {
   const auto found = std::ranges::find( pipelines_, format, &FormatPipeline::format );
   if ( found != pipelines_.end() ) return static_cast<size_t>( found - pipelines_.begin() );
 
@@ -726,11 +619,11 @@ size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
   return pipelines_.size() - 1;
 }
 
-void SDLGPURenderer2D::ReserveTargets( RenderTargets & targets, uint32_t format, std::array<uint32_t, 2> size ) {
+void SDLGPUDevice2D::ReserveTargets( TargetTextures & targets, uint32_t format, std::array<uint32_t, 2> size ) {
   if ( targets.depth != nullptr && targets.size == size ) return;
 
   // The old textures go first, so a resize never holds both sizes. SDL keeps them alive while earlier commands use them.
-  targets = RenderTargets{};
+  targets = TargetTextures{};
 
   auto info                 = SDL_GPUTextureCreateInfo{};
   info.type                 = SDL_GPU_TEXTURETYPE_2D;
@@ -755,21 +648,21 @@ void SDLGPURenderer2D::ReserveTargets( RenderTargets & targets, uint32_t format,
   if ( depth == nullptr )
     util::Fail( "Could not create a {} x {} depth texture: {}", size[0], size[1], SDL_GetError() );
 
-  targets = RenderTargets{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
+  targets = TargetTextures{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
 }
 
-void SDLGPURenderer2D::CheckMesh( MeshID mesh ) const {
+void SDLGPUDevice2D::CheckMesh( MeshID mesh ) const {
   const size_t index = MeshIDAllocator::IndexOf( mesh );
   if ( mesh == 0 || index >= meshes_.size() || meshes_[index].id != mesh )
     util::Fail( "Mesh {} does not exist.", mesh );
 }
 
-const SDLGPURenderer2D::MeshRange & SDLGPURenderer2D::RangeOf( MeshID mesh ) const {
+const SDLGPUDevice2D::MeshRange & SDLGPUDevice2D::RangeOf( MeshID mesh ) const {
   CheckMesh( mesh );
   return meshes_[MeshIDAllocator::IndexOf( mesh )];
 }
 
-void SDLGPURenderer2D::Compact() {
+void SDLGPUDevice2D::Compact() {
   auto positions = std::vector<std::array<float, 2>>{};
   auto indices   = std::vector<uint32_t>{};
   positions.reserve( positions_.data.size() - deadVertices_ );
@@ -795,11 +688,11 @@ void SDLGPURenderer2D::Compact() {
   deadIndices_        = 0;
 }
 
-size_t SDLGPURenderer2D::BucketOf( const MeshInstance & instance ) const noexcept {
+size_t SDLGPUDevice2D::BucketOf( const MeshInstance & instance ) const noexcept {
   return ( IsMirrored( instance ) ? meshes_.size() : 0 ) + MeshIDAllocator::IndexOf( instance.mesh );
 }
 
-void SDLGPURenderer2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
+void SDLGPUDevice2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
   commands_.push_back( DrawCommand{
     .indexCount    = range.indexCount,
     .instanceCount = instanceCount,
@@ -814,7 +707,7 @@ void SDLGPURenderer2D::AddCommand( const MeshRange & range, uint32_t instanceCou
   ++batches_.back().commandCount;
 }
 
-void SDLGPURenderer2D::BuildCommands( std::span<const MeshInstance> instances ) {
+void SDLGPUDevice2D::BuildCommands( std::span<const MeshInstance> instances ) {
   commands_.clear();
   batches_.clear();
   if ( instances.size() > MAX_INSTANCES_PER_RENDER )
@@ -857,7 +750,7 @@ void SDLGPURenderer2D::BuildCommands( std::span<const MeshInstance> instances ) 
   }
 }
 
-void SDLGPURenderer2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
+void SDLGPUDevice2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
   const auto write = [&]( size_t slot, size_t index ) {
     const MeshInstance & instance = instances[index];
     const auto           gpu      = GPUInstance{ .position = instance.position, .scale = instance.scale, .colour = instance.colour, .rotation = instance.rotation, .depth = InstanceDepth( index ) };
@@ -873,7 +766,7 @@ void SDLGPURenderer2D::WriteInstances( std::byte * destination, std::span<const 
     if ( !IsOpaque( instances[index] ) ) write( slot++, index );
 }
 
-bool SDLGPURenderer2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
+bool SDLGPUDevice2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
   if ( count <= capacity ) return false;
   if ( count > MAX_BUFFER_BYTES / elementSize )
     util::Fail( "{} elements of {} bytes are more than one GPU buffer can hold.", count, elementSize );
@@ -890,7 +783,7 @@ bool SDLGPURenderer2D::Reserve( Buffer & buffer, size_t & capacity, size_t count
   return true;
 }
 
-void SDLGPURenderer2D::ReserveUpload( size_t bytes ) {
+void SDLGPUDevice2D::ReserveUpload( size_t bytes ) {
   if ( bytes <= uploadCapacity_ ) return;
   if ( bytes > MAX_BUFFER_BYTES )
     util::Fail( "{} bytes are more than one upload can take.", bytes );
@@ -905,7 +798,7 @@ void SDLGPURenderer2D::ReserveUpload( size_t bytes ) {
   uploadCapacity_ = capacity;
 }
 
-void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target & target, const View2D & view, std::span<const MeshInstance> instances ) {
+void SDLGPUDevice2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances ) {
   BuildCommands( instances );
 
   if ( !instances.empty() ) {
@@ -1005,6 +898,118 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
   }
 
   SDL_EndGPURenderPass( pass );
+}
+
+SDLGPURenderTarget2D::SDLGPURenderTarget2D( SDLGPUDevice2D & device, WindowID window, SDL_Window * native )
+  : device_{ device }
+  , window_{ window }
+  , native_{ native } {
+  device_.targets_.push_back( this );
+}
+
+SDLGPURenderTarget2D::~SDLGPURenderTarget2D() {
+  // The window is still open, as targets must be destroyed first.
+  if ( claimed_ ) SDL_ReleaseWindowFromGPUDevice( device_.device_.get(), native_ );
+  std::erase( device_.targets_, this );
+}
+
+bool SDLGPURenderTarget2D::IsClaimed() const noexcept {
+  return claimed_;
+}
+
+std::optional<bool> SDLGPURenderTarget2D::WaitsForVsync() const {
+  if ( !claimed_ ) return std::nullopt;
+
+  return presentMode_ == static_cast<uint32_t>( SDL_GPU_PRESENTMODE_VSYNC );
+}
+
+std::optional<std::array<uint32_t, 2>> SDLGPURenderTarget2D::TextureSize() const {
+  if ( !claimed_ || textures_.depth == nullptr ) return std::nullopt;
+
+  return textures_.size;
+}
+
+void SDLGPURenderTarget2D::Render( const View2D & view, std::span<const MeshInstance> instances ) {
+  if ( device_.commandBuffer_ == nullptr ) util::Fail( "Render() was called outside a frame." );
+  if ( !Claim() ) return;
+
+  if ( !acquired_ ) {
+    // Blocks until the window can take a frame, which is what paces the loop to vsync. The texture's own size, not the
+    // window's, is what the textures must match: the swapchain may lag a resize.
+    auto textureWidth  = uint32_t{ 0 };
+    auto textureHeight = uint32_t{ 0 };
+    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( device_.commandBuffer_.get(), native_, &texture_, &textureWidth, &textureHeight ) )
+      util::Fail( "Could not acquire window {}'s swapchain texture: {}", window_, SDL_GetError() );
+    acquired_ = true;
+
+    if ( texture_ != nullptr ) {
+      if ( !pipeline_ ) pipeline_ = device_.PipelineFor( SDL_GetGPUSwapchainTextureFormat( device_.device_.get(), native_ ) );
+      device_.ReserveTargets( textures_, device_.pipelines_[*pipeline_].format, { textureWidth, textureHeight } );
+    }
+  }
+
+  // SDL gives no texture while the window is minimised or has no area.
+  if ( texture_ == nullptr ) return;
+
+  auto width  = 0;
+  auto height = 0;
+  if ( !SDL_GetWindowSize( native_, &width, &height ) )
+    util::Fail( "Could not get window {}'s size: {}", window_, SDL_GetError() );
+  if ( width <= 0 || height <= 0 ) return;
+
+  // A later Render() of the window this frame loads the multisampled colour, so it is always kept.
+  const bool multisampled = textures_.colour != nullptr;
+  const auto target       = SDLGPUDevice2D::DrawTarget{
+    .colour      = multisampled ? textures_.colour.get() : texture_,
+    .resolve     = multisampled ? texture_ : nullptr,
+    .depth       = textures_.depth.get(),
+    .pipeline    = *pipeline_,
+    .size        = { static_cast<float>( width ), static_cast<float>( height ) },
+    .clear       = !cleared_,
+    .keepSamples = true,
+  };
+  device_.Draw( device_.commandBuffer_.get(), target, view, instances );
+  cleared_ = true;
+}
+
+bool SDLGPURenderTarget2D::Claim() {
+  if ( claimed_ ) return true;
+
+  // SDL 3.4's Vulkan driver reports success for a window it cannot make a swapchain for yet (minimised or with no
+  // area) without recording the claim, so such windows wait to be claimed until they can be drawn.
+  auto width  = 0;
+  auto height = 0;
+  if ( !SDL_GetWindowSizeInPixels( native_, &width, &height ) )
+    util::Fail( "Could not get window {}'s size: {}", window_, SDL_GetError() );
+  if ( ( SDL_GetWindowFlags( native_ ) & SDL_WINDOW_MINIMIZED ) != 0 || width <= 0 || height <= 0 ) return false;
+
+  if ( !SDL_ClaimWindowForGPUDevice( device_.device_.get(), native_ ) )
+    util::Fail( "Could not claim window {} for the GPU: {}", window_, SDL_GetError() );
+
+  claimed_ = true;
+  if ( !device_.vsync_ ) ApplyPresentMode();
+  return true;
+}
+
+void SDLGPURenderTarget2D::ApplyPresentMode() {
+  // Mailbox replaces the queued frame rather than tearing, so it is preferred to immediate; vsync is always supported.
+  auto mode = SDL_GPU_PRESENTMODE_VSYNC;
+  if ( !device_.vsync_ ) {
+    for ( const SDL_GPUPresentMode unsynced : { SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE } ) {
+      if ( SDL_WindowSupportsGPUPresentMode( device_.device_.get(), native_, unsynced ) ) {
+        mode = unsynced;
+        break;
+      }
+    }
+  }
+  if ( static_cast<uint32_t>( mode ) == presentMode_ ) return;
+
+  // A refusal is no reason to stop rendering: the window keeps presenting as it did.
+  if ( !SDL_SetGPUSwapchainParameters( device_.device_.get(), native_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode ) ) {
+    SDL_LogWarn( SDL_LOG_CATEGORY_GPU, "Could not change window %u's present mode: %s", window_, SDL_GetError() );
+    return;
+  }
+  presentMode_ = static_cast<uint32_t>( mode );
 }
 
 }
