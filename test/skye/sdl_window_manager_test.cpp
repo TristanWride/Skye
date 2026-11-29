@@ -257,3 +257,61 @@ TEST_F( SDLWindowManagerTest, UnsupportedRequestsDoNotFail ) {
   EXPECT_NO_THROW( std::ignore = windows->IsFocused( id ) );
   EXPECT_TRUE( windows->IsOpen( id ) );
 }
+
+namespace {
+
+// Records each window it is told about, and checks the window is still alive then.
+class RecordingObserver final : public skye::window::SDLWindowObserver {
+public:
+  struct Closing {
+    WindowID id         = 0;
+    bool     nativeLive = false; // Whether SDL still knew the window when told.
+  };
+
+  std::vector<Closing> closing;
+
+  void OnWindowClosing( WindowID window, SDL_Window * native ) override {
+    closing.push_back( Closing{ .id = window, .nativeLive = SDL_GetWindowID( native ) != 0 } );
+  }
+};
+
+}
+
+TEST_F( SDLWindowManagerTest, TellsObserversBeforeClosingAWindow ) {
+  auto           observer = RecordingObserver{};
+  const WindowID a        = windows->OpenWindow( WindowDesc{ .title = "A" } );
+  const WindowID b        = windows->OpenWindow( WindowDesc{ .title = "B" } );
+  windows->AddObserver( observer );
+
+  windows->CloseWindow( a );
+  ASSERT_EQ( observer.closing.size(), 1u );
+  EXPECT_EQ( observer.closing[0].id, a );
+  EXPECT_TRUE( observer.closing[0].nativeLive );
+
+  windows->RemoveObserver( observer );
+  windows->CloseWindow( b );
+  EXPECT_EQ( observer.closing.size(), 1u );
+}
+
+TEST_F( SDLWindowManagerTest, TellsObserversAboutWindowsOpenAtDestruction ) {
+  auto           observer = RecordingObserver{};
+  const WindowID a        = windows->OpenWindow( WindowDesc{ .title = "A" } );
+  const WindowID b        = windows->OpenWindow( WindowDesc{ .title = "B" } );
+  windows->CloseWindow( a );
+  windows->AddObserver( observer );
+
+  windows.reset();
+
+  ASSERT_EQ( observer.closing.size(), 1u );
+  EXPECT_EQ( observer.closing[0].id, b );
+  EXPECT_TRUE( observer.closing[0].nativeLive );
+}
+
+TEST_F( SDLWindowManagerTest, FailsToAddAnObserverTwiceOrRemoveAnUnknownOne ) {
+  auto observer = RecordingObserver{};
+  EXPECT_THROW( windows->RemoveObserver( observer ), Failure );
+
+  windows->AddObserver( observer );
+  EXPECT_THROW( windows->AddObserver( observer ), Failure );
+  windows->RemoveObserver( observer );
+}

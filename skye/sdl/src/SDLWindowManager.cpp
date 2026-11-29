@@ -4,6 +4,7 @@
 
 #include <SDL3/SDL.h>
 
+#include <algorithm>
 #include <tuple>
 #include <type_traits>
 #include <utility>
@@ -28,8 +29,26 @@ void SDLWindowManager::WindowDeleter::operator()( SDL_Window * window ) const no
 
 SDLWindowManager::SDLWindowManager() = default;
 
-// Members do the work: slots_ destroys every window, then video_ quits the subsystem.
-SDLWindowManager::~SDLWindowManager() = default;
+// After the observers have heard, members do the work: slots_ destroys every window, then video_ quits the subsystem.
+SDLWindowManager::~SDLWindowManager() {
+  for ( const Slot & slot : slots_ )
+    if ( slot.window != nullptr ) NotifyClosing( slot );
+}
+
+void SDLWindowManager::AddObserver( SDLWindowObserver & observer ) {
+  if ( std::ranges::contains( observers_, &observer ) )
+    util::Fail( "The window observer is already added." );
+
+  observers_.push_back( &observer );
+}
+
+void SDLWindowManager::RemoveObserver( SDLWindowObserver & observer ) {
+  const auto found = std::ranges::find( observers_, &observer );
+  if ( found == observers_.end() )
+    util::Fail( "The window observer was not added." );
+
+  observers_.erase( found );
+}
 
 SDL_Window * SDLWindowManager::NativeWindow( WindowID window ) const {
   return Get( window );
@@ -69,8 +88,10 @@ WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
 
 void SDLWindowManager::CloseWindow( WindowID window ) {
   std::ignore = Get( window );
+  Slot & slot = slots_[ids_.IndexOf( window )];
+  NotifyClosing( slot );
   ids_.DestroyID( window );
-  slots_[ids_.IndexOf( window )] = Slot{};
+  slot = Slot{};
 }
 
 bool SDLWindowManager::IsOpen( WindowID window ) const {
@@ -224,6 +245,11 @@ SDL_Window * SDLWindowManager::Get( WindowID window ) const {
     util::Fail( "Window ID {} does not name an open window.", window );
 
   return slots_[ids_.IndexOf( window )].window.get();
+}
+
+void SDLWindowManager::NotifyClosing( const Slot & slot ) const {
+  for ( SDLWindowObserver * observer : observers_ )
+    observer->OnWindowClosing( slot.id, slot.window.get() );
 }
 
 bool SDLWindowManager::HasFlags( WindowID window, uint64_t flags ) const {

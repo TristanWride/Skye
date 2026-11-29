@@ -46,3 +46,6 @@ skye_add_app_test (NullAppFailsInitialisation app/null_app_fails_initialisation.
 skye_add_app_test (ThrowingCreateAppFailsInitialisation app/throwing_create_app_fails_initialisation.cpp 1)
 skye_add_app_test (FailureFromIterateFails app/failure_from_iterate_fails.cpp 1)
 skye_add_app_test (ThrowingIterateFails app/throwing_iterate_fails.cpp 1)
+skye_add_test (render_system_test render_system_test.cpp)
+skye_add_test (sdl_gpu_renderer_2d_test sdl_gpu_renderer_2d_test.cpp)
+target_link_libraries (skye_sdl_gpu_renderer_2d_test skye::sdl SDL3::SDL3)

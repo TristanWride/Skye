@@ -2,8 +2,10 @@
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
 #include "skye/Util.hpp"
+#include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
+#include "skye/sdl/SDLGPURenderer2D.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
@@ -31,7 +33,9 @@ private:
   window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
   input::SDLInputService   service_{ windows_ };
   input::InputSystem       input_{ registry_, service_ };
-  AppContext               context_{ registry_, events_, input_, windows_ };
+  gfx::SDLGPURenderer2D    renderer_{ windows_ };
+  gfx::RenderSystem        render_{ registry_, renderer_, windows_ };
+  AppContext               context_{ registry_, events_, input_, windows_, render_ };
   std::unique_ptr<App>     app_;
 
 public:
@@ -44,7 +48,8 @@ public:
   // Hands one SDL event to the input system, which delivers its input events before returning.
   void HandleEvent( const SDL_Event & event );
 
-  // Runs one frame: polls the states, delivers the queued events, then runs the app's Iterate().
+  // Runs one frame: polls the states, delivers the queued events, runs the app's Iterate(), then renders if the app
+  // goes on.
   [[nodiscard]] AppResult Iterate();
 };
 
@@ -63,7 +68,9 @@ AppResult SDLAppRunner::Iterate() {
   // queues itself are delivered at the start of the next frame.
   input_.PollStates( input::PlatformKey{} );
   events_.ProcessEvents();
-  return app_->Iterate();
+  const AppResult result = app_->Iterate();
+  if ( result == AppResult::Continue ) render_.Render();
+  return result;
 }
 
 }

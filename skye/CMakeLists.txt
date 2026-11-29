@@ -4,6 +4,7 @@ add_library(skye STATIC
   src/Event.cpp
   src/SparseSet.cpp
   src/Util.cpp
+  src/gfx/RenderSystem.cpp
   src/input/InputSystem.cpp
   src/window/WindowManager.cpp
 )
@@ -17,6 +18,7 @@ if (SKYE_BUILD_TESTING)
   add_library(skye_testing STATIC
     testing/src/InputDriver.cpp
     testing/src/MockInputService.cpp
+    testing/src/MockRenderer2D.cpp
     testing/src/MockWindowManager.cpp
     testing/src/RecordingEventHandler.cpp
   )
@@ -28,6 +30,7 @@ endif ()
 # SDL 3 backends for Skye's platform interfaces. The headers do not include SDL, but code that
 # calls SDL itself (initialising it, creating the window) includes and links SDL directly.
 add_library(skye_sdl STATIC
+  sdl/src/SDLGPURenderer2D.cpp
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
   sdl/src/SDLWindowManager.cpp
@@ -35,6 +38,61 @@ add_library(skye_sdl STATIC
 add_library(skye::sdl ALIAS skye_sdl)
 target_include_directories(skye_sdl PUBLIC sdl/include)
 target_link_libraries(skye_sdl PUBLIC skye::skye PRIVATE SDL3::SDL3)
+
+# SDLGPURenderer2D's shaders, compiled from HLSL at build time with dxc and embedded in the library as a generated
+# header. dxc ships with the Vulkan SDK, whose installer may not set VULKAN_SDK for this shell, so every installed SDK
+# is searched too, newest first. It writes SPIR-V (Vulkan) and DXIL (Direct3D 12); the Vulkan SDK's dxc validates and
+# signs DXIL itself, so no separate dxil.dll is needed.
+file (GLOB SKYE_VULKAN_SDK_BIN_DIRS LIST_DIRECTORIES true "C:/VulkanSDK/*/Bin")
+list (SORT SKYE_VULKAN_SDK_BIN_DIRS COMPARE NATURAL ORDER DESCENDING)
+find_program (SKYE_DXC dxc HINTS "$ENV{VULKAN_SDK}/Bin" ${SKYE_VULKAN_SDK_BIN_DIRS} DOC "dxc, the HLSL compiler used for Skye's shaders")
+if (NOT SKYE_DXC)
+  message (FATAL_ERROR
+    "Skye needs dxc to compile its SDL_GPU shaders, and could not find it. Install the Vulkan SDK "
+    "(https://vulkan.lunarg.com), set VULKAN_SDK to it, or set SKYE_DXC to the path of dxc.")
+endif ()
+
+set (SKYE_SHADER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/sdl/shaders/Quad2D.hlsl")
+set (SKYE_SHADER_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
+set (SKYE_SHADER_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/skye/sdl/Quad2DShaders.hpp")
+set (SKYE_SHADER_BINARIES)
+set (SKYE_SHADER_EMBEDS)
+# Each entry: the stage (naming the embedded arrays), then dxc's target profile and entry point.
+foreach (shader IN ITEMS "VERTEX;vs_6_0;VSMain" "FRAGMENT;ps_6_0;PSMain")
+  list (GET shader 0 stage)
+  list (GET shader 1 profile)
+  list (GET shader 2 entry)
+  foreach (format IN ITEMS SPIRV DXIL)
+    string (TOLOWER "${stage}.${format}" binary_name)
+    set (binary "${SKYE_SHADER_BINARY_DIR}/quad2d.${binary_name}")
+    if (format STREQUAL "SPIRV")
+      set (format_flags -spirv)
+    else ()
+      set (format_flags)
+    endif ()
+    add_custom_command (
+      OUTPUT "${binary}"
+      COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKYE_SHADER_BINARY_DIR}"
+      COMMAND "${SKYE_DXC}" ${format_flags} -WX -T ${profile} -E ${entry} -Fo "${binary}" "${SKYE_SHADER_SOURCE}"
+      DEPENDS "${SKYE_SHADER_SOURCE}"
+      COMMENT "Compiling Quad2D.hlsl ${entry} to ${format}"
+      VERBATIM
+    )
+    list (APPEND SKYE_SHADER_BINARIES "${binary}")
+    list (APPEND SKYE_SHADER_EMBEDS "QUAD2D_${stage}_${format}=${binary}")
+  endforeach ()
+endforeach ()
+
+add_custom_command (
+  OUTPUT "${SKYE_SHADER_HEADER}"
+  COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${SKYE_SHADER_HEADER}" -P "${CMAKE_CURRENT_SOURCE_DIR}/sdl/shaders/EmbedShaders.cmake" ${SKYE_SHADER_EMBEDS}
+  DEPENDS ${SKYE_SHADER_BINARIES} "${CMAKE_CURRENT_SOURCE_DIR}/sdl/shaders/EmbedShaders.cmake"
+  COMMENT "Embedding Skye's SDL_GPU shaders"
+  VERBATIM
+)
+target_sources (skye_sdl PRIVATE "${SKYE_SHADER_HEADER}" "${SKYE_SHADER_SOURCE}")
+set_source_files_properties ("${SKYE_SHADER_SOURCE}" PROPERTIES HEADER_FILE_ONLY TRUE)
+target_include_directories (skye_sdl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 
 # The program's entry point for the SDL backend: main() (and WinMain() on Windows) runs the game's skye::CreateApp()
 # under SDL's main callbacks. Link it into the game's executable only, so tests and tools that link skye::sdl keep

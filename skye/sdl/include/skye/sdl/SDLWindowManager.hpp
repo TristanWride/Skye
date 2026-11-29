@@ -18,6 +18,16 @@ struct SDL_Window;
 
 namespace skye::window {
 
+// Told by an SDLWindowManager just before it destroys a window, so SDL-based code holding on to the window (such as a
+// renderer's swapchain claim) can let go of it first.
+class SDLWindowObserver {
+public:
+  virtual ~SDLWindowObserver() = default;
+
+  // Called just before the window is destroyed, while its SDL_Window is still valid. Must not open or close windows.
+  virtual void OnWindowClosing( WindowID window, SDL_Window * native ) = 0;
+};
+
 // WindowManager backed by SDL 3. Constructing one initialises SDL's video subsystem (which also initialises its
 // events subsystem) and destroying it closes every window it opened, then quits the subsystem again; SDL counts
 // initialisations, so other users of the subsystem are unaffected. SDL_SetHint( SDL_HINT_VIDEO_DRIVER, ... ) before
@@ -29,7 +39,8 @@ namespace skye::window {
 // Windows are opened with SDL_WINDOW_HIGH_PIXEL_DENSITY, so PixelSize() is the real drawable size on high-density
 // displays. Fullscreen uses SDL's borderless desktop fullscreen (a null fullscreen display mode).
 // Platform-specific hooks for other SDL-based code (such as a renderer creating a surface) belong on this class, not
-// on WindowManager.
+// on WindowManager. Observers added with AddObserver() hear about every window before it is destroyed, by CloseWindow()
+// or by the destructor.
 // Not thread-safe: SDL requires every call on the main thread.
 class SDLWindowManager final : public WindowManager {
 private:
@@ -59,6 +70,7 @@ private:
   VideoSubsystem                                video_;
   IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ 1 }; // 0 is reserved as never valid.
   std::vector<Slot>                             slots_;    // Indexed by the ID's index.
+  std::vector<SDLWindowObserver *>              observers_;
 
 public:
   // Initialises SDL's video subsystem. Fails with SDL's error if it cannot.
@@ -67,7 +79,7 @@ public:
   SDLWindowManager( const SDLWindowManager & )             = delete;
   SDLWindowManager & operator=( const SDLWindowManager & ) = delete;
 
-  // Closes every open window, then quits SDL's video subsystem.
+  // Closes every open window, telling the observers first, then quits SDL's video subsystem.
   ~SDLWindowManager() override;
 
   // Returns the window's SDL_Window, for SDL-based code that needs it. Fails if the ID is unknown or stale. The
@@ -78,10 +90,17 @@ public:
   // has no such window. Named so as not to clash with the FindWindow macro from <windows.h>.
   [[nodiscard]] std::optional<WindowID> FromSDLWindowID( uint32_t sdlWindowID ) const;
 
+  // Tells the observer about every window this manager destroys from now on, until it is removed. The observer is not
+  // owned and must be removed before it is destroyed. Fails if it is already added.
+  void AddObserver( SDLWindowObserver & observer );
+
+  // Stops telling the observer about windows. Fails if it was not added.
+  void RemoveObserver( SDLWindowObserver & observer );
+
   // Opens a window with SDL_CreateWindow(). Fails if the size is not positive, the mode is invalid or SDL fails.
   [[nodiscard]] WindowID OpenWindow( const WindowDesc & desc ) override;
 
-  // Destroys the window with SDL_DestroyWindow().
+  // Tells the observers, then destroys the window with SDL_DestroyWindow().
   void CloseWindow( WindowID window ) override;
 
   // Returns whether the ID names an open window.
@@ -174,6 +193,9 @@ public:
 private:
   // Returns the open window's SDL_Window. Fails if the ID is unknown or stale.
   [[nodiscard]] SDL_Window * Get( WindowID window ) const;
+
+  // Tells every observer that the slot's window is about to be destroyed.
+  void NotifyClosing( const Slot & slot ) const;
 
   // Returns whether the open window has every given SDL_WindowFlags bit set. Fails if the ID is unknown or stale.
   [[nodiscard]] bool HasFlags( WindowID window, uint64_t flags ) const;

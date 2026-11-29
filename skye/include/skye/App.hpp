@@ -2,6 +2,7 @@
 
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
+#include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -25,6 +26,7 @@ struct AppContext {
   EventSystem &           events;
   input::InputSystem &    input;
   window::WindowManager & windows;
+  gfx::RenderSystem &     render; // Games draw by giving entities its components.
 };
 
 // An application run by Skye. The game subclasses it and returns one from CreateApp(). Construction is the
@@ -37,6 +39,8 @@ struct AppContext {
 //   2. EventSystem::ProcessEvents(), which delivers every queued event, including those queued by input handlers
 //      since the last frame and by the previous Iterate().
 //   3. Iterate().
+//   4. gfx::RenderSystem::Render(), if Iterate() returned Continue, which draws the components as Iterate() left them.
+//      With the SDL runner it waits for each rendered window's vsync, which paces the loop to the display.
 // So Iterate() sees everything the frame's input produced. Events it queues are delivered at the start of the next
 // frame; events still queued when the application quits are dropped.
 class App {
