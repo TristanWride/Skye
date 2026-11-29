@@ -3,9 +3,9 @@
 #include "skye/IDAllocator.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/window/WindowManager.hpp"
 
+#include <array>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -25,19 +25,19 @@ namespace skye::testing {
 class MockWindowManager final : public window::WindowManager {
 private:
   struct MockWindow {
-    WindowID           id = 0; // 0 while the slot is free.
-    std::string        title;
-    IVec2              size;
-    IVec2              position;
-    IVec2              minimumSize;
-    IVec2              maximumSize;
-    float              displayScale = 1.0f;
-    window::WindowMode mode         = window::WindowMode::Windowed;
-    bool               resizable    = false;
-    bool               hidden       = false;
-    bool               minimised    = false;
-    bool               maximised    = false;
-    bool               focused      = false;
+    WindowID               id = 0; // 0 while the slot is free.
+    std::string            title;
+    std::array<int32_t, 2> size{};
+    std::array<int32_t, 2> position{};
+    std::array<int32_t, 2> minimumSize{};
+    std::array<int32_t, 2> maximumSize{};
+    float                  displayScale = 1.0f;
+    window::WindowMode     mode         = window::WindowMode::Windowed;
+    bool                   resizable    = false;
+    bool                   hidden       = false;
+    bool                   minimised    = false;
+    bool                   maximised    = false;
+    bool                   focused      = false;
   };
 
 private:
@@ -77,22 +77,22 @@ public:
   [[nodiscard]] std::string Title( WindowID window ) const override;
 
   // Returns the stored size.
-  [[nodiscard]] IVec2 Size( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> Size( WindowID window ) const override;
 
   // Returns the size times the display scale, rounded.
-  [[nodiscard]] IVec2 PixelSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> PixelSize( WindowID window ) const override;
 
   // Returns the display scale (1 unless simulated).
   [[nodiscard]] float DisplayScale( WindowID window ) const override;
 
   // Returns the stored position.
-  [[nodiscard]] IVec2 Position( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> Position( WindowID window ) const override;
 
   // Returns the stored minimum size.
-  [[nodiscard]] IVec2 MinimumSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> MinimumSize( WindowID window ) const override;
 
   // Returns the stored maximum size.
-  [[nodiscard]] IVec2 MaximumSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> MaximumSize( WindowID window ) const override;
 
   // Returns the stored mode.
   [[nodiscard]] window::WindowMode Mode( WindowID window ) const override;
@@ -116,10 +116,10 @@ public:
   void SetTitle( WindowID window, std::string_view title ) override;
 
   // Stores the size, clamped to the size limits. Fails if the size is not positive.
-  void SetSize( WindowID window, IVec2 size ) override;
+  void SetSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Stores the position.
-  void SetPosition( WindowID window, IVec2 position ) override;
+  void SetPosition( WindowID window, std::array<int32_t, 2> position ) override;
 
   // Stores the mode. Fails if the mode is invalid.
   void SetMode( WindowID window, window::WindowMode mode ) override;
@@ -128,10 +128,10 @@ public:
   void SetResizable( WindowID window, bool resizable ) override;
 
   // Stores the minimum size and grows the window to it if needed. Fails if negative.
-  void SetMinimumSize( WindowID window, IVec2 size ) override;
+  void SetMinimumSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Stores the maximum size and shrinks the window to it if needed. Fails if negative.
-  void SetMaximumSize( WindowID window, IVec2 size ) override;
+  void SetMaximumSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Minimises the window and takes its focus.
   void Minimise( WindowID window ) override;

@@ -31,18 +31,18 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
     case SDL_EVENT_MOUSE_BUTTON_UP: {
       const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
       if ( button )
-        handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, Vec2{ event.button.x, event.button.y }, event.button.timestamp );
+        handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, std::array<float, 2>{ event.button.x, event.button.y }, event.button.timestamp );
       break;
     }
 
     case SDL_EVENT_MOUSE_MOTION:
-      handler.OnMouseMotion( ToWindowID( event.motion.windowID ), Vec2{ event.motion.x, event.motion.y }, Vec2{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
+      handler.OnMouseMotion( ToWindowID( event.motion.windowID ), std::array<float, 2>{ event.motion.x, event.motion.y }, std::array<float, 2>{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
       break;
 
     case SDL_EVENT_MOUSE_WHEEL: {
       // Flipped wheels report reversed values; undo that so scrolling means the same everywhere.
       const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-      handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), Vec2{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
+      handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), std::array<float, 2>{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
       break;
     }
 
@@ -61,7 +61,7 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
       break;
 
     case SDL_EVENT_WINDOW_RESIZED:
-      handler.OnWindowResized( ToWindowID( event.window.windowID ), Vec2{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
+      handler.OnWindowResized( ToWindowID( event.window.windowID ), std::array<float, 2>{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
       break;
 
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
@@ -103,9 +103,9 @@ bool SDLInputService::IsDown( MouseButton button ) const {
   return ( SDL_GetMouseState( nullptr, nullptr ) & SDL_BUTTON_MASK( SDLButtonFromMouseButton( button ) ) ) != 0;
 }
 
-Vec2 SDLInputService::MousePosition() const {
-  auto position = Vec2{};
-  std::ignore   = SDL_GetMouseState( &position.x(), &position.y() );
+std::array<float, 2> SDLInputService::MousePosition() const {
+  auto position = std::array<float, 2>{};
+  std::ignore   = SDL_GetMouseState( &position[0], &position[1] );
   return position;
 }
 

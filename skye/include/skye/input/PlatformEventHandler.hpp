@@ -2,8 +2,8 @@
 
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
-#include "skye/math/Vector.hpp"
 
+#include <array>
 #include <cstdint>
 #include <string_view>
 
@@ -23,13 +23,13 @@ public:
   virtual void OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) = 0;
 
   // A mouse button was pressed or released at position. Buttons Skye has no code for are never reported.
-  virtual void OnMouseButton( WindowID window, MouseButton button, bool down, Vec2 position, uint64_t timestamp ) = 0;
+  virtual void OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) = 0;
 
   // The mouse moved by delta to position. In relative cursor mode, delta is the motion and position may stay put.
-  virtual void OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) = 0;
+  virtual void OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) = 0;
 
   // The wheel scrolled: x right, y away from the user, whatever the platform's scroll direction setting.
-  virtual void OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) = 0;
+  virtual void OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) = 0;
 
   // UTF-8 text was typed while text input was active on the window. text views the platform's event and is valid only
   // during the call: copy it to keep it.
@@ -43,7 +43,7 @@ public:
   virtual void OnWindowCloseRequested( WindowID window, uint64_t timestamp ) = 0;
 
   // The window's size changed to size, in window coordinates (the units of mouse positions, not pixels).
-  virtual void OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) = 0;
+  virtual void OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) = 0;
 
   // The window gained or lost keyboard focus.
   virtual void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) = 0;

@@ -70,29 +70,29 @@ std::string MockWindowManager::Title( WindowID window ) const {
   return Get( window ).title;
 }
 
-IVec2 MockWindowManager::Size( WindowID window ) const {
+std::array<int32_t, 2> MockWindowManager::Size( WindowID window ) const {
   return Get( window ).size;
 }
 
-IVec2 MockWindowManager::PixelSize( WindowID window ) const {
+std::array<int32_t, 2> MockWindowManager::PixelSize( WindowID window ) const {
   const MockWindow & state = Get( window );
-  return IVec2{ static_cast<int32_t>( std::lround( state.size.x() * state.displayScale ) ),
-                static_cast<int32_t>( std::lround( state.size.y() * state.displayScale ) ) };
+  return std::array<int32_t, 2>{ static_cast<int32_t>( std::lround( state.size[0] * state.displayScale ) ),
+                                 static_cast<int32_t>( std::lround( state.size[1] * state.displayScale ) ) };
 }
 
 float MockWindowManager::DisplayScale( WindowID window ) const {
   return Get( window ).displayScale;
 }
 
-IVec2 MockWindowManager::Position( WindowID window ) const {
+std::array<int32_t, 2> MockWindowManager::Position( WindowID window ) const {
   return Get( window ).position;
 }
 
-IVec2 MockWindowManager::MinimumSize( WindowID window ) const {
+std::array<int32_t, 2> MockWindowManager::MinimumSize( WindowID window ) const {
   return Get( window ).minimumSize;
 }
 
-IVec2 MockWindowManager::MaximumSize( WindowID window ) const {
+std::array<int32_t, 2> MockWindowManager::MaximumSize( WindowID window ) const {
   return Get( window ).maximumSize;
 }
 
@@ -124,14 +124,14 @@ void MockWindowManager::SetTitle( WindowID window, std::string_view title ) {
   Get( window ).title = title;
 }
 
-void MockWindowManager::SetSize( WindowID window, IVec2 size ) {
+void MockWindowManager::SetSize( WindowID window, std::array<int32_t, 2> size ) {
   MockWindow & state = Get( window );
   CheckSize( size );
   state.size = size;
   Clamp( state );
 }
 
-void MockWindowManager::SetPosition( WindowID window, IVec2 position ) {
+void MockWindowManager::SetPosition( WindowID window, std::array<int32_t, 2> position ) {
   Get( window ).position = position;
 }
 
@@ -145,14 +145,14 @@ void MockWindowManager::SetResizable( WindowID window, bool resizable ) {
   Get( window ).resizable = resizable;
 }
 
-void MockWindowManager::SetMinimumSize( WindowID window, IVec2 size ) {
+void MockWindowManager::SetMinimumSize( WindowID window, std::array<int32_t, 2> size ) {
   MockWindow & state = Get( window );
   CheckSizeLimit( size );
   state.minimumSize = size;
   Clamp( state );
 }
 
-void MockWindowManager::SetMaximumSize( WindowID window, IVec2 size ) {
+void MockWindowManager::SetMaximumSize( WindowID window, std::array<int32_t, 2> size ) {
   MockWindow & state = Get( window );
   CheckSizeLimit( size );
   state.maximumSize = size;
@@ -203,10 +203,10 @@ void MockWindowManager::Focus( MockWindow & window ) {
 
 void MockWindowManager::Clamp( MockWindow & window ) {
   // Minimum first, then maximum, as SDL applies them.
-  if ( window.minimumSize.x() > 0 && window.size.x() < window.minimumSize.x() ) window.size.x() = window.minimumSize.x();
-  if ( window.minimumSize.y() > 0 && window.size.y() < window.minimumSize.y() ) window.size.y() = window.minimumSize.y();
-  if ( window.maximumSize.x() > 0 && window.size.x() > window.maximumSize.x() ) window.size.x() = window.maximumSize.x();
-  if ( window.maximumSize.y() > 0 && window.size.y() > window.maximumSize.y() ) window.size.y() = window.maximumSize.y();
+  if ( window.minimumSize[0] > 0 && window.size[0] < window.minimumSize[0] ) window.size[0] = window.minimumSize[0];
+  if ( window.minimumSize[1] > 0 && window.size[1] < window.minimumSize[1] ) window.size[1] = window.minimumSize[1];
+  if ( window.maximumSize[0] > 0 && window.size[0] > window.maximumSize[0] ) window.size[0] = window.maximumSize[0];
+  if ( window.maximumSize[1] > 0 && window.size[1] > window.maximumSize[1] ) window.size[1] = window.maximumSize[1];
 }
 
 }

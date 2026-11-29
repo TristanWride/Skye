@@ -93,12 +93,12 @@ void MockInputService::ReleaseButton( PlatformEventHandler & handler, MouseButto
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = false, .position = mousePosition_, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::MoveMouse( PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp, WindowID window ) {
-  const auto position = Vec2{ mousePosition_.x() + delta.x(), mousePosition_.y() + delta.y() };
+void MockInputService::MoveMouse( PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp, WindowID window ) {
+  const auto position = std::array<float, 2>{ mousePosition_[0] + delta[0], mousePosition_[1] + delta[1] };
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::Scroll( PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp, WindowID window ) {
+void MockInputService::Scroll( PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = delta, .window = window, .timestamp = timestamp }, handler );
 }
 
@@ -114,7 +114,7 @@ void MockInputService::RequestWindowClose( PlatformEventHandler & handler, Windo
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::ResizeWindow( PlatformEventHandler & handler, Vec2 size, uint64_t timestamp, WindowID window ) {
+void MockInputService::ResizeWindow( PlatformEventHandler & handler, std::array<float, 2> size, uint64_t timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowResized, .vector = size, .window = window, .timestamp = timestamp }, handler );
 }
 
@@ -122,7 +122,7 @@ void MockInputService::FocusWindow( PlatformEventHandler & handler, bool focused
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowFocus, .down = focused, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::SetMousePosition( Vec2 position ) {
+void MockInputService::SetMousePosition( std::array<float, 2> position ) {
   mousePosition_ = position;
 }
 
@@ -170,7 +170,7 @@ bool MockInputService::IsDown( MouseButton button ) const {
   return buttonsDown_[index];
 }
 
-Vec2 MockInputService::MousePosition() const {
+std::array<float, 2> MockInputService::MousePosition() const {
   return mousePosition_;
 }
 

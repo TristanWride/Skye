@@ -3,7 +3,6 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/testing/MockInputService.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/testing/PlatformInput.hpp"
@@ -12,6 +11,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -21,7 +21,6 @@
 
 namespace {
 
-using skye::Vec2;
 using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::Key;
@@ -54,28 +53,28 @@ TEST_F( MockInputServiceTest, HandleEventInvokesTheCallbackBeforeReturning ) {
 
 TEST_F( MockInputServiceTest, DeliversEachEventToItsCallback ) {
   mock.Press( handler, Key::A, 10, 1 );
-  mock.MoveMouse( handler, Vec2{ 3, 4 }, 11, 2 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 3, 4 }, 11, 2 );
   mock.PressButton( handler, MouseButton::Right, 12, 2 );
-  mock.MoveMouse( handler, Vec2{ 1, -1 }, 13 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 1, -1 }, 13 );
   mock.ReleaseButton( handler, MouseButton::Right, 14 );
   mock.Release( handler, Key::A, 15 );
-  mock.Scroll( handler, Vec2{ 0, 2 }, 16, 3 );
+  mock.Scroll( handler, std::array<float, 2>{ 0, 2 }, 16, 3 );
   mock.TypeText( handler, "hi", 17, 4 );
-  mock.ResizeWindow( handler, Vec2{ 800, 600 }, 18, 5 );
+  mock.ResizeWindow( handler, std::array<float, 2>{ 800, 600 }, 18, 5 );
   mock.FocusWindow( handler, true, 19, 6 );
   mock.RequestQuit( handler, 20 );
   mock.RequestWindowClose( handler, 7, 21 );
 
   const auto expected = std::vector<PlatformInput>{
     { .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 1, .timestamp = 10 },
-    { .type = PlatformInputType::MouseMotion, .position = Vec2{ 3, 4 }, .vector = Vec2{ 3, 4 }, .window = 2, .timestamp = 11 },
-    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = true, .position = Vec2{ 3, 4 }, .window = 2, .timestamp = 12 },
-    { .type = PlatformInputType::MouseMotion, .position = Vec2{ 4, 3 }, .vector = Vec2{ 1, -1 }, .timestamp = 13 },
-    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = false, .position = Vec2{ 4, 3 }, .timestamp = 14 },
+    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 3, 4 }, .vector = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 11 },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = true, .position = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 12 },
+    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 4, 3 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 13 },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = false, .position = std::array<float, 2>{ 4, 3 }, .timestamp = 14 },
     { .type = PlatformInputType::Key, .key = Key::A, .down = false, .timestamp = 15 },
-    { .type = PlatformInputType::MouseWheel, .vector = Vec2{ 0, 2 }, .window = 3, .timestamp = 16 },
+    { .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 2 }, .window = 3, .timestamp = 16 },
     { .type = PlatformInputType::Text, .text = "hi", .window = 4, .timestamp = 17 },
-    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 800, 600 }, .window = 5, .timestamp = 18 },
+    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 800, 600 }, .window = 5, .timestamp = 18 },
     { .type = PlatformInputType::WindowFocus, .down = true, .window = 6, .timestamp = 19 },
     { .type = PlatformInputType::Quit, .timestamp = 20 },
     { .type = PlatformInputType::WindowCloseRequested, .window = 7, .timestamp = 21 },
@@ -106,12 +105,12 @@ public:
     , seen_{ seen } {}
 
   void OnKey( WindowID, Key, bool, uint64_t ) override {}
-  void OnMouseButton( WindowID, MouseButton, bool, Vec2, uint64_t ) override {}
-  void OnMouseMotion( WindowID, Vec2, Vec2, uint64_t ) override {}
-  void OnMouseWheel( WindowID, Vec2, uint64_t ) override {}
+  void OnMouseButton( WindowID, MouseButton, bool, std::array<float, 2>, uint64_t ) override {}
+  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, uint64_t ) override {}
+  void OnMouseWheel( WindowID, std::array<float, 2>, uint64_t ) override {}
   void OnQuit( uint64_t ) override {}
   void OnWindowCloseRequested( WindowID, uint64_t ) override {}
-  void OnWindowResized( WindowID, Vec2, uint64_t ) override {}
+  void OnWindowResized( WindowID, std::array<float, 2>, uint64_t ) override {}
   void OnWindowFocus( WindowID, bool, uint64_t ) override {}
 
   void OnText( WindowID, std::string_view text, uint64_t ) override {
@@ -145,13 +144,13 @@ public:
     , held_{ held } {}
 
   void OnKey( WindowID, Key key, bool, uint64_t ) override { held_.push_back( mock_.IsDown( key ) ); }
-  void OnMouseButton( WindowID, MouseButton button, bool, Vec2, uint64_t ) override { held_.push_back( mock_.IsDown( button ) ); }
-  void OnMouseMotion( WindowID, Vec2, Vec2, uint64_t ) override {}
-  void OnMouseWheel( WindowID, Vec2, uint64_t ) override {}
+  void OnMouseButton( WindowID, MouseButton button, bool, std::array<float, 2>, uint64_t ) override { held_.push_back( mock_.IsDown( button ) ); }
+  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, uint64_t ) override {}
+  void OnMouseWheel( WindowID, std::array<float, 2>, uint64_t ) override {}
   void OnText( WindowID, std::string_view, uint64_t ) override {}
   void OnQuit( uint64_t ) override {}
   void OnWindowCloseRequested( WindowID, uint64_t ) override {}
-  void OnWindowResized( WindowID, Vec2, uint64_t ) override {}
+  void OnWindowResized( WindowID, std::array<float, 2>, uint64_t ) override {}
   void OnWindowFocus( WindowID, bool, uint64_t ) override {}
 };
 
@@ -179,8 +178,8 @@ TEST_F( MockInputServiceTest, DeviceStateChangesAsEventsAreHandled ) {
   EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
   mock.PressButton( handler, MouseButton::Right );
   EXPECT_TRUE( mock.IsDown( MouseButton::Right ) );
-  mock.MoveMouse( handler, Vec2{ 5, 5 } );
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 5, 5 } ) );
+  mock.MoveMouse( handler, std::array<float, 2>{ 5, 5 } );
+  EXPECT_EQ( mock.MousePosition(), ( std::array<float, 2>{ 5, 5 } ) );
 
   mock.Release( handler, Key::W );
   mock.ReleaseButton( handler, MouseButton::Right );
@@ -188,18 +187,18 @@ TEST_F( MockInputServiceTest, DeviceStateChangesAsEventsAreHandled ) {
   EXPECT_FALSE( mock.IsDown( MouseButton::Right ) );
 
   // HandleEvent() moves the mouse to a motion's position, whatever its vector.
-  mock.HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 40, 2 } }, handler );
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 40, 2 } ) );
+  mock.HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 40, 2 } }, handler );
+  EXPECT_EQ( mock.MousePosition(), ( std::array<float, 2>{ 40, 2 } ) );
 }
 
 TEST_F( MockInputServiceTest, SetMousePositionMovesAtOnceWithoutAnEvent ) {
-  mock.SetMousePosition( Vec2{ 100, 50 } );
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 100, 50 } ) );
+  mock.SetMousePosition( std::array<float, 2>{ 100, 50 } );
+  EXPECT_EQ( mock.MousePosition(), ( std::array<float, 2>{ 100, 50 } ) );
   EXPECT_TRUE( handler.Events().empty() );
 
   // Later motion carries on from there.
-  mock.MoveMouse( handler, Vec2{ 1, 2 } );
-  EXPECT_EQ( mock.MousePosition(), ( Vec2{ 101, 52 } ) );
+  mock.MoveMouse( handler, std::array<float, 2>{ 1, 2 } );
+  EXPECT_EQ( mock.MousePosition(), ( std::array<float, 2>{ 101, 52 } ) );
 }
 
 TEST_F( MockInputServiceTest, MouseFocusWindowIsSettable ) {
@@ -209,7 +208,7 @@ TEST_F( MockInputServiceTest, MouseFocusWindowIsSettable ) {
   EXPECT_EQ( mock.MouseFocusWindow(), window );
 
   // Motion does not move the focus: only SetMouseFocusWindow() does.
-  mock.MoveMouse( handler, Vec2{ 1, 1 }, 0, 99 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 1, 1 }, 0, 99 );
   EXPECT_EQ( mock.MouseFocusWindow(), window );
   mock.SetMouseFocusWindow( 0 );
   EXPECT_EQ( mock.MouseFocusWindow(), 0u );

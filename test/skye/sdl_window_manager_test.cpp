@@ -1,13 +1,13 @@
 #include "skye/IDAllocator.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <SDL3/SDL.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <optional>
 #include <string>
 #include <tuple>
@@ -15,7 +15,6 @@
 
 namespace {
 
-using skye::IVec2;
 using skye::WindowID;
 using skye::util::Failure;
 using skye::window::SDLWindowManager;
@@ -51,13 +50,13 @@ TEST_F( SDLWindowManagerTest, InitialisesAndQuitsVideo ) {
 }
 
 TEST_F( SDLWindowManagerTest, OpensWindowsWithTheirDescription ) {
-  const WindowID id = windows->OpenWindow( WindowDesc{ .title = "Main", .size = IVec2{ 800, 600 }, .resizable = false } );
+  const WindowID id = windows->OpenWindow( WindowDesc{ .title = "Main", .size = std::array<int32_t, 2>{ 800, 600 }, .resizable = false } );
 
   EXPECT_NE( id, 0u );
   EXPECT_TRUE( windows->IsOpen( id ) );
   EXPECT_EQ( windows->Title( id ), "Main" );
-  EXPECT_EQ( windows->Size( id ), ( IVec2{ 800, 600 } ) );
-  EXPECT_EQ( windows->PixelSize( id ), ( IVec2{ 800, 600 } ) );
+  EXPECT_EQ( windows->Size( id ), ( std::array<int32_t, 2>{ 800, 600 } ) );
+  EXPECT_EQ( windows->PixelSize( id ), ( std::array<int32_t, 2>{ 800, 600 } ) );
   EXPECT_GT( windows->DisplayScale( id ), 0.0f );
   EXPECT_EQ( windows->Mode( id ), WindowMode::Windowed );
   EXPECT_FALSE( windows->IsResizable( id ) );
@@ -68,7 +67,7 @@ TEST_F( SDLWindowManagerTest, OpensWindowsWithTheirDescription ) {
   const WindowID resizable = windows->OpenWindow( WindowDesc{ .title = "Tools", .hidden = true } );
   EXPECT_TRUE( windows->IsResizable( resizable ) );
   EXPECT_TRUE( windows->IsHidden( resizable ) );
-  EXPECT_EQ( windows->Size( resizable ), ( IVec2{ 1280, 720 } ) );
+  EXPECT_EQ( windows->Size( resizable ), ( std::array<int32_t, 2>{ 1280, 720 } ) );
 }
 
 TEST_F( SDLWindowManagerTest, OpensAndClosesSeveralWindows ) {
@@ -156,12 +155,12 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
   EXPECT_THROW( std::ignore = windows->IsHidden( stale ), Failure );
   EXPECT_THROW( std::ignore = windows->IsResizable( stale ), Failure );
   EXPECT_THROW( windows->SetTitle( stale, "x" ), Failure );
-  EXPECT_THROW( windows->SetSize( stale, IVec2{ 1, 1 } ), Failure );
-  EXPECT_THROW( windows->SetPosition( stale, IVec2{} ), Failure );
+  EXPECT_THROW( windows->SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ), Failure );
+  EXPECT_THROW( windows->SetPosition( stale, std::array<int32_t, 2>{} ), Failure );
   EXPECT_THROW( windows->SetMode( stale, WindowMode::Windowed ), Failure );
   EXPECT_THROW( windows->SetResizable( stale, true ), Failure );
-  EXPECT_THROW( windows->SetMinimumSize( stale, IVec2{} ), Failure );
-  EXPECT_THROW( windows->SetMaximumSize( stale, IVec2{} ), Failure );
+  EXPECT_THROW( windows->SetMinimumSize( stale, std::array<int32_t, 2>{} ), Failure );
+  EXPECT_THROW( windows->SetMaximumSize( stale, std::array<int32_t, 2>{} ), Failure );
   EXPECT_THROW( windows->Minimise( stale ), Failure );
   EXPECT_THROW( windows->Maximise( stale ), Failure );
   EXPECT_THROW( windows->Restore( stale ), Failure );
@@ -173,15 +172,15 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
 }
 
 TEST_F( SDLWindowManagerTest, InvalidArgumentsFail ) {
-  EXPECT_THROW( std::ignore = windows->OpenWindow( WindowDesc{ .size = IVec2{ 0, 100 } } ), Failure );
+  EXPECT_THROW( std::ignore = windows->OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 0, 100 } } ), Failure );
   EXPECT_THROW( std::ignore = windows->OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ), Failure );
   EXPECT_EQ( windows->WindowCount(), 0u );
 
   const WindowID id = windows->OpenWindow( WindowDesc{} );
-  EXPECT_THROW( windows->SetSize( id, IVec2{ -5, 10 } ), Failure );
+  EXPECT_THROW( windows->SetSize( id, std::array<int32_t, 2>{ -5, 10 } ), Failure );
   EXPECT_THROW( windows->SetMode( id, static_cast<WindowMode>( 7 ) ), Failure );
-  EXPECT_THROW( windows->SetMinimumSize( id, IVec2{ -1, 0 } ), Failure );
-  EXPECT_THROW( windows->SetMaximumSize( id, IVec2{ 0, -1 } ), Failure );
+  EXPECT_THROW( windows->SetMinimumSize( id, std::array<int32_t, 2>{ -1, 0 } ), Failure );
+  EXPECT_THROW( windows->SetMaximumSize( id, std::array<int32_t, 2>{ 0, -1 } ), Failure );
 }
 
 TEST_F( SDLWindowManagerTest, ChangesTitleAndSize ) {
@@ -191,21 +190,21 @@ TEST_F( SDLWindowManagerTest, ChangesTitleAndSize ) {
   EXPECT_EQ( windows->Title( id ), "After" );
   EXPECT_STREQ( SDL_GetWindowTitle( windows->NativeWindow( id ) ), "After" );
 
-  windows->SetSize( id, IVec2{ 640, 480 } );
-  EXPECT_EQ( windows->Size( id ), ( IVec2{ 640, 480 } ) );
-  EXPECT_EQ( windows->PixelSize( id ), ( IVec2{ 640, 480 } ) );
+  windows->SetSize( id, std::array<int32_t, 2>{ 640, 480 } );
+  EXPECT_EQ( windows->Size( id ), ( std::array<int32_t, 2>{ 640, 480 } ) );
+  EXPECT_EQ( windows->PixelSize( id ), ( std::array<int32_t, 2>{ 640, 480 } ) );
 }
 
 TEST_F( SDLWindowManagerTest, SizeLimitsClampTheSize ) {
-  const WindowID id = windows->OpenWindow( WindowDesc{ .size = IVec2{ 500, 500 } } );
+  const WindowID id = windows->OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 500, 500 } } );
 
-  windows->SetMinimumSize( id, IVec2{ 200, 100 } );
-  windows->SetMaximumSize( id, IVec2{ 900, 800 } );
-  EXPECT_EQ( windows->MinimumSize( id ), ( IVec2{ 200, 100 } ) );
-  EXPECT_EQ( windows->MaximumSize( id ), ( IVec2{ 900, 800 } ) );
+  windows->SetMinimumSize( id, std::array<int32_t, 2>{ 200, 100 } );
+  windows->SetMaximumSize( id, std::array<int32_t, 2>{ 900, 800 } );
+  EXPECT_EQ( windows->MinimumSize( id ), ( std::array<int32_t, 2>{ 200, 100 } ) );
+  EXPECT_EQ( windows->MaximumSize( id ), ( std::array<int32_t, 2>{ 900, 800 } ) );
 
-  windows->SetSize( id, IVec2{ 50, 2000 } );
-  EXPECT_EQ( windows->Size( id ), ( IVec2{ 200, 800 } ) );
+  windows->SetSize( id, std::array<int32_t, 2>{ 50, 2000 } );
+  EXPECT_EQ( windows->Size( id ), ( std::array<int32_t, 2>{ 200, 800 } ) );
 }
 
 TEST_F( SDLWindowManagerTest, ReadsStateChangedOutsideTheManager ) {
@@ -216,7 +215,7 @@ TEST_F( SDLWindowManagerTest, ReadsStateChangedOutsideTheManager ) {
   ASSERT_TRUE( SDL_SetWindowTitle( native, "Changed" ) );
   ASSERT_TRUE( SDL_SetWindowSize( native, 320, 240 ) );
   EXPECT_EQ( windows->Title( id ), "Changed" );
-  EXPECT_EQ( windows->Size( id ), ( IVec2{ 320, 240 } ) );
+  EXPECT_EQ( windows->Size( id ), ( std::array<int32_t, 2>{ 320, 240 } ) );
 }
 
 TEST_F( SDLWindowManagerTest, SwitchesBetweenWindowedAndFullscreen ) {
@@ -248,7 +247,7 @@ TEST_F( SDLWindowManagerTest, UnsupportedRequestsDoNotFail ) {
   // The offscreen driver cannot place, minimise, maximise or raise windows or change their resizability, so SDL
   // refuses or ignores these; the manager ignores the refusals.
   const WindowID id = windows->OpenWindow( WindowDesc{} );
-  EXPECT_NO_THROW( windows->SetPosition( id, IVec2{ 10, 20 } ) );
+  EXPECT_NO_THROW( windows->SetPosition( id, std::array<int32_t, 2>{ 10, 20 } ) );
   EXPECT_NO_THROW( windows->SetResizable( id, false ) );
   EXPECT_NO_THROW( windows->Minimise( id ) );
   EXPECT_NO_THROW( windows->Maximise( id ) );

@@ -2,9 +2,9 @@
 
 #include "skye/IDAllocator.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/window/WindowManager.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -97,22 +97,22 @@ public:
   [[nodiscard]] std::string Title( WindowID window ) const override;
 
   // Returns SDL_GetWindowSize().
-  [[nodiscard]] IVec2 Size( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> Size( WindowID window ) const override;
 
   // Returns SDL_GetWindowSizeInPixels().
-  [[nodiscard]] IVec2 PixelSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> PixelSize( WindowID window ) const override;
 
   // Returns SDL_GetWindowDisplayScale(), which is 0 if SDL cannot tell.
   [[nodiscard]] float DisplayScale( WindowID window ) const override;
 
   // Returns SDL_GetWindowPosition().
-  [[nodiscard]] IVec2 Position( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> Position( WindowID window ) const override;
 
   // Returns SDL_GetWindowMinimumSize().
-  [[nodiscard]] IVec2 MinimumSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> MinimumSize( WindowID window ) const override;
 
   // Returns SDL_GetWindowMaximumSize().
-  [[nodiscard]] IVec2 MaximumSize( WindowID window ) const override;
+  [[nodiscard]] std::array<int32_t, 2> MaximumSize( WindowID window ) const override;
 
   // Returns Fullscreen if SDL_WINDOW_FULLSCREEN is set.
   [[nodiscard]] WindowMode Mode( WindowID window ) const override;
@@ -136,10 +136,10 @@ public:
   void SetTitle( WindowID window, std::string_view title ) override;
 
   // Calls SDL_SetWindowSize(). Fails if the size is not positive.
-  void SetSize( WindowID window, IVec2 size ) override;
+  void SetSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Calls SDL_SetWindowPosition().
-  void SetPosition( WindowID window, IVec2 position ) override;
+  void SetPosition( WindowID window, std::array<int32_t, 2> position ) override;
 
   // Calls SDL_SetWindowFullscreen(), selecting borderless desktop fullscreen. Fails if the mode is invalid.
   void SetMode( WindowID window, WindowMode mode ) override;
@@ -148,10 +148,10 @@ public:
   void SetResizable( WindowID window, bool resizable ) override;
 
   // Calls SDL_SetWindowMinimumSize(). Fails if negative.
-  void SetMinimumSize( WindowID window, IVec2 size ) override;
+  void SetMinimumSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Calls SDL_SetWindowMaximumSize(). Fails if negative.
-  void SetMaximumSize( WindowID window, IVec2 size ) override;
+  void SetMaximumSize( WindowID window, std::array<int32_t, 2> size ) override;
 
   // Calls SDL_MinimizeWindow().
   void Minimise( WindowID window ) override;

@@ -4,14 +4,14 @@
 
 namespace skye::window {
 
-void WindowManager::CheckSize( IVec2 size ) {
-  if ( size.x() <= 0 || size.y() <= 0 )
-    util::Fail( "Window size ( {}, {} ) must be positive.", size.x(), size.y() );
+void WindowManager::CheckSize( std::array<int32_t, 2> size ) {
+  if ( size[0] <= 0 || size[1] <= 0 )
+    util::Fail( "Window size ( {}, {} ) must be positive.", size[0], size[1] );
 }
 
-void WindowManager::CheckSizeLimit( IVec2 limit ) {
-  if ( limit.x() < 0 || limit.y() < 0 )
-    util::Fail( "Window size limit ( {}, {} ) must not be negative.", limit.x(), limit.y() );
+void WindowManager::CheckSizeLimit( std::array<int32_t, 2> limit ) {
+  if ( limit[0] < 0 || limit[1] < 0 )
+    util::Fail( "Window size limit ( {}, {} ) must not be negative.", limit[0], limit[1] );
 }
 
 void WindowManager::CheckMode( WindowMode mode ) {

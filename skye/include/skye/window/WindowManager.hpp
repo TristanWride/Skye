@@ -1,8 +1,8 @@
 #pragma once
 
 #include "skye/WindowID.hpp"
-#include "skye/math/Vector.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -22,11 +22,11 @@ enum class WindowMode : uint8_t {
 // What a window is opened with. Sizes are in window coordinates, which may differ from pixels on high-density
 // displays (see WindowManager::PixelSize()).
 struct WindowDesc {
-  std::string title;
-  IVec2       size{ 1280, 720 }; // Windowed size, kept for when a fullscreen window returns to windowed.
-  WindowMode  mode      = WindowMode::Windowed;
-  bool        resizable = true;
-  bool        hidden    = false; // Opens without showing; Show() shows it.
+  std::string            title;
+  std::array<int32_t, 2> size{ 1280, 720 }; // Windowed size, kept for when a fullscreen window returns to windowed.
+  WindowMode             mode      = WindowMode::Windowed;
+  bool                   resizable = true;
+  bool                   hidden    = false; // Opens without showing; Show() shows it.
 };
 
 // Opens, closes and controls the application's windows. Any number of windows may be open at once.
@@ -64,22 +64,22 @@ public:
   [[nodiscard]] virtual std::string Title( WindowID window ) const = 0;
 
   // Returns the window's size in window coordinates.
-  [[nodiscard]] virtual IVec2 Size( WindowID window ) const = 0;
+  [[nodiscard]] virtual std::array<int32_t, 2> Size( WindowID window ) const = 0;
 
   // Returns the size of the window's drawable area in pixels, which is what a renderer draws to.
-  [[nodiscard]] virtual IVec2 PixelSize( WindowID window ) const = 0;
+  [[nodiscard]] virtual std::array<int32_t, 2> PixelSize( WindowID window ) const = 0;
 
   // Returns how much content should be scaled on the window's display (1 on a standard-density display).
   [[nodiscard]] virtual float DisplayScale( WindowID window ) const = 0;
 
   // Returns the position of the window's top-left corner on the desktop.
-  [[nodiscard]] virtual IVec2 Position( WindowID window ) const = 0;
+  [[nodiscard]] virtual std::array<int32_t, 2> Position( WindowID window ) const = 0;
 
   // Returns the smallest size the window can have; 0 means no limit in that direction.
-  [[nodiscard]] virtual IVec2 MinimumSize( WindowID window ) const = 0;
+  [[nodiscard]] virtual std::array<int32_t, 2> MinimumSize( WindowID window ) const = 0;
 
   // Returns the largest size the window can have; 0 means no limit in that direction.
-  [[nodiscard]] virtual IVec2 MaximumSize( WindowID window ) const = 0;
+  [[nodiscard]] virtual std::array<int32_t, 2> MaximumSize( WindowID window ) const = 0;
 
   // Returns whether the window is windowed or fullscreen.
   [[nodiscard]] virtual WindowMode Mode( WindowID window ) const = 0;
@@ -103,10 +103,10 @@ public:
   virtual void SetTitle( WindowID window, std::string_view title ) = 0;
 
   // Requests a new size in window coordinates. Fails if the size is not positive.
-  virtual void SetSize( WindowID window, IVec2 size ) = 0;
+  virtual void SetSize( WindowID window, std::array<int32_t, 2> size ) = 0;
 
   // Requests a new position on the desktop.
-  virtual void SetPosition( WindowID window, IVec2 position ) = 0;
+  virtual void SetPosition( WindowID window, std::array<int32_t, 2> position ) = 0;
 
   // Requests windowed or fullscreen. Fails if the mode is not a WindowMode.
   virtual void SetMode( WindowID window, WindowMode mode ) = 0;
@@ -115,10 +115,10 @@ public:
   virtual void SetResizable( WindowID window, bool resizable ) = 0;
 
   // Sets the smallest size the window can have; 0 means no limit in that direction. Fails if negative.
-  virtual void SetMinimumSize( WindowID window, IVec2 size ) = 0;
+  virtual void SetMinimumSize( WindowID window, std::array<int32_t, 2> size ) = 0;
 
   // Sets the largest size the window can have; 0 means no limit in that direction. Fails if negative.
-  virtual void SetMaximumSize( WindowID window, IVec2 size ) = 0;
+  virtual void SetMaximumSize( WindowID window, std::array<int32_t, 2> size ) = 0;
 
   // Requests that the window be minimised.
   virtual void Minimise( WindowID window ) = 0;
@@ -140,10 +140,10 @@ public:
 
 protected:
   // Fails unless both components of a window size are positive.
-  static void CheckSize( IVec2 size );
+  static void CheckSize( std::array<int32_t, 2> size );
 
   // Fails if either component of a size limit is negative (0 means no limit).
-  static void CheckSizeLimit( IVec2 limit );
+  static void CheckSizeLimit( std::array<int32_t, 2> limit );
 
   // Fails unless the mode is a WindowMode.
   static void CheckMode( WindowMode mode );

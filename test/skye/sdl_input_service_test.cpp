@@ -6,7 +6,6 @@
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/InputSystem.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/testing/InputDriver.hpp"
@@ -17,6 +16,7 @@
 #include <SDL3/SDL.h>
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -27,7 +27,6 @@
 
 namespace {
 
-using skye::Vec2;
 using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::Key;
@@ -52,35 +51,35 @@ SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 1, bo
 }
 
 // Builds a mouse button event as SDL would deliver it.
-SDL_Event ButtonEvent( Uint8 button, bool down, Vec2 position = {}, uint64_t timestamp = 1 ) {
+SDL_Event ButtonEvent( Uint8 button, bool down, std::array<float, 2> position = {}, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
   event.button.button    = button;
   event.button.down      = down;
-  event.button.x         = position.x();
-  event.button.y         = position.y();
+  event.button.x         = position[0];
+  event.button.y         = position[1];
   event.button.timestamp = timestamp;
   return event;
 }
 
 // Builds a mouse motion event.
-SDL_Event MotionEvent( Vec2 position, Vec2 delta, uint64_t timestamp = 1 ) {
+SDL_Event MotionEvent( std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = SDL_EVENT_MOUSE_MOTION;
-  event.motion.x         = position.x();
-  event.motion.y         = position.y();
-  event.motion.xrel      = delta.x();
-  event.motion.yrel      = delta.y();
+  event.motion.x         = position[0];
+  event.motion.y         = position[1];
+  event.motion.xrel      = delta[0];
+  event.motion.yrel      = delta[1];
   event.motion.timestamp = timestamp;
   return event;
 }
 
 // Builds a mouse wheel event.
-SDL_Event WheelEvent( Vec2 delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL, uint64_t timestamp = 1 ) {
+SDL_Event WheelEvent( std::array<float, 2> delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL, uint64_t timestamp = 1 ) {
   auto event            = SDL_Event{};
   event.type            = SDL_EVENT_MOUSE_WHEEL;
-  event.wheel.x         = delta.x();
-  event.wheel.y         = delta.y();
+  event.wheel.x         = delta[0];
+  event.wheel.y         = delta[1];
   event.wheel.direction = direction;
   event.wheel.timestamp = timestamp;
   return event;
@@ -238,37 +237,37 @@ TEST_F( SDLInputServiceTest, DropsRepeatsAndUnknownKeys ) {
 }
 
 TEST_F( SDLInputServiceTest, TranslatesMouseButtons ) {
-  Handle( ButtonEvent( SDL_BUTTON_LEFT, true, Vec2{ 5, 6 }, 10 ) );
+  Handle( ButtonEvent( SDL_BUTTON_LEFT, true, std::array<float, 2>{ 5, 6 }, 10 ) );
   Handle( ButtonEvent( SDL_BUTTON_RIGHT, true ) );
   Handle( ButtonEvent( SDL_BUTTON_MIDDLE, true ) );
   Handle( ButtonEvent( SDL_BUTTON_X1, true ) );
-  Handle( ButtonEvent( SDL_BUTTON_X2, false, Vec2{ 7, 8 } ) );
+  Handle( ButtonEvent( SDL_BUTTON_X2, false, std::array<float, 2>{ 7, 8 } ) );
   Handle( ButtonEvent( 9, true ) ); // Skye has no code for it: dropped.
 
   ASSERT_EQ( handler.Events().size(), 5 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = Vec2{ 5, 6 }, .timestamp = 10 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = std::array<float, 2>{ 5, 6 }, .timestamp = 10 } ) );
   EXPECT_EQ( handler.Events()[1].button, MouseButton::Right );
   EXPECT_EQ( handler.Events()[2].button, MouseButton::Middle );
   EXPECT_EQ( handler.Events()[3].button, MouseButton::X1 );
-  EXPECT_EQ( handler.Events()[4], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::X2, .down = false, .position = Vec2{ 7, 8 }, .timestamp = 1 } ) );
+  EXPECT_EQ( handler.Events()[4], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::X2, .down = false, .position = std::array<float, 2>{ 7, 8 }, .timestamp = 1 } ) );
 }
 
 TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
-  Handle( MotionEvent( Vec2{ 10, 10 }, Vec2{ 2, 3 }, 5 ) );
-  Handle( MotionEvent( Vec2{ 11, 9 }, Vec2{ 1, -1 }, 6 ) );
+  Handle( MotionEvent( std::array<float, 2>{ 10, 10 }, std::array<float, 2>{ 2, 3 }, 5 ) );
+  Handle( MotionEvent( std::array<float, 2>{ 11, 9 }, std::array<float, 2>{ 1, -1 }, 6 ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 10, 10 }, .vector = Vec2{ 2, 3 }, .timestamp = 5 } ) );
-  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = Vec2{ 11, 9 }, .vector = Vec2{ 1, -1 }, .timestamp = 6 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 10, 10 }, .vector = std::array<float, 2>{ 2, 3 }, .timestamp = 5 } ) );
+  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 11, 9 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 6 } ) );
 }
 
 TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
-  Handle( WheelEvent( Vec2{ 0, 1 }, SDL_MOUSEWHEEL_NORMAL, 7 ) );
-  Handle( WheelEvent( Vec2{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
+  Handle( WheelEvent( std::array<float, 2>{ 0, 1 }, SDL_MOUSEWHEEL_NORMAL, 7 ) );
+  Handle( WheelEvent( std::array<float, 2>{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = Vec2{ 0, 1 }, .timestamp = 7 } ) );
-  EXPECT_EQ( handler.Events()[1].vector, ( Vec2{ -1, -2 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 1 }, .timestamp = 7 } ) );
+  EXPECT_EQ( handler.Events()[1].vector, ( std::array<float, 2>{ -1, -2 } ) );
 }
 
 TEST_F( SDLInputServiceTest, TranslatesTextOneEventAtATime ) {
@@ -292,7 +291,7 @@ TEST_F( SDLInputServiceTest, TranslatesQuitAndWindowEvents ) {
 
   const auto expected = std::vector<PlatformInput>{
     { .type = PlatformInputType::Quit, .timestamp = 11 },
-    { .type = PlatformInputType::WindowResized, .vector = Vec2{ 1280, 720 }, .window = window, .timestamp = 12 },
+    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 1280, 720 }, .window = window, .timestamp = 12 },
     { .type = PlatformInputType::WindowFocus, .down = false, .window = window, .timestamp = 13 },
     { .type = PlatformInputType::WindowFocus, .down = true, .window = window, .timestamp = 14 },
     { .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = 15 },
@@ -319,8 +318,8 @@ TEST_F( SDLInputServiceTest, EventsCarryTheirWindow ) {
   const auto     events = std::vector<SDL_Event>{
     KeyEvent( SDL_SCANCODE_A, true ),
     ButtonEvent( SDL_BUTTON_LEFT, true ),
-    MotionEvent( Vec2{ 1, 1 }, Vec2{ 1, 1 } ),
-    WheelEvent( Vec2{ 0, 1 } ),
+    MotionEvent( std::array<float, 2>{ 1, 1 }, std::array<float, 2>{ 1, 1 } ),
+    WheelEvent( std::array<float, 2>{ 0, 1 } ),
     TextEvent( "a" ),
     WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ),
     WindowEvent( SDL_EVENT_WINDOW_RESIZED, 10, 10 ),
@@ -350,8 +349,8 @@ TEST_F( SDLInputServiceTest, EventsFromUnknownWindowsCarryWindowZero ) {
     handler.Clear();
     Handle( InWindow( KeyEvent( SDL_SCANCODE_A, true ), sdlID ) );
     Handle( InWindow( ButtonEvent( SDL_BUTTON_LEFT, true ), sdlID ) );
-    Handle( InWindow( MotionEvent( Vec2{}, Vec2{} ), sdlID ) );
-    Handle( InWindow( WheelEvent( Vec2{ 0, 1 } ), sdlID ) );
+    Handle( InWindow( MotionEvent( std::array<float, 2>{}, std::array<float, 2>{} ), sdlID ) );
+    Handle( InWindow( WheelEvent( std::array<float, 2>{ 0, 1 } ), sdlID ) );
     Handle( InWindow( TextEvent( "a" ), sdlID ) );
     Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), sdlID ) );
     Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_RESIZED, 1, 1 ), sdlID ) );

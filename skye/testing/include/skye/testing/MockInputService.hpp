@@ -4,7 +4,6 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -36,7 +35,7 @@ private:
 private:
   window::WindowManager &                   windows_;
   std::unordered_map<WindowID, WindowState> windowStates_; // Windows without an entry have the defaults.
-  Vec2                                      mousePosition_;
+  std::array<float, 2>                      mousePosition_{};
   WindowID                                  mouseFocusWindow_{ 0 };
   uint64_t                                  now_{ 0 };
 
@@ -71,10 +70,10 @@ public:
   void ReleaseButton( input::PlatformEventHandler & handler, input::MouseButton button, uint64_t timestamp = 0, WindowID window = 0 );
 
   // Handles mouse motion by delta from the mouse's position, which moves the mouse.
-  void MoveMouse( input::PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 );
+  void MoveMouse( input::PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 );
 
   // Handles wheel scrolling.
-  void Scroll( input::PlatformEventHandler & handler, Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 );
+  void Scroll( input::PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 );
 
   // Handles typed UTF-8 text, whether or not text input is active: tests decide what the user typed.
   void TypeText( input::PlatformEventHandler & handler, std::string_view text, uint64_t timestamp = 0, WindowID window = 0 );
@@ -86,13 +85,13 @@ public:
   void RequestWindowClose( input::PlatformEventHandler & handler, WindowID window, uint64_t timestamp = 0 );
 
   // Handles a window resize to size.
-  void ResizeWindow( input::PlatformEventHandler & handler, Vec2 size, uint64_t timestamp = 0, WindowID window = 0 );
+  void ResizeWindow( input::PlatformEventHandler & handler, std::array<float, 2> size, uint64_t timestamp = 0, WindowID window = 0 );
 
   // Handles the window gaining or losing focus.
   void FocusWindow( input::PlatformEventHandler & handler, bool focused, uint64_t timestamp = 0, WindowID window = 0 );
 
   // Puts the mouse at position at once, without any motion event, as a warp would.
-  void SetMousePosition( Vec2 position );
+  void SetMousePosition( std::array<float, 2> position );
 
   // Sets the window MouseFocusWindow() returns (0 for none). The ID is not checked.
   void SetMouseFocusWindow( WindowID window ) noexcept;
@@ -123,7 +122,7 @@ public:
   [[nodiscard]] bool IsDown( input::MouseButton button ) const override;
 
   // Returns the position from the motion handled so far and SetMousePosition().
-  [[nodiscard]] Vec2 MousePosition() const override;
+  [[nodiscard]] std::array<float, 2> MousePosition() const override;
 
   // Returns the window from SetMouseFocusWindow() (0 at first).
   [[nodiscard]] WindowID MouseFocusWindow() const override;

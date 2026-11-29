@@ -10,7 +10,6 @@
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
 #include "skye/input/PlatformKey.hpp"
-#include "skye/math/Vector.hpp"
 
 #include <array>
 #include <cstddef>
@@ -163,13 +162,13 @@ private:
     explicit PlatformHandler( InputSystem & system ) noexcept;
 
     void OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) override;
-    void OnMouseButton( WindowID window, MouseButton button, bool down, Vec2 position, uint64_t timestamp ) override;
-    void OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) override;
-    void OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) override;
+    void OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) override;
+    void OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) override;
+    void OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) override;
     void OnText( WindowID window, std::string_view text, uint64_t timestamp ) override;
     void OnQuit( uint64_t timestamp ) override;
     void OnWindowCloseRequested( WindowID window, uint64_t timestamp ) override;
-    void OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) override;
+    void OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) override;
     void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) override;
   };
 
@@ -330,7 +329,7 @@ public:
   [[nodiscard]] bool IsDown( MouseButton button ) const;
 
   // Returns the service's current mouse position, in the coordinates of the window under the mouse.
-  [[nodiscard]] Vec2 MousePosition() const;
+  [[nodiscard]] std::array<float, 2> MousePosition() const;
 
   // Returns the window under the mouse, from the service, or 0 if there is none.
   [[nodiscard]] WindowID MouseFocusWindow() const;
@@ -423,7 +422,7 @@ private:
   [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
 
   // Turns a key or button transition into action events, delivering each as it is produced.
-  void ProcessSource( size_t source, bool down, Vec2 position, WindowID window, uint64_t timestamp );
+  void ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, uint64_t timestamp );
 
   // Delivers one input event to the layers, then applies deferred calls.
   void Dispatch( const InputEvent & event );

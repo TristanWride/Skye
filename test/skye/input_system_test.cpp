@@ -6,7 +6,6 @@
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/testing/InputDriver.hpp"
 #include "skye/testing/MockInputService.hpp"
 #include "skye/testing/MockWindowManager.hpp"
@@ -18,6 +17,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -33,7 +33,6 @@
 namespace {
 
 using skye::EntityID;
-using skye::Vec2;
 using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::InputComponent;
@@ -132,12 +131,12 @@ protected:
   void Release( Key key, uint64_t timestamp = 0, WindowID window = 0 ) { service.Release( InputDriver::EventHandler( input ), key, timestamp, window ); }
   void PressButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.PressButton( InputDriver::EventHandler( input ), button, timestamp, window ); }
   void ReleaseButton( MouseButton button, uint64_t timestamp = 0, WindowID window = 0 ) { service.ReleaseButton( InputDriver::EventHandler( input ), button, timestamp, window ); }
-  void MoveMouse( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.MoveMouse( InputDriver::EventHandler( input ), delta, timestamp, window ); }
-  void Scroll( Vec2 delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.Scroll( InputDriver::EventHandler( input ), delta, timestamp, window ); }
+  void MoveMouse( std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.MoveMouse( InputDriver::EventHandler( input ), delta, timestamp, window ); }
+  void Scroll( std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 ) { service.Scroll( InputDriver::EventHandler( input ), delta, timestamp, window ); }
   void TypeText( std::string_view text, uint64_t timestamp = 0, WindowID window = 0 ) { service.TypeText( InputDriver::EventHandler( input ), text, timestamp, window ); }
   void RequestQuit( uint64_t timestamp = 0 ) { service.RequestQuit( InputDriver::EventHandler( input ), timestamp ); }
   void RequestWindowClose( WindowID window, uint64_t timestamp = 0 ) { service.RequestWindowClose( InputDriver::EventHandler( input ), window, timestamp ); }
-  void ResizeWindow( Vec2 size, uint64_t timestamp = 0, WindowID window = 0 ) { service.ResizeWindow( InputDriver::EventHandler( input ), size, timestamp, window ); }
+  void ResizeWindow( std::array<float, 2> size, uint64_t timestamp = 0, WindowID window = 0 ) { service.ResizeWindow( InputDriver::EventHandler( input ), size, timestamp, window ); }
   void FocusWindow( bool focused, uint64_t timestamp = 0, WindowID window = 0 ) { service.FocusWindow( InputDriver::EventHandler( input ), focused, timestamp, window ); }
 
   // Polls the states, as the platform layer does once per frame after the frame's events.
@@ -283,18 +282,18 @@ TEST_F( InputSystemTest, ActionsFireOnMouseButtons ) {
   input.MapAction( MouseButton::Left, Trigger::Pressed, fire );
   input.MapAction( MouseButton::Left, Trigger::Released, fire );
 
-  service.SetMousePosition( Vec2{ 30, 40 } );
+  service.SetMousePosition( std::array<float, 2>{ 30, 40 } );
   PressButton( MouseButton::Left );
   PressButton( MouseButton::Right );
-  MoveMouse( Vec2{ 5, 0 } );
+  MoveMouse( std::array<float, 2>{ 5, 0 } );
   ReleaseButton( MouseButton::Left );
   Pump();
   EXPECT_EQ( EventsOf( entity ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f } } ) );
 
   // Button actions carry where the mouse was.
   ASSERT_EQ( log.size(), 2 );
-  EXPECT_EQ( log[0].event.position, ( Vec2{ 30, 40 } ) );
-  EXPECT_EQ( log[1].event.position, ( Vec2{ 35, 40 } ) );
+  EXPECT_EQ( log[0].event.position, ( std::array<float, 2>{ 30, 40 } ) );
+  EXPECT_EQ( log[1].event.position, ( std::array<float, 2>{ 35, 40 } ) );
 }
 
 TEST_F( InputSystemTest, KeyRepeatsAreNotPresses ) {
@@ -359,11 +358,11 @@ TEST_F( InputSystemTest, IsDownPollsTheService ) {
 }
 
 TEST_F( InputSystemTest, MousePositionAndFocusComeFromTheService ) {
-  service.SetMousePosition( Vec2{ 10, 20 } );
-  EXPECT_EQ( input.MousePosition(), ( Vec2{ 10, 20 } ) );
+  service.SetMousePosition( std::array<float, 2>{ 10, 20 } );
+  EXPECT_EQ( input.MousePosition(), ( std::array<float, 2>{ 10, 20 } ) );
 
-  MoveMouse( Vec2{ 1, 2 } );
-  EXPECT_EQ( input.MousePosition(), ( Vec2{ 11, 22 } ) );
+  MoveMouse( std::array<float, 2>{ 1, 2 } );
+  EXPECT_EQ( input.MousePosition(), ( std::array<float, 2>{ 11, 22 } ) );
 
   EXPECT_EQ( input.MouseFocusWindow(), 0u );
   const WindowID window = windows.OpenWindow( WindowDesc{} );
@@ -1137,13 +1136,13 @@ TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
     skye::input::PlatformEventHandler & handler = InputDriver::EventHandler( system );
     attempt( [&] { handler.OnKey( 0, Key::C, true, 0 ); } );
     attempt( [&] { handler.OnKey( 0, Key::Unknown, true, 0 ); } );
-    attempt( [&] { handler.OnMouseButton( 0, MouseButton::Left, true, Vec2{}, 0 ); } );
-    attempt( [&] { handler.OnMouseMotion( 0, Vec2{}, Vec2{}, 0 ); } );
-    attempt( [&] { handler.OnMouseWheel( 0, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnMouseButton( 0, MouseButton::Left, true, std::array<float, 2>{}, 0 ); } );
+    attempt( [&] { handler.OnMouseMotion( 0, std::array<float, 2>{}, std::array<float, 2>{}, 0 ); } );
+    attempt( [&] { handler.OnMouseWheel( 0, std::array<float, 2>{}, 0 ); } );
     attempt( [&] { handler.OnText( 0, "a", 0 ); } );
     attempt( [&] { handler.OnQuit( 0 ); } );
     attempt( [&] { handler.OnWindowCloseRequested( 0, 0 ); } );
-    attempt( [&] { handler.OnWindowResized( 0, Vec2{}, 0 ); } );
+    attempt( [&] { handler.OnWindowResized( 0, std::array<float, 2>{}, 0 ); } );
     attempt( [&] { handler.OnWindowFocus( 0, true, 0 ); } );
     attempt( [&] { service.Press( handler, Key::C ); } );
     attempt( [&] { InputDriver::PollStates( system ); } );
@@ -1298,10 +1297,10 @@ TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
 TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
   const EntityID entity = Spawn( input.CreateLayer(), { input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowCloseRequested(), input.WindowResized(), input.WindowFocus() } );
 
-  service.SetMousePosition( Vec2{ 100, 50 } );
-  MoveMouse( Vec2{ 10, -5 }, 1, 11 );
-  Scroll( Vec2{ 0, -1 }, 2, 12 );
-  ResizeWindow( Vec2{ 1280, 720 }, 3, 13 );
+  service.SetMousePosition( std::array<float, 2>{ 100, 50 } );
+  MoveMouse( std::array<float, 2>{ 10, -5 }, 1, 11 );
+  Scroll( std::array<float, 2>{ 0, -1 }, 2, 12 );
+  ResizeWindow( std::array<float, 2>{ 1280, 720 }, 3, 13 );
   FocusWindow( false, 4, 14 );
   FocusWindow( true, 5, 15 );
   RequestQuit( 6 );
@@ -1316,16 +1315,16 @@ TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
   }
 
   EXPECT_EQ( log[0].event.input, input.MouseMotion() );
-  EXPECT_EQ( log[0].event.position, ( Vec2{ 110, 45 } ) );
-  EXPECT_EQ( log[0].event.vector, ( Vec2{ 10, -5 } ) );
+  EXPECT_EQ( log[0].event.position, ( std::array<float, 2>{ 110, 45 } ) );
+  EXPECT_EQ( log[0].event.vector, ( std::array<float, 2>{ 10, -5 } ) );
   EXPECT_EQ( log[0].event.window, 11u );
   EXPECT_EQ( log[0].event.timestamp, 1 );
   EXPECT_EQ( log[1].event.input, input.MouseWheel() );
-  EXPECT_EQ( log[1].event.vector, ( Vec2{ 0, -1 } ) );
+  EXPECT_EQ( log[1].event.vector, ( std::array<float, 2>{ 0, -1 } ) );
   EXPECT_EQ( log[1].event.window, 12u );
   EXPECT_EQ( log[1].event.timestamp, 2 );
   EXPECT_EQ( log[2].event.input, input.WindowResized() );
-  EXPECT_EQ( log[2].event.vector, ( Vec2{ 1280, 720 } ) );
+  EXPECT_EQ( log[2].event.vector, ( std::array<float, 2>{ 1280, 720 } ) );
   EXPECT_EQ( log[2].event.window, 13u );
   EXPECT_EQ( log[3].event.input, input.WindowFocus() );
   EXPECT_EQ( log[3].event.value, 0.0f );
@@ -1342,7 +1341,7 @@ TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
   EXPECT_EQ( log[6].event.timestamp, 7 );
   EXPECT_EQ( log[7].event.input, input.TextInput() );
   EXPECT_EQ( log[7].event.window, 18u );
-  EXPECT_EQ( input.MousePosition(), ( Vec2{ 110, 45 } ) );
+  EXPECT_EQ( input.MousePosition(), ( std::array<float, 2>{ 110, 45 } ) );
 }
 
 TEST_F( InputSystemTest, ActionsCarryTheirEventsWindow ) {
@@ -1401,7 +1400,7 @@ TEST_F( InputSystemTest, BuiltInInputsReachOnlySubscribers ) {
   const EntityID jumper = Spawn( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
-  MoveMouse( Vec2{ 1, 1 } );
+  MoveMouse( std::array<float, 2>{ 1, 1 } );
   TypeText( "a" );
   Press( Key::Space );
   Pump();

@@ -4,7 +4,6 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
 #include <array>
@@ -66,7 +65,7 @@ public:
   [[nodiscard]] bool IsDown( MouseButton button ) const override;
 
   // Returns SDL_GetMouseState()'s position, in the coordinates of the window with mouse focus.
-  [[nodiscard]] Vec2 MousePosition() const override;
+  [[nodiscard]] std::array<float, 2> MousePosition() const override;
 
   // Returns the window SDL_GetMouseFocus() reports, or 0 if there is none or the window manager does not know it.
   [[nodiscard]] WindowID MouseFocusWindow() const override;

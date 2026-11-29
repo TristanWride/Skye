@@ -16,15 +16,15 @@ void RecordingEventHandler::OnKey( WindowID window, input::Key key, bool down, u
   events_.push_back( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = down, .window = window, .timestamp = timestamp } );
 }
 
-void RecordingEventHandler::OnMouseButton( WindowID window, input::MouseButton button, bool down, Vec2 position, uint64_t timestamp ) {
+void RecordingEventHandler::OnMouseButton( WindowID window, input::MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) {
   events_.push_back( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = down, .position = position, .window = window, .timestamp = timestamp } );
 }
 
-void RecordingEventHandler::OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) {
+void RecordingEventHandler::OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) {
   events_.push_back( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void RecordingEventHandler::OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) {
+void RecordingEventHandler::OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) {
   events_.push_back( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
@@ -40,7 +40,7 @@ void RecordingEventHandler::OnWindowCloseRequested( WindowID window, uint64_t ti
   events_.push_back( PlatformInput{ .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = timestamp } );
 }
 
-void RecordingEventHandler::OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) {
+void RecordingEventHandler::OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) {
   events_.push_back( PlatformInput{ .type = PlatformInputType::WindowResized, .vector = size, .window = window, .timestamp = timestamp } );
 }
 

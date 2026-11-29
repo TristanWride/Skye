@@ -251,7 +251,7 @@ bool InputSystem::IsDown( MouseButton button ) const {
   return PollSource( SourceOf( button ) );
 }
 
-Vec2 InputSystem::MousePosition() const {
+std::array<float, 2> InputSystem::MousePosition() const {
   return service_.MousePosition();
 }
 
@@ -490,7 +490,7 @@ std::vector<EntityID> & InputSystem::SubscribersOf( InputLayerID layer, InputID 
   return subscribers[input];
 }
 
-void InputSystem::ProcessSource( size_t source, bool down, Vec2 position, WindowID window, uint64_t timestamp ) {
+void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, uint64_t timestamp ) {
   // A press of a held key is a repeat, and a release of a key that is not held was pressed before we started.
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
@@ -564,22 +564,22 @@ void InputSystem::PlatformHandler::OnKey( WindowID window, Key key, bool down, u
   // Platform data is not trusted to be valid: unknown codes are ignored rather than failing.
   if ( key == Key::Unknown || static_cast<size_t>( key ) >= KEY_COUNT ) return;
 
-  system_.ProcessSource( static_cast<size_t>( key ), down, Vec2{}, window, timestamp );
+  system_.ProcessSource( static_cast<size_t>( key ), down, std::array<float, 2>{}, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseButton( WindowID window, MouseButton button, bool down, Vec2 position, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) {
   system_.BeginPlatformEvent();
   if ( static_cast<size_t>( button ) >= MOUSE_BUTTON_COUNT ) return;
 
   system_.ProcessSource( KEY_COUNT + static_cast<size_t>( button ), down, position, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseMotion, .trigger = Trigger::Occurred, .position = position, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseWheel, .trigger = Trigger::Occurred, .vector = delta, .window = window, .timestamp = timestamp } );
 }
@@ -601,7 +601,7 @@ void InputSystem::PlatformHandler::OnWindowCloseRequested( WindowID window, uint
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowCloseRequested, .trigger = Trigger::Occurred, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowResized, .trigger = Trigger::Occurred, .vector = size, .window = window, .timestamp = timestamp } );
 }

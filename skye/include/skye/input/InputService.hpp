@@ -2,8 +2,8 @@
 
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
-#include "skye/math/Vector.hpp"
 
+#include <array>
 #include <cstdint>
 
 namespace skye::input {
@@ -39,7 +39,7 @@ public:
 
   // Returns the platform's current mouse position, in the coordinates of the window under the mouse (see
   // MouseFocusWindow()).
-  [[nodiscard]] virtual Vec2 MousePosition() const = 0;
+  [[nodiscard]] virtual std::array<float, 2> MousePosition() const = 0;
 
   // Returns the window under the mouse, or 0 if there is none or the service does not know it.
   [[nodiscard]] virtual WindowID MouseFocusWindow() const = 0;

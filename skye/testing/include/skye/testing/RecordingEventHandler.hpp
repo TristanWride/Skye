@@ -3,9 +3,9 @@
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
-#include "skye/math/Vector.hpp"
 #include "skye/testing/PlatformInput.hpp"
 
+#include <array>
 #include <cstdint>
 #include <span>
 #include <string_view>
@@ -32,13 +32,13 @@ public:
   void OnKey( WindowID window, input::Key key, bool down, uint64_t timestamp ) override;
 
   // Records a MouseButton.
-  void OnMouseButton( WindowID window, input::MouseButton button, bool down, Vec2 position, uint64_t timestamp ) override;
+  void OnMouseButton( WindowID window, input::MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) override;
 
   // Records a MouseMotion.
-  void OnMouseMotion( WindowID window, Vec2 position, Vec2 delta, uint64_t timestamp ) override;
+  void OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) override;
 
   // Records a MouseWheel.
-  void OnMouseWheel( WindowID window, Vec2 delta, uint64_t timestamp ) override;
+  void OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) override;
 
   // Records a Text, copying the text.
   void OnText( WindowID window, std::string_view text, uint64_t timestamp ) override;
@@ -50,7 +50,7 @@ public:
   void OnWindowCloseRequested( WindowID window, uint64_t timestamp ) override;
 
   // Records a WindowResized.
-  void OnWindowResized( WindowID window, Vec2 size, uint64_t timestamp ) override;
+  void OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) override;
 
   // Records a WindowFocus.
   void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) override;
