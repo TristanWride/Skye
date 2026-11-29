@@ -4,6 +4,7 @@ add_library(skye STATIC
   src/Config.cpp
   src/Entity.cpp
   src/Event.cpp
+  src/FrameTime.cpp
   src/Ini.cpp
   src/MenuText.cpp
   src/Options.cpp
@@ -28,6 +29,7 @@ if (SKYE_BUILD_TESTING)
   add_library(skye_testing STATIC
     testing/src/FakeOptions.cpp
     testing/src/InputDriver.cpp
+    testing/src/MockClock.cpp
     testing/src/MockGraphicsDevice2D.cpp
     testing/src/MockInputService.cpp
     testing/src/MockStorage.cpp
@@ -42,6 +44,7 @@ endif ()
 # SDL 3 backends for Skye's platform interfaces. The headers do not include SDL, but code that
 # calls SDL itself (initialising it, creating the window) includes and links SDL directly.
 add_library(skye_sdl STATIC
+  sdl/src/SDLClock.cpp
   sdl/src/SDLGPUDevice2D.cpp
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp

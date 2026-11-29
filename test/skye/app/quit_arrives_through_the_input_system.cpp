@@ -83,7 +83,7 @@ public:
     context_.registry.DestroyEntity( entity_ );
   }
 
-  AppResult Iterate() override {
+  AppResult Iterate( const skye::FrameTime & ) override {
     ++frame_;
     if ( frame_ == 1 ) {
       if ( quitFrame_ || quitHandled_ ) return Fail( "Quit arrived before it was pushed" );

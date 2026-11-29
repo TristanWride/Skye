@@ -1,8 +1,10 @@
 #pragma once
 
+#include "skye/Clock.hpp"
 #include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
+#include "skye/FrameTime.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -39,6 +41,7 @@ struct AppContext {
   window::WindowManager & windows;
   gfx::RenderSystem &     render; // Games draw by giving entities its components; Device() has the graphics options.
   ConfigManager &         config; // Every system's config files; games may take handlers for their own.
+  const Clock &           clock;  // For the rare "now" in the middle of a frame; gameplay uses the FrameTime Iterate() receives.
 };
 
 // The names a game's user data, such as its settings, is kept under: on desktops, the folder
@@ -75,20 +78,23 @@ public:
 // Skye owns the main loop and the platform. Platform events are handed to the input system as they arrive, between
 // frames, so input components receive their events before the frame that follows them. Each frame then runs, in
 // order:
-//   1. InputSystem::PollStates(), which delivers each state's Changed.
+//   0. The runner samples the clock once, at the very start, and computes the frame's FrameTime from it.
+//   1. InputSystem::PollStates(), which delivers each state's Changed, stamped with the frame's now.
 //   2. EventSystem::ProcessEvents(), which delivers every queued event, including those queued by input handlers
 //      since the last frame and by the previous Iterate().
-//   3. Iterate().
+//   3. Iterate( frame ).
 //   4. gfx::RenderSystem::Render(), if Iterate() returned Continue, which draws the components as Iterate() left them.
 //      With the SDL runner it waits for each rendered window's vsync, which paces the loop to the display.
-// So Iterate() sees everything the frame's input produced. Events it queues are delivered at the start of the next
+// So Iterate() sees everything the frame's input produced. Time is the game's to use as it likes: it gets the frame's
+// time and builds anything more (a fixed timestep, a time scale) from it. Input events are stamped on the same clock,
+// so an event's timestamp can be compared with FrameTime::now. Events it queues are delivered at the start of the next
 // frame; events still queued when the application quits are dropped.
 class App {
 public:
   virtual ~App() = default;
 
-  // Runs one frame and says whether to go on. Throwing quits with failure.
-  [[nodiscard]] virtual AppResult Iterate() = 0;
+  // Runs one frame, whose time is frame, and says whether to go on. Throwing quits with failure.
+  [[nodiscard]] virtual AppResult Iterate( const FrameTime & frame ) = 0;
 };
 
 // Defined by the game, not by Skye: creates the application, once, after the engine services. The context outlives

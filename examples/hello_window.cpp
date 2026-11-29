@@ -89,7 +89,7 @@ public:
     context_.windows.CloseWindow( window_ );
   }
 
-  skye::AppResult Iterate() override {
+  skye::AppResult Iterate( const skye::FrameTime & ) override {
     return closing_ ? skye::AppResult::Success : skye::AppResult::Continue;
   }
 };

@@ -16,6 +16,7 @@
 #include "skye/input/SavedBindings.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <expected>
@@ -53,7 +54,7 @@ public:
 // PlatformKey passkey enforces:
 //
 //   service.HandleEvent( platformEvent, input.EventHandler( key ) ); // For each platform event, as it arrives.
-//   input.PollStates( key );                                         // Once per frame, after the frame's events.
+//   input.PollStates( key, now );                                    // Once per frame, after the frame's events.
 //
 // PollStates() goes after the events so that the platform's key state is current. Tests drive it through
 // testing::InputDriver.
@@ -71,9 +72,9 @@ public:
 // - States come from polling: MapState() registers its key or button with the service for polling, and each
 //   PollStates() sets each state's value to clamp( defaultValue + the values of all its mapped keys and buttons that
 //   the service reports held, min, max ). A state sends at most one Changed per PollStates(), stamped with the
-//   service's Now(), and only if its value differs from the previous PollStates()'s. So a key pressed and released
-//   between two PollStates() fires its actions but leaves states unchanged. Changed events carry window 0: a state
-//   belongs to no window.
+//   time PollStates() was given (the frame's time on the Clock's time base), and only if its value differs from the
+//   previous PollStates()'s. So a key pressed and released between two PollStates() fires its actions but leaves
+//   states unchanged. Changed events carry window 0: a state belongs to no window.
 // - Built-in inputs, created with the system, fire Occurred for the platform's other events, as they are handled:
 //   MouseMotion() (position and vector, the motion), MouseWheel() (vector: x right, y away from the user),
 //   TextInput() (text, a view valid only during the OnInputEvent() call), Quit(), WindowCloseRequested(),
@@ -209,15 +210,15 @@ private:
   public:
     explicit PlatformHandler( InputSystem & system ) noexcept;
 
-    void OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) override;
-    void OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) override;
-    void OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) override;
-    void OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) override;
-    void OnText( WindowID window, std::string_view text, uint64_t timestamp ) override;
-    void OnQuit( uint64_t timestamp ) override;
-    void OnWindowCloseRequested( WindowID window, uint64_t timestamp ) override;
-    void OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) override;
-    void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) override;
+    void OnKey( WindowID window, Key key, bool down, std::chrono::nanoseconds timestamp ) override;
+    void OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, std::chrono::nanoseconds timestamp ) override;
+    void OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, std::chrono::nanoseconds timestamp ) override;
+    void OnMouseWheel( WindowID window, std::array<float, 2> delta, std::chrono::nanoseconds timestamp ) override;
+    void OnText( WindowID window, std::string_view text, std::chrono::nanoseconds timestamp ) override;
+    void OnQuit( std::chrono::nanoseconds timestamp ) override;
+    void OnWindowCloseRequested( WindowID window, std::chrono::nanoseconds timestamp ) override;
+    void OnWindowResized( WindowID window, std::array<float, 2> size, std::chrono::nanoseconds timestamp ) override;
+    void OnWindowFocus( WindowID window, bool focused, std::chrono::nanoseconds timestamp ) override;
   };
 
   // A call queued during dispatch. Calls about an entity are cancelled if the entity is destroyed before they run.
@@ -477,9 +478,10 @@ public:
   [[nodiscard]] PlatformEventHandler & EventHandler( PlatformKey key ) noexcept;
 
   // Polls every state and delivers a Changed for each whose value changed. The platform layer calls it once per
-  // frame, after the frame's platform events. Fails if called during dispatch. Only the platform layer and tests hold
-  // a PlatformKey.
-  void PollStates( PlatformKey key );
+  // frame, after the frame's platform events. now is the frame's time on the Clock's time base, which the Changed
+  // events carry as their timestamps. Fails if called during dispatch. Only the platform layer and tests hold a
+  // PlatformKey.
+  void PollStates( PlatformKey key, std::chrono::nanoseconds now );
 
   // Registers the key with the service for polling, so IsDown() can be asked about it. Registering twice does nothing.
   // Fails if the key is Unknown or out of range.
@@ -638,7 +640,7 @@ private:
   [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
 
   // Turns a key or button transition into action events, delivering each as it is produced.
-  void ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, uint64_t timestamp );
+  void ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, std::chrono::nanoseconds timestamp );
 
   // Delivers one input event to the layers, then applies deferred calls.
   void Dispatch( const InputEvent & event );

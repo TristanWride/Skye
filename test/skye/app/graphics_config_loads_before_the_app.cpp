@@ -81,7 +81,7 @@ public:
     ReportCleanup( TestStorage().RemoveFile( "config" ) );
   }
 
-  AppResult Iterate() override {
+  AppResult Iterate( const skye::FrameTime & ) override {
     skye::Options & options = device_.GetOptions();
     const auto      vsync   = skye::FindOption( options, SDLGPUDevice2D::VSYNC_KEY );
     if ( !vsync ) return Fail( "There is no vsync option" );

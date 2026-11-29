@@ -12,7 +12,7 @@ namespace {
 // Throws from every frame.
 class ThrowingApp final : public skye::App {
 public:
-  skye::AppResult Iterate() override {
+  skye::AppResult Iterate( const skye::FrameTime & ) override {
     throw std::runtime_error{ "sdl_app_test: Iterate() threw, as the scenario asks" };
   }
 };

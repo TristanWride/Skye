@@ -8,8 +8,8 @@
 #include "skye/window/WindowManager.hpp"
 
 #include <array>
+#include <chrono>
 #include <cstddef>
-#include <cstdint>
 #include <string_view>
 #include <unordered_map>
 
@@ -37,7 +37,6 @@ private:
   std::unordered_map<WindowID, WindowState> windowStates_; // Windows without an entry have the defaults.
   std::array<float, 2>                      mousePosition_{};
   WindowID                                  mouseFocusWindow_{ 0 };
-  uint64_t                                  now_{ 0 };
 
   std::array<bool, input::KEY_COUNT>          keysDown_{};
   std::array<bool, input::MOUSE_BUTTON_COUNT> buttonsDown_{};
@@ -58,37 +57,37 @@ public:
   void HandleEvent( const PlatformInput & event, input::PlatformEventHandler & handler );
 
   // Handles a key press, which holds the key.
-  void Press( input::PlatformEventHandler & handler, input::Key key, uint64_t timestamp = 0, WindowID window = 0 );
+  void Press( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles a key release, which lets go of the key.
-  void Release( input::PlatformEventHandler & handler, input::Key key, uint64_t timestamp = 0, WindowID window = 0 );
+  void Release( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles a mouse button press at the mouse's position, which holds the button.
-  void PressButton( input::PlatformEventHandler & handler, input::MouseButton button, uint64_t timestamp = 0, WindowID window = 0 );
+  void PressButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles a mouse button release at the mouse's position, which lets go of the button.
-  void ReleaseButton( input::PlatformEventHandler & handler, input::MouseButton button, uint64_t timestamp = 0, WindowID window = 0 );
+  void ReleaseButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles mouse motion by delta from the mouse's position, which moves the mouse.
-  void MoveMouse( input::PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 );
+  void MoveMouse( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles wheel scrolling.
-  void Scroll( input::PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp = 0, WindowID window = 0 );
+  void Scroll( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles typed UTF-8 text, whether or not text input is active: tests decide what the user typed.
-  void TypeText( input::PlatformEventHandler & handler, std::string_view text, uint64_t timestamp = 0, WindowID window = 0 );
+  void TypeText( input::PlatformEventHandler & handler, std::string_view text, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles a request to quit.
-  void RequestQuit( input::PlatformEventHandler & handler, uint64_t timestamp = 0 );
+  void RequestQuit( input::PlatformEventHandler & handler, std::chrono::nanoseconds timestamp = {} );
 
   // Handles a request to close the window.
-  void RequestWindowClose( input::PlatformEventHandler & handler, WindowID window, uint64_t timestamp = 0 );
+  void RequestWindowClose( input::PlatformEventHandler & handler, WindowID window, std::chrono::nanoseconds timestamp = {} );
 
   // Handles a window resize to size.
-  void ResizeWindow( input::PlatformEventHandler & handler, std::array<float, 2> size, uint64_t timestamp = 0, WindowID window = 0 );
+  void ResizeWindow( input::PlatformEventHandler & handler, std::array<float, 2> size, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Handles the window gaining or losing focus.
-  void FocusWindow( input::PlatformEventHandler & handler, bool focused, uint64_t timestamp = 0, WindowID window = 0 );
+  void FocusWindow( input::PlatformEventHandler & handler, bool focused, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
 
   // Puts the mouse at position at once, without any motion event, as a warp would.
   void SetMousePosition( std::array<float, 2> position );
@@ -96,17 +95,11 @@ public:
   // Sets the window MouseFocusWindow() returns (0 for none). The ID is not checked.
   void SetMouseFocusWindow( WindowID window ) noexcept;
 
-  // Sets the time Now() returns (0 at first).
-  void SetTime( uint64_t now ) noexcept;
-
   // Returns whether the key was registered with TrackForPolling().
   [[nodiscard]] bool IsTracked( input::Key key ) const;
 
   // Returns whether the button was registered with TrackForPolling().
   [[nodiscard]] bool IsTracked( input::MouseButton button ) const;
-
-  // Returns the time from SetTime().
-  [[nodiscard]] uint64_t Now() const override;
 
   // Registers the key for IsDown(). Fails if the key is Unknown or out of range.
   void TrackForPolling( input::Key key ) override;

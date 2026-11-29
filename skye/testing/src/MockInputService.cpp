@@ -77,48 +77,48 @@ void MockInputService::HandleEvent( const PlatformInput & event, PlatformEventHa
   Deliver( event, handler );
 }
 
-void MockInputService::Press( PlatformEventHandler & handler, Key key, uint64_t timestamp, WindowID window ) {
+void MockInputService::Press( PlatformEventHandler & handler, Key key, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = true, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::Release( PlatformEventHandler & handler, Key key, uint64_t timestamp, WindowID window ) {
+void MockInputService::Release( PlatformEventHandler & handler, Key key, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = key, .down = false, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::PressButton( PlatformEventHandler & handler, MouseButton button, uint64_t timestamp, WindowID window ) {
+void MockInputService::PressButton( PlatformEventHandler & handler, MouseButton button, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = true, .position = mousePosition_, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::ReleaseButton( PlatformEventHandler & handler, MouseButton button, uint64_t timestamp, WindowID window ) {
+void MockInputService::ReleaseButton( PlatformEventHandler & handler, MouseButton button, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseButton, .button = button, .down = false, .position = mousePosition_, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::MoveMouse( PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp, WindowID window ) {
+void MockInputService::MoveMouse( PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp, WindowID window ) {
   const auto position = std::array<float, 2>{ mousePosition_[0] + delta[0], mousePosition_[1] + delta[1] };
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = position, .vector = delta, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::Scroll( PlatformEventHandler & handler, std::array<float, 2> delta, uint64_t timestamp, WindowID window ) {
+void MockInputService::Scroll( PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = delta, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::TypeText( PlatformEventHandler & handler, std::string_view text, uint64_t timestamp, WindowID window ) {
+void MockInputService::TypeText( PlatformEventHandler & handler, std::string_view text, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::Text, .text = std::string{ text }, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::RequestQuit( PlatformEventHandler & handler, uint64_t timestamp ) {
+void MockInputService::RequestQuit( PlatformEventHandler & handler, std::chrono::nanoseconds timestamp ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::Quit, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::RequestWindowClose( PlatformEventHandler & handler, WindowID window, uint64_t timestamp ) {
+void MockInputService::RequestWindowClose( PlatformEventHandler & handler, WindowID window, std::chrono::nanoseconds timestamp ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::ResizeWindow( PlatformEventHandler & handler, std::array<float, 2> size, uint64_t timestamp, WindowID window ) {
+void MockInputService::ResizeWindow( PlatformEventHandler & handler, std::array<float, 2> size, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowResized, .vector = size, .window = window, .timestamp = timestamp }, handler );
 }
 
-void MockInputService::FocusWindow( PlatformEventHandler & handler, bool focused, uint64_t timestamp, WindowID window ) {
+void MockInputService::FocusWindow( PlatformEventHandler & handler, bool focused, std::chrono::nanoseconds timestamp, WindowID window ) {
   HandleEvent( PlatformInput{ .type = PlatformInputType::WindowFocus, .down = focused, .window = window, .timestamp = timestamp }, handler );
 }
 
@@ -130,20 +130,12 @@ void MockInputService::SetMouseFocusWindow( WindowID window ) noexcept {
   mouseFocusWindow_ = window;
 }
 
-void MockInputService::SetTime( uint64_t now ) noexcept {
-  now_ = now;
-}
-
 bool MockInputService::IsTracked( Key key ) const {
   return keysTracked_[IndexOf( key )];
 }
 
 bool MockInputService::IsTracked( MouseButton button ) const {
   return buttonsTracked_[IndexOf( button )];
-}
-
-uint64_t MockInputService::Now() const {
-  return now_;
 }
 
 void MockInputService::TrackForPolling( Key key ) {

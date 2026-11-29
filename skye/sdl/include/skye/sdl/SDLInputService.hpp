@@ -49,9 +49,6 @@ public:
   // report (key repeats, unknown keys and buttons, event types with no callback) invoke nothing.
   void HandleEvent( const SDL_Event & event, PlatformEventHandler & handler );
 
-  // Returns SDL_GetTicksNS().
-  [[nodiscard]] uint64_t Now() const override;
-
   // Allows IsDown() for the key. Fails if the key is Unknown or out of range.
   void TrackForPolling( Key key ) override;
 

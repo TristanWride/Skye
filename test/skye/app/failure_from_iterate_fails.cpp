@@ -11,7 +11,7 @@ namespace {
 // Fails every frame.
 class FailingApp final : public skye::App {
 public:
-  skye::AppResult Iterate() override {
+  skye::AppResult Iterate( const skye::FrameTime & ) override {
     return skye::AppResult::Failure;
   }
 };

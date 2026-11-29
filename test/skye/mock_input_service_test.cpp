@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <string>
@@ -21,6 +22,8 @@
 #include <vector>
 
 namespace {
+
+using namespace std::chrono_literals;
 
 using skye::WindowID;
 using skye::input::CursorMode;
@@ -44,41 +47,41 @@ protected:
 }
 
 TEST_F( MockInputServiceTest, HandleEventInvokesTheCallbackBeforeReturning ) {
-  mock.HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 3, .timestamp = 10 }, handler );
+  mock.HandleEvent( PlatformInput{ .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 3, .timestamp = 10ns }, handler );
   ASSERT_EQ( handler.Events().size(), 1 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 3, .timestamp = 10 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 3, .timestamp = 10ns } ) );
 
-  mock.Release( handler, Key::A, 11 );
+  mock.Release( handler, Key::A, 11ns );
   EXPECT_EQ( handler.Events().size(), 2 );
 }
 
 TEST_F( MockInputServiceTest, DeliversEachEventToItsCallback ) {
-  mock.Press( handler, Key::A, 10, 1 );
-  mock.MoveMouse( handler, std::array<float, 2>{ 3, 4 }, 11, 2 );
-  mock.PressButton( handler, MouseButton::Right, 12, 2 );
-  mock.MoveMouse( handler, std::array<float, 2>{ 1, -1 }, 13 );
-  mock.ReleaseButton( handler, MouseButton::Right, 14 );
-  mock.Release( handler, Key::A, 15 );
-  mock.Scroll( handler, std::array<float, 2>{ 0, 2 }, 16, 3 );
-  mock.TypeText( handler, "hi", 17, 4 );
-  mock.ResizeWindow( handler, std::array<float, 2>{ 800, 600 }, 18, 5 );
-  mock.FocusWindow( handler, true, 19, 6 );
-  mock.RequestQuit( handler, 20 );
-  mock.RequestWindowClose( handler, 7, 21 );
+  mock.Press( handler, Key::A, 10ns, 1 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 3, 4 }, 11ns, 2 );
+  mock.PressButton( handler, MouseButton::Right, 12ns, 2 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 1, -1 }, 13ns );
+  mock.ReleaseButton( handler, MouseButton::Right, 14ns );
+  mock.Release( handler, Key::A, 15ns );
+  mock.Scroll( handler, std::array<float, 2>{ 0, 2 }, 16ns, 3 );
+  mock.TypeText( handler, "hi", 17ns, 4 );
+  mock.ResizeWindow( handler, std::array<float, 2>{ 800, 600 }, 18ns, 5 );
+  mock.FocusWindow( handler, true, 19ns, 6 );
+  mock.RequestQuit( handler, 20ns );
+  mock.RequestWindowClose( handler, 7, 21ns );
 
   const auto expected = std::vector<PlatformInput>{
-    { .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 1, .timestamp = 10 },
-    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 3, 4 }, .vector = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 11 },
-    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = true, .position = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 12 },
-    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 4, 3 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 13 },
-    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = false, .position = std::array<float, 2>{ 4, 3 }, .timestamp = 14 },
-    { .type = PlatformInputType::Key, .key = Key::A, .down = false, .timestamp = 15 },
-    { .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 2 }, .window = 3, .timestamp = 16 },
-    { .type = PlatformInputType::Text, .text = "hi", .window = 4, .timestamp = 17 },
-    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 800, 600 }, .window = 5, .timestamp = 18 },
-    { .type = PlatformInputType::WindowFocus, .down = true, .window = 6, .timestamp = 19 },
-    { .type = PlatformInputType::Quit, .timestamp = 20 },
-    { .type = PlatformInputType::WindowCloseRequested, .window = 7, .timestamp = 21 },
+    { .type = PlatformInputType::Key, .key = Key::A, .down = true, .window = 1, .timestamp = 10ns },
+    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 3, 4 }, .vector = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 11ns },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = true, .position = std::array<float, 2>{ 3, 4 }, .window = 2, .timestamp = 12ns },
+    { .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 4, 3 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 13ns },
+    { .type = PlatformInputType::MouseButton, .button = MouseButton::Right, .down = false, .position = std::array<float, 2>{ 4, 3 }, .timestamp = 14ns },
+    { .type = PlatformInputType::Key, .key = Key::A, .down = false, .timestamp = 15ns },
+    { .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 2 }, .window = 3, .timestamp = 16ns },
+    { .type = PlatformInputType::Text, .text = "hi", .window = 4, .timestamp = 17ns },
+    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 800, 600 }, .window = 5, .timestamp = 18ns },
+    { .type = PlatformInputType::WindowFocus, .down = true, .window = 6, .timestamp = 19ns },
+    { .type = PlatformInputType::Quit, .timestamp = 20ns },
+    { .type = PlatformInputType::WindowCloseRequested, .window = 7, .timestamp = 21ns },
   };
   ASSERT_EQ( handler.Events().size(), expected.size() );
   for ( size_t i = 0; i < expected.size(); ++i )
@@ -105,16 +108,16 @@ public:
     , nested_{ nested }
     , seen_{ seen } {}
 
-  void OnKey( WindowID, Key, bool, uint64_t ) override {}
-  void OnMouseButton( WindowID, MouseButton, bool, std::array<float, 2>, uint64_t ) override {}
-  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, uint64_t ) override {}
-  void OnMouseWheel( WindowID, std::array<float, 2>, uint64_t ) override {}
-  void OnQuit( uint64_t ) override {}
-  void OnWindowCloseRequested( WindowID, uint64_t ) override {}
-  void OnWindowResized( WindowID, std::array<float, 2>, uint64_t ) override {}
-  void OnWindowFocus( WindowID, bool, uint64_t ) override {}
+  void OnKey( WindowID, Key, bool, std::chrono::nanoseconds ) override {}
+  void OnMouseButton( WindowID, MouseButton, bool, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnMouseWheel( WindowID, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnQuit( std::chrono::nanoseconds ) override {}
+  void OnWindowCloseRequested( WindowID, std::chrono::nanoseconds ) override {}
+  void OnWindowResized( WindowID, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnWindowFocus( WindowID, bool, std::chrono::nanoseconds ) override {}
 
-  void OnText( WindowID, std::string_view text, uint64_t ) override {
+  void OnText( WindowID, std::string_view text, std::chrono::nanoseconds ) override {
     for ( int i = 0; i < 64; ++i )
       mock_.TypeText( nested_, "a much longer string that cannot use the small-string buffer" );
     seen_ = text;
@@ -144,15 +147,15 @@ public:
     : mock_{ mock }
     , held_{ held } {}
 
-  void OnKey( WindowID, Key key, bool, uint64_t ) override { held_.push_back( mock_.IsDown( key ) ); }
-  void OnMouseButton( WindowID, MouseButton button, bool, std::array<float, 2>, uint64_t ) override { held_.push_back( mock_.IsDown( button ) ); }
-  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, uint64_t ) override {}
-  void OnMouseWheel( WindowID, std::array<float, 2>, uint64_t ) override {}
-  void OnText( WindowID, std::string_view, uint64_t ) override {}
-  void OnQuit( uint64_t ) override {}
-  void OnWindowCloseRequested( WindowID, uint64_t ) override {}
-  void OnWindowResized( WindowID, std::array<float, 2>, uint64_t ) override {}
-  void OnWindowFocus( WindowID, bool, uint64_t ) override {}
+  void OnKey( WindowID, Key key, bool, std::chrono::nanoseconds ) override { held_.push_back( mock_.IsDown( key ) ); }
+  void OnMouseButton( WindowID, MouseButton button, bool, std::array<float, 2>, std::chrono::nanoseconds ) override { held_.push_back( mock_.IsDown( button ) ); }
+  void OnMouseMotion( WindowID, std::array<float, 2>, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnMouseWheel( WindowID, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnText( WindowID, std::string_view, std::chrono::nanoseconds ) override {}
+  void OnQuit( std::chrono::nanoseconds ) override {}
+  void OnWindowCloseRequested( WindowID, std::chrono::nanoseconds ) override {}
+  void OnWindowResized( WindowID, std::array<float, 2>, std::chrono::nanoseconds ) override {}
+  void OnWindowFocus( WindowID, bool, std::chrono::nanoseconds ) override {}
 };
 
 }
@@ -209,7 +212,7 @@ TEST_F( MockInputServiceTest, MouseFocusWindowIsSettable ) {
   EXPECT_EQ( mock.MouseFocusWindow(), window );
 
   // Motion does not move the focus: only SetMouseFocusWindow() does.
-  mock.MoveMouse( handler, std::array<float, 2>{ 1, 1 }, 0, 99 );
+  mock.MoveMouse( handler, std::array<float, 2>{ 1, 1 }, 0ns, 99 );
   EXPECT_EQ( mock.MouseFocusWindow(), window );
   mock.SetMouseFocusWindow( 0 );
   EXPECT_EQ( mock.MouseFocusWindow(), 0u );
@@ -302,10 +305,4 @@ TEST_F( MockInputServiceTest, TrackingInvalidCodesFails ) {
   EXPECT_THROW( mock.TrackForPolling( Key::Unknown ), Failure );
   EXPECT_THROW( mock.TrackForPolling( Key::Count ), Failure );
   EXPECT_THROW( mock.TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
-}
-
-TEST_F( MockInputServiceTest, NowReturnsTheSetTime ) {
-  EXPECT_EQ( mock.Now(), 0 );
-  mock.SetTime( 500 );
-  EXPECT_EQ( mock.Now(), 500 );
 }

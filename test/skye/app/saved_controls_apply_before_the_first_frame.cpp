@@ -94,7 +94,7 @@ public:
     return input_.ActionBindings( fire_ ).empty() && std::ranges::equal( input_.ActionBindings( jump_ ), std::vector<ActionBinding>{ { Key::W, Trigger::Pressed } } ) && std::ranges::equal( input_.StateBindings( move_ ), std::vector<StateBinding>{ { Key::A, 1.0f }, { Key::D, -1.0f } } );
   }
 
-  AppResult Iterate() override {
+  AppResult Iterate( const skye::FrameTime & ) override {
     if ( !HasSavedBindings() ) return Fail( "The saved bindings were not in place on the first frame" );
 
     input_.ResetBindings( move_ );

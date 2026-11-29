@@ -4,7 +4,6 @@
 #include "skye/input/InputCodes.hpp"
 
 #include <array>
-#include <cstdint>
 
 namespace skye::input {
 
@@ -20,9 +19,6 @@ namespace skye::input {
 class InputService {
 public:
   virtual ~InputService() = default;
-
-  // Returns the current time, in the units of event timestamps.
-  [[nodiscard]] virtual uint64_t Now() const = 0;
 
   // Registers the key for IsDown(). Registering twice does nothing. Fails if the key is Unknown or out of range.
   virtual void TrackForPolling( Key key ) = 0;

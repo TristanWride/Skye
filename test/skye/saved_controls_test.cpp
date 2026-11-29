@@ -14,6 +14,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -179,7 +180,7 @@ TEST_F( SavedControlsTest, SavedBindingsReplaceTheDefaultsWhenInputsAreCreated )
   service.Press( InputDriver::EventHandler( *input ), Key::F );
   service.Press( InputDriver::EventHandler( *input ), Key::E );
   service.Press( InputDriver::EventHandler( *input ), Key::Right );
-  InputDriver::PollStates( *input );
+  InputDriver::PollStates( *input, std::chrono::nanoseconds::zero() );
   EXPECT_EQ( log, ( std::vector<InputID>{ inputs.fire, inputs.move } ) );
   EXPECT_EQ( input->State( inputs.move ), 1.0f );
   EXPECT_EQ( storage.WriteCount(), 0 );

@@ -21,6 +21,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -29,6 +30,8 @@
 #include <vector>
 
 namespace {
+
+using namespace std::chrono_literals;
 
 using skye::WindowID;
 using skye::input::CursorMode;
@@ -193,8 +196,8 @@ TEST_F( SDLInputServiceTest, TranslatesKeyPressesAndReleases ) {
   Handle( KeyEvent( SDL_SCANCODE_W, false, 2000 ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = true, .timestamp = 1000 } ) );
-  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = false, .timestamp = 2000 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = true, .timestamp = 1000ns } ) );
+  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::Key, .key = Key::W, .down = false, .timestamp = 2000ns } ) );
 }
 
 TEST_F( SDLInputServiceTest, MapsScancodesToKeys ) {
@@ -248,11 +251,11 @@ TEST_F( SDLInputServiceTest, TranslatesMouseButtons ) {
   Handle( ButtonEvent( 9, true ) ); // Skye has no code for it: dropped.
 
   ASSERT_EQ( handler.Events().size(), 5 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = std::array<float, 2>{ 5, 6 }, .timestamp = 10 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::Left, .down = true, .position = std::array<float, 2>{ 5, 6 }, .timestamp = 10ns } ) );
   EXPECT_EQ( handler.Events()[1].button, MouseButton::Right );
   EXPECT_EQ( handler.Events()[2].button, MouseButton::Middle );
   EXPECT_EQ( handler.Events()[3].button, MouseButton::X1 );
-  EXPECT_EQ( handler.Events()[4], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::X2, .down = false, .position = std::array<float, 2>{ 7, 8 }, .timestamp = 1 } ) );
+  EXPECT_EQ( handler.Events()[4], ( PlatformInput{ .type = PlatformInputType::MouseButton, .button = MouseButton::X2, .down = false, .position = std::array<float, 2>{ 7, 8 }, .timestamp = 1ns } ) );
 }
 
 TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
@@ -260,8 +263,8 @@ TEST_F( SDLInputServiceTest, TranslatesMotionWithoutAccumulating ) {
   Handle( MotionEvent( std::array<float, 2>{ 11, 9 }, std::array<float, 2>{ 1, -1 }, 6 ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 10, 10 }, .vector = std::array<float, 2>{ 2, 3 }, .timestamp = 5 } ) );
-  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 11, 9 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 6 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 10, 10 }, .vector = std::array<float, 2>{ 2, 3 }, .timestamp = 5ns } ) );
+  EXPECT_EQ( handler.Events()[1], ( PlatformInput{ .type = PlatformInputType::MouseMotion, .position = std::array<float, 2>{ 11, 9 }, .vector = std::array<float, 2>{ 1, -1 }, .timestamp = 6ns } ) );
 }
 
 TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
@@ -269,7 +272,7 @@ TEST_F( SDLInputServiceTest, UndoesFlippedWheels ) {
   Handle( WheelEvent( std::array<float, 2>{ 1, 2 }, SDL_MOUSEWHEEL_FLIPPED ) );
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 1 }, .timestamp = 7 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::MouseWheel, .vector = std::array<float, 2>{ 0, 1 }, .timestamp = 7ns } ) );
   EXPECT_EQ( handler.Events()[1].vector, ( std::array<float, 2>{ -1, -2 } ) );
 }
 
@@ -279,7 +282,7 @@ TEST_F( SDLInputServiceTest, TranslatesTextOneEventAtATime ) {
   Handle( TextEvent( nullptr ) ); // No text: dropped.
 
   ASSERT_EQ( handler.Events().size(), 2 );
-  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Text, .text = "ab", .timestamp = 3 } ) );
+  EXPECT_EQ( handler.Events()[0], ( PlatformInput{ .type = PlatformInputType::Text, .text = "ab", .timestamp = 3ns } ) );
   EXPECT_EQ( handler.Events()[1].text, "\xC3\xA9" );
 }
 
@@ -293,11 +296,11 @@ TEST_F( SDLInputServiceTest, TranslatesQuitAndWindowEvents ) {
   Handle( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED, 0, 0, 15 ), sdlID ) );
 
   const auto expected = std::vector<PlatformInput>{
-    { .type = PlatformInputType::Quit, .timestamp = 11 },
-    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 1280, 720 }, .window = window, .timestamp = 12 },
-    { .type = PlatformInputType::WindowFocus, .down = false, .window = window, .timestamp = 13 },
-    { .type = PlatformInputType::WindowFocus, .down = true, .window = window, .timestamp = 14 },
-    { .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = 15 },
+    { .type = PlatformInputType::Quit, .timestamp = 11ns },
+    { .type = PlatformInputType::WindowResized, .vector = std::array<float, 2>{ 1280, 720 }, .window = window, .timestamp = 12ns },
+    { .type = PlatformInputType::WindowFocus, .down = false, .window = window, .timestamp = 13ns },
+    { .type = PlatformInputType::WindowFocus, .down = true, .window = window, .timestamp = 14ns },
+    { .type = PlatformInputType::WindowCloseRequested, .window = window, .timestamp = 15ns },
   };
   ASSERT_EQ( handler.Events().size(), expected.size() );
   for ( size_t i = 0; i < expected.size(); ++i )
@@ -480,7 +483,7 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
   service->HandleEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ), skye::testing::InputDriver::EventHandler( input ) );
   service->HandleEvent( InWindow( WindowEvent( SDL_EVENT_WINDOW_CLOSE_REQUESTED ), SDLIDOf( window ) ), skye::testing::InputDriver::EventHandler( input ) );
   service->HandleEvent( PlainEvent( SDL_EVENT_QUIT ), skye::testing::InputDriver::EventHandler( input ) );
-  skye::testing::InputDriver::PollStates( input );
+  skye::testing::InputDriver::PollStates( input, std::chrono::nanoseconds::zero() );
 
   ASSERT_EQ( log.size(), 3 );
   EXPECT_EQ( log[0].input, jump );
@@ -503,11 +506,4 @@ TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
   service->TrackForPolling( Key::W );
   EXPECT_FAILURE( service->IsDown( Key::S ) );
   EXPECT_FALSE( service->IsDown( Key::W ) );
-}
-
-TEST_F( SDLInputServiceTest, NowIsSDLTime ) {
-  const uint64_t before = SDL_GetTicksNS();
-  const uint64_t now    = service->Now();
-  EXPECT_GE( now, before );
-  EXPECT_LE( now, SDL_GetTicksNS() );
 }

@@ -5,10 +5,21 @@
 
 #include <SDL3/SDL.h>
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 
 namespace skye::input {
+
+namespace {
+
+// Returns an SDL event timestamp as a duration. SDL stamps events in nanoseconds, populated using SDL_GetTicksNS() (see
+// SDL_events.h), which is what SDLClock reads, so the value is on the Clock's time base as it is.
+[[nodiscard]] std::chrono::nanoseconds ToTime( uint64_t sdlTimestamp ) noexcept {
+  return std::chrono::nanoseconds{ static_cast<int64_t>( sdlTimestamp ) };
+}
+
+}
 
 SDLInputService::SDLInputService( window::SDLWindowManager & windows )
   : windows_{ windows } {}
@@ -22,7 +33,7 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
 
       const Key key = KeyFromSDLScancode( event.key.scancode );
       if ( key != Key::Unknown )
-        handler.OnKey( ToWindowID( event.key.windowID ), key, event.type == SDL_EVENT_KEY_DOWN, event.key.timestamp );
+        handler.OnKey( ToWindowID( event.key.windowID ), key, event.type == SDL_EVENT_KEY_DOWN, ToTime( event.key.timestamp ) );
       break;
     }
 
@@ -30,51 +41,47 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
     case SDL_EVENT_MOUSE_BUTTON_UP: {
       const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
       if ( button )
-        handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, std::array<float, 2>{ event.button.x, event.button.y }, event.button.timestamp );
+        handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, std::array<float, 2>{ event.button.x, event.button.y }, ToTime( event.button.timestamp ) );
       break;
     }
 
     case SDL_EVENT_MOUSE_MOTION:
-      handler.OnMouseMotion( ToWindowID( event.motion.windowID ), std::array<float, 2>{ event.motion.x, event.motion.y }, std::array<float, 2>{ event.motion.xrel, event.motion.yrel }, event.motion.timestamp );
+      handler.OnMouseMotion( ToWindowID( event.motion.windowID ), std::array<float, 2>{ event.motion.x, event.motion.y }, std::array<float, 2>{ event.motion.xrel, event.motion.yrel }, ToTime( event.motion.timestamp ) );
       break;
 
     case SDL_EVENT_MOUSE_WHEEL: {
       // Flipped wheels report reversed values; undo that so scrolling means the same everywhere.
       const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
-      handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), std::array<float, 2>{ sign * event.wheel.x, sign * event.wheel.y }, event.wheel.timestamp );
+      handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), std::array<float, 2>{ sign * event.wheel.x, sign * event.wheel.y }, ToTime( event.wheel.timestamp ) );
       break;
     }
 
     case SDL_EVENT_TEXT_INPUT:
       // The event outlives this call and SDL keeps its text at least as long, so the view is valid for the whole callback.
       if ( event.text.text != nullptr )
-        handler.OnText( ToWindowID( event.text.windowID ), event.text.text, event.text.timestamp );
+        handler.OnText( ToWindowID( event.text.windowID ), event.text.text, ToTime( event.text.timestamp ) );
       break;
 
     case SDL_EVENT_QUIT:
-      handler.OnQuit( event.quit.timestamp );
+      handler.OnQuit( ToTime( event.quit.timestamp ) );
       break;
 
     case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-      handler.OnWindowCloseRequested( ToWindowID( event.window.windowID ), event.window.timestamp );
+      handler.OnWindowCloseRequested( ToWindowID( event.window.windowID ), ToTime( event.window.timestamp ) );
       break;
 
     case SDL_EVENT_WINDOW_RESIZED:
-      handler.OnWindowResized( ToWindowID( event.window.windowID ), std::array<float, 2>{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, event.window.timestamp );
+      handler.OnWindowResized( ToWindowID( event.window.windowID ), std::array<float, 2>{ static_cast<float>( event.window.data1 ), static_cast<float>( event.window.data2 ) }, ToTime( event.window.timestamp ) );
       break;
 
     case SDL_EVENT_WINDOW_FOCUS_GAINED:
     case SDL_EVENT_WINDOW_FOCUS_LOST:
-      handler.OnWindowFocus( ToWindowID( event.window.windowID ), event.type == SDL_EVENT_WINDOW_FOCUS_GAINED, event.window.timestamp );
+      handler.OnWindowFocus( ToWindowID( event.window.windowID ), event.type == SDL_EVENT_WINDOW_FOCUS_GAINED, ToTime( event.window.timestamp ) );
       break;
 
     default:
       break;
   }
-}
-
-uint64_t SDLInputService::Now() const {
-  return SDL_GetTicksNS();
 }
 
 void SDLInputService::TrackForPolling( Key key ) {

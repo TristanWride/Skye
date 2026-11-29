@@ -2,10 +2,12 @@
 #include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
+#include "skye/FrameTime.hpp"
 #include "skye/Util.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
+#include "skye/sdl/SDLClock.hpp"
 #include "skye/sdl/SDLGPUDevice2D.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLStorage.hpp"
@@ -31,6 +33,8 @@ class SDLAppRunner {
 private:
   // In construction order: each service borrows those above it. They are destroyed in reverse, so the app goes first
   // and the services it used outlive it.
+  SDLClock                 clock_;
+  FrameTimer               frameTimer_;
   SDLStorage               storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
   EntityRegistry           registry_;
   EventSystem              events_;
@@ -40,7 +44,7 @@ private:
   input::InputSystem       input_{ registry_, service_, config_ };
   gfx::SDLGPUDevice2D      device_{ windows_, config_ }; // Reads its saved options itself.
   gfx::RenderSystem        render_{ registry_, device_ };
-  AppContext               context_{ registry_, events_, input_, windows_, render_, config_ };
+  AppContext               context_{ registry_, events_, input_, windows_, render_, config_, clock_ };
   std::unique_ptr<App>     app_;
 
 public:
@@ -54,7 +58,7 @@ public:
   // Hands one SDL event to the input system, which delivers its input events before returning.
   void HandleEvent( const SDL_Event & event );
 
-  // Runs one frame: polls the states, delivers the queued events, runs the app's Iterate(), then renders if the app
+  // Runs one frame: samples the clock for the frame's time, polls the states, delivers the queued events, runs the app's Iterate(), then renders if the app
   // goes on.
   [[nodiscard]] AppResult Iterate();
 
@@ -76,12 +80,15 @@ void SDLAppRunner::HandleEvent( const SDL_Event & event ) {
 }
 
 AppResult SDLAppRunner::Iterate() {
+  // The clock is sampled once, here, so that the whole frame shares one "now".
+  const FrameTime frame = frameTimer_.Tick( clock_.Now() );
+
   // SDL pumps the frame's events and hands each to SDL_AppEvent() before this runs, so SDL's key state is current for
   // PollStates(). The queued events go out next, so Iterate() sees everything the frame's input produced; events it
   // queues itself are delivered at the start of the next frame.
-  input_.PollStates( input::PlatformKey{} );
+  input_.PollStates( input::PlatformKey{}, frame.now );
   events_.ProcessEvents();
-  const AppResult result = app_->Iterate();
+  const AppResult result = app_->Iterate( frame );
   LogConfigMessages();
   if ( result == AppResult::Continue ) render_.Render();
   return result;

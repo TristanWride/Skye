@@ -371,15 +371,14 @@ PlatformEventHandler & InputSystem::EventHandler( PlatformKey ) noexcept {
   return handler_;
 }
 
-void InputSystem::PollStates( PlatformKey ) {
+void InputSystem::PollStates( PlatformKey, std::chrono::nanoseconds now ) {
   CheckNotDispatching( "PollStates" );
   ApplyDeferred();
 
   // Each state's Changed goes out as soon as the state is polled. Handlers may call NewState(), which appends to
   // states_ at once, so the loop goes by index up to the count at the start: a state created during the loop is first
   // polled at the next PollStates(). Each state is polled once, so it sends at most one Changed.
-  const uint64_t now        = service_.Now();
-  const size_t   stateCount = states_.size();
+  const size_t stateCount = states_.size();
   for ( size_t i = 0; i < stateCount; ++i ) {
     const InputID state  = states_[i];
     const float   before = inputs_[state].value;
@@ -825,7 +824,7 @@ std::vector<EntityID> & InputSystem::SubscribersOf( InputLayerID layer, InputID 
   return subscribers[input];
 }
 
-void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, uint64_t timestamp ) {
+void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, std::chrono::nanoseconds timestamp ) {
   // A press of a held key is a repeat, and a release of a key that is not held was pressed before we started.
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
@@ -896,7 +895,7 @@ void InputSystem::Dispatch( const InputEvent & event ) {
 InputSystem::PlatformHandler::PlatformHandler( InputSystem & system ) noexcept
   : system_{ system } {}
 
-void InputSystem::PlatformHandler::OnKey( WindowID window, Key key, bool down, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnKey( WindowID window, Key key, bool down, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
 
   // Platform data is not trusted to be valid: unknown codes are ignored rather than failing.
@@ -905,46 +904,46 @@ void InputSystem::PlatformHandler::OnKey( WindowID window, Key key, bool down, u
   system_.ProcessSource( static_cast<size_t>( key ), down, std::array<float, 2>{}, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseButton( WindowID window, MouseButton button, bool down, std::array<float, 2> position, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   if ( static_cast<size_t>( button ) >= MOUSE_BUTTON_COUNT ) return;
 
   system_.ProcessSource( KEY_COUNT + static_cast<size_t>( button ), down, position, window, timestamp );
 }
 
-void InputSystem::PlatformHandler::OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseMotion( WindowID window, std::array<float, 2> position, std::array<float, 2> delta, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseMotion, .trigger = Trigger::Occurred, .position = position, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnMouseWheel( WindowID window, std::array<float, 2> delta, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnMouseWheel( WindowID window, std::array<float, 2> delta, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.mouseWheel, .trigger = Trigger::Occurred, .vector = delta, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnText( WindowID window, std::string_view text, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnText( WindowID window, std::string_view text, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
 
   // The view goes out uncopied: it is valid for this whole call, and the dispatch happens inside it.
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.textInput, .trigger = Trigger::Occurred, .text = text, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnQuit( uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnQuit( std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.quit, .trigger = Trigger::Occurred, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowCloseRequested( WindowID window, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnWindowCloseRequested( WindowID window, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowCloseRequested, .trigger = Trigger::Occurred, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowResized( WindowID window, std::array<float, 2> size, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnWindowResized( WindowID window, std::array<float, 2> size, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowResized, .trigger = Trigger::Occurred, .vector = size, .window = window, .timestamp = timestamp } );
 }
 
-void InputSystem::PlatformHandler::OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) {
+void InputSystem::PlatformHandler::OnWindowFocus( WindowID window, bool focused, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
   system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? 1.0f : 0.0f, .window = window, .timestamp = timestamp } );
 }

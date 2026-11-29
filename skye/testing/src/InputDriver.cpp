@@ -8,8 +8,12 @@ input::PlatformEventHandler & InputDriver::EventHandler( input::InputSystem & in
   return input.EventHandler( input::PlatformKey{} );
 }
 
-void InputDriver::PollStates( input::InputSystem & input ) {
-  input.PollStates( input::PlatformKey{} );
+void InputDriver::PollStates( input::InputSystem & input, std::chrono::nanoseconds now ) {
+  input.PollStates( input::PlatformKey{}, now );
+}
+
+void InputDriver::PollStates( input::InputSystem & input, const Clock & clock ) {
+  PollStates( input, clock.Now() );
 }
 
 }
