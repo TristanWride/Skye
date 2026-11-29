@@ -1,3 +1,4 @@
+#include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
 #include "skye/Util.hpp"
@@ -9,6 +10,7 @@
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/testing/InputDriver.hpp"
+#include "skye/testing/MockStorage.hpp"
 #include "skye/testing/PlatformInput.hpp"
 #include "skye/testing/RecordingEventHandler.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -460,8 +462,10 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
   // here.
   const WindowID window   = windows->OpenWindow( WindowDesc{} );
   auto           registry = skye::EntityRegistry{};
-  auto           input    = skye::input::InputSystem{ registry, *service };
-  const auto     jump     = input.NewAction();
+  auto           storage  = skye::testing::MockStorage{};
+  auto           config   = skye::ConfigManager{ storage };
+  auto           input    = skye::input::InputSystem{ registry, *service, config };
+  const auto     jump     = input.NewAction( "test.jump", "Test.Jump" );
   auto           log      = std::vector<skye::input::InputEvent>{};
   input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
   input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { jump, input.Quit(), input.WindowCloseRequested() } );

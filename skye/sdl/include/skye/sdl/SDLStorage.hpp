@@ -7,6 +7,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace skye {
 
@@ -38,11 +39,18 @@ public:
   // Returns the file's contents, or nothing if it does not exist or the storage or file cannot be read.
   [[nodiscard]] std::optional<std::string> ReadFile( std::string_view path ) override;
 
-  // Writes the file, creating the storage's folder if needed. Returns SDL's error if it could not.
+  // Writes the file, creating the storage's folder if needed, but not missing directories inside it. Returns SDL's
+  // error if it could not.
   [[nodiscard]] std::expected<void, std::string> WriteFile( std::string_view path, std::string_view contents ) override;
 
   // Removes the file, succeeding if it does not exist. Returns SDL's error if it could not.
   [[nodiscard]] std::expected<void, std::string> RemoveFile( std::string_view path ) override;
+
+  // Creates the directory, succeeding if it exists. Returns SDL's error if it could not.
+  [[nodiscard]] std::expected<void, std::string> MakeDirectory( std::string_view path ) override;
+
+  // Returns every file under the directory, at any depth, or nothing if it does not exist or cannot be read.
+  [[nodiscard]] std::vector<std::string> ListFiles( std::string_view directory ) override;
 };
 
 }

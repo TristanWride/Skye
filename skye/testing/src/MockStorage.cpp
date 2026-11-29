@@ -4,6 +4,16 @@
 
 #include <format>
 
+namespace {
+
+// Returns the directory holding the path, or "" for the storage's root.
+[[nodiscard]] std::string_view ParentOf( std::string_view path ) noexcept {
+  const size_t slash = path.rfind( '/' );
+  return slash == std::string_view::npos ? std::string_view{} : path.substr( 0, slash );
+}
+
+}
+
 namespace skye::testing {
 
 std::optional<std::string> MockStorage::ReadFile( std::string_view path ) {
@@ -15,6 +25,7 @@ std::optional<std::string> MockStorage::ReadFile( std::string_view path ) {
 
 std::expected<void, std::string> MockStorage::WriteFile( std::string_view path, std::string_view contents ) {
   if ( failWrites_ ) return std::unexpected{ std::format( "Writing {} was made to fail.", path ) };
+  if ( !HasDirectory( ParentOf( path ) ) ) return std::unexpected{ std::format( "Cannot write {}: its directory does not exist.", path ) };
 
   PutFile( path, contents );
   ++writeCount_;
@@ -29,8 +40,38 @@ std::expected<void, std::string> MockStorage::RemoveFile( std::string_view path 
   return {};
 }
 
+std::expected<void, std::string> MockStorage::MakeDirectory( std::string_view path ) {
+  if ( failWrites_ ) return std::unexpected{ std::format( "Creating the directory {} was made to fail.", path ) };
+  if ( path.empty() || files_.contains( path ) ) return std::unexpected{ std::format( "Cannot create the directory '{}'.", path ) };
+  if ( !HasDirectory( ParentOf( path ) ) ) return std::unexpected{ std::format( "Cannot create the directory {}: its parent does not exist.", path ) };
+
+  directories_.emplace( path );
+  return {};
+}
+
+std::vector<std::string> MockStorage::ListFiles( std::string_view directory ) {
+  auto files = std::vector<std::string>{};
+  if ( !HasDirectory( directory ) ) return files;
+
+  const auto prefix = std::string{ directory } + "/";
+  for ( const auto & [path, contents] : files_ )
+    if ( directory.empty() || path.starts_with( prefix ) )
+      files.push_back( path );
+  return files;
+}
+
 void MockStorage::PutFile( std::string_view path, std::string_view contents ) {
+  for ( std::string_view parent = ParentOf( path ); !parent.empty(); parent = ParentOf( parent ) )
+    directories_.emplace( parent );
   files_.insert_or_assign( std::string{ path }, std::string{ contents } );
+}
+
+bool MockStorage::HasDirectory( std::string_view path ) const {
+  return path.empty() || directories_.contains( path );
+}
+
+size_t MockStorage::DirectoryCount() const noexcept {
+  return directories_.size();
 }
 
 bool MockStorage::HasFile( std::string_view path ) const {

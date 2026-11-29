@@ -7,6 +7,7 @@
 #include <memory>
 #include <tuple>
 #include <utility>
+#include <vector>
 
 namespace skye {
 
@@ -34,6 +35,27 @@ using StorageHandle = std::unique_ptr<SDL_Storage, StorageCloser>;
     SDL_Delay( 1 );
   }
   return storage;
+}
+
+// Adds every file under the directory, at any depth, to files.
+void CollectFiles( SDL_Storage * storage, const std::string & directory, std::vector<std::string> & files ) {
+  auto       names   = std::vector<std::string>{};
+  const auto collect = []( void * userdata, const char *, const char * name ) {
+    static_cast<std::vector<std::string> *>( userdata )->emplace_back( name );
+    return SDL_ENUM_CONTINUE;
+  };
+  if ( !SDL_EnumerateStorageDirectory( storage, directory.c_str(), collect, &names ) ) return;
+
+  for ( const std::string & name : names ) {
+    const std::string path = directory + "/" + name;
+    auto              info = SDL_PathInfo{};
+    if ( !SDL_GetStoragePathInfo( storage, path.c_str(), &info ) ) continue;
+
+    if ( info.type == SDL_PATHTYPE_FILE )
+      files.push_back( path );
+    else if ( info.type == SDL_PATHTYPE_DIRECTORY )
+      CollectFiles( storage, path, files );
+  }
 }
 
 }
@@ -85,6 +107,30 @@ std::expected<void, std::string> SDLStorage::RemoveFile( std::string_view path )
   if ( !SDL_CloseStorage( storage->release() ) )
     return std::unexpected{ std::format( "Could not commit removing {}: {}", path, SDL_GetError() ) };
   return {};
+}
+
+std::expected<void, std::string> SDLStorage::MakeDirectory( std::string_view path ) {
+  auto storage = Open( organisation_, application_ );
+  if ( !storage ) return std::unexpected{ std::move( storage.error() ) };
+
+  // An existing directory is success; SDL's own answer for one differs between backends.
+  const auto pathString = std::string{ path };
+  auto       info       = SDL_PathInfo{};
+  if ( SDL_GetStoragePathInfo( storage->get(), pathString.c_str(), &info ) && info.type == SDL_PATHTYPE_DIRECTORY ) return {};
+
+  if ( !SDL_CreateStorageDirectory( storage->get(), pathString.c_str() ) )
+    return std::unexpected{ std::format( "Could not create the directory {}: {}", path, SDL_GetError() ) };
+
+  if ( !SDL_CloseStorage( storage->release() ) )
+    return std::unexpected{ std::format( "Could not commit creating the directory {}: {}", path, SDL_GetError() ) };
+  return {};
+}
+
+std::vector<std::string> SDLStorage::ListFiles( std::string_view directory ) {
+  auto       files   = std::vector<std::string>{};
+  const auto storage = Open( organisation_, application_ );
+  if ( storage ) CollectFiles( storage->get(), std::string{ directory }, files );
+  return files;
 }
 
 }

@@ -3,10 +3,12 @@
 #include <SDL3/SDL.h>
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <vector>
 
 namespace {
 
@@ -43,9 +45,9 @@ protected:
     std::ignore                    = SDL_RemovePath( organisation.c_str() );
   }
 
-  // Removes every file the tests write.
+  // Removes every file and directory the tests write, innermost first. SDL removes empty directories like files.
   void RemoveTestFiles() {
-    for ( const std::string_view file : { "test.ini", "empty.ini" } )
+    for ( const std::string_view file : { "test.ini", "empty.ini", "dir/sub/c.ini", "dir/b.ini", "dir/sub", "dir" } )
       EXPECT_TRUE( storage.RemoveFile( file ) ) << file;
   }
 };
@@ -77,6 +79,21 @@ TEST_F( SDLStorageTest, ReadsAnEmptyFile ) {
 TEST_F( SDLStorageTest, RemovingAMissingFileSucceeds ) {
   EXPECT_TRUE( storage.RemoveFile( "test.ini" ) );
   EXPECT_TRUE( storage.RemoveFile( "test.ini" ) );
+}
+
+TEST_F( SDLStorageTest, MakesDirectoriesAndListsTheirFiles ) {
+  ASSERT_TRUE( storage.MakeDirectory( "dir" ) );
+  EXPECT_TRUE( storage.MakeDirectory( "dir" ) ); // Already there: still a success.
+  ASSERT_TRUE( storage.MakeDirectory( "dir/sub" ) );
+  ASSERT_TRUE( storage.WriteFile( "dir/b.ini", "b = 1\n" ) );
+  ASSERT_TRUE( storage.WriteFile( "dir/sub/c.ini", "c = 1\n" ) );
+  ASSERT_TRUE( storage.WriteFile( "test.ini", "" ) ); // Not under dir.
+  EXPECT_EQ( storage.ReadFile( "dir/sub/c.ini" ), "c = 1\n" );
+
+  std::vector<std::string> files = storage.ListFiles( "dir" );
+  std::ranges::sort( files );
+  EXPECT_EQ( files, ( std::vector<std::string>{ "dir/b.ini", "dir/sub/c.ini" } ) );
+  EXPECT_TRUE( storage.ListFiles( "missing" ).empty() );
 }
 
 TEST_F( SDLStorageTest, KeepsFilesBetweenStorageObjects ) {

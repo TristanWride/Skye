@@ -1,4 +1,5 @@
 #include "skye/App.hpp"
+#include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
 #include "skye/OptionsStore.hpp"
@@ -35,13 +36,14 @@ private:
   SDLStorage               storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
   EntityRegistry           registry_;
   EventSystem              events_;
+  ConfigManager            config_{ storage_ };
   window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
   input::SDLInputService   service_{ windows_ };
-  input::InputSystem       input_{ registry_, service_ };
+  input::InputSystem       input_{ registry_, service_, config_ };
   gfx::SDLGPURenderer2D    renderer_{ windows_ };
   gfx::RenderSystem        render_{ registry_, renderer_, windows_ };
   OptionsStore             graphicsSettings_{ gfx::MakeGraphicsSettings( storage_, renderer_ ) };
-  AppContext               context_{ registry_, events_, input_, windows_, render_, AppSettings{ graphicsSettings_ } };
+  AppContext               context_{ registry_, events_, input_, windows_, render_, config_, AppSettings{ graphicsSettings_ } };
   std::unique_ptr<App>     app_;
 
 public:
@@ -58,6 +60,11 @@ public:
   // Runs one frame: polls the states, delivers the queued events, runs the app's Iterate(), then renders if the app
   // goes on.
   [[nodiscard]] AppResult Iterate();
+
+private:
+  // Logs what the input system skipped of the saved controls since the last call. It reads them when created and
+  // applies them as the app creates its inputs, which may happen at any time.
+  void LogConfigMessages();
 };
 
 SDLAppRunner::SDLAppRunner( std::span<char * const> args ) {
@@ -66,6 +73,7 @@ SDLAppRunner::SDLAppRunner( std::span<char * const> args ) {
     SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
 
   app_ = CreateApp( context_, args );
+  LogConfigMessages();
   if ( app_ == nullptr ) util::Fail( "CreateApp() returned no app" );
 }
 
@@ -80,8 +88,14 @@ AppResult SDLAppRunner::Iterate() {
   input_.PollStates( input::PlatformKey{} );
   events_.ProcessEvents();
   const AppResult result = app_->Iterate();
+  LogConfigMessages();
   if ( result == AppResult::Continue ) render_.Render();
   return result;
+}
+
+void SDLAppRunner::LogConfigMessages() {
+  for ( const std::string & message : input_.TakeConfigMessages() )
+    SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
 }
 
 }

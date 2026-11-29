@@ -1,6 +1,7 @@
 add_library(skye STATIC
   src/App.cpp
   src/Component.cpp
+  src/Config.cpp
   src/Entity.cpp
   src/Event.cpp
   src/Ini.cpp
@@ -13,7 +14,9 @@ add_library(skye STATIC
   src/gfx/GraphicsSettings.cpp
   src/gfx/RenderSystem.cpp
   src/gfx/Renderer2D.cpp
+  src/input/ControlNames.cpp
   src/input/InputSystem.cpp
+  src/input/SavedBindings.cpp
   src/window/WindowManager.cpp
 )
 add_library(skye::skye ALIAS skye)

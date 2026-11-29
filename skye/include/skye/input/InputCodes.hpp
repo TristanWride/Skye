@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <variant>
 
 namespace skye::input {
 
@@ -138,5 +139,9 @@ enum class CursorMode : uint8_t {
 inline constexpr size_t KEY_COUNT = static_cast<size_t>( Key::Count );
 
 inline constexpr size_t MOUSE_BUTTON_COUNT = static_cast<size_t>( MouseButton::X2 ) + 1;
+
+// Something a player presses that actions and states can be bound to: a key or a mouse button. A Key or MouseButton
+// converts to it implicitly. Ordered keys first, then mouse buttons.
+using Control = std::variant<Key, MouseButton>;
 
 }

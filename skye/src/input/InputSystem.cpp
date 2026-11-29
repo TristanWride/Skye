@@ -3,48 +3,116 @@
 #include "skye/Util.hpp"
 
 #include <algorithm>
+#include <format>
 #include <optional>
+#include <string>
 #include <tuple>
 #include <utility>
+#include <variant>
 
 namespace skye::input {
 
-InputSystem::InputSystem( EntityRegistry & registry, InputService & service )
+InputSystem::InputSystem( EntityRegistry & registry, InputService & service, ConfigManager & config )
   : registry_{ registry }
   , service_{ service }
   , entries_{ registry, [this]( EntityID entity, Entry & entry ) { OnEntryReleased( entity, entry ); } }
   , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
-  , layers_( 1 ) {
-  builtIns_ = BuiltIns{
-    .mouseMotion          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .mouseWheel           = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .textInput            = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .quit                 = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .windowCloseRequested = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .windowResized        = NewInput( Input{ .kind = InputKind::BuiltIn } ),
-    .windowFocus          = NewInput( Input{ .kind = InputKind::BuiltIn } ),
+  , texts_( 1 )
+  , layers_( 1 )
+  , config_{ config.HandlerFor( CONFIG_NAME ) } {
+  const auto builtIn = [this]( std::string_view name, std::string_view description ) {
+    return NewInput( Input{ .kind = InputKind::BuiltIn }, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
   };
+  builtIns_ = BuiltIns{
+    .mouseMotion          = builtIn( "skye.mouse_motion", "Built-in.Mouse Motion" ),
+    .mouseWheel           = builtIn( "skye.mouse_wheel", "Built-in.Mouse Wheel" ),
+    .textInput            = builtIn( "skye.text_input", "Built-in.Text Input" ),
+    .quit                 = builtIn( "skye.quit", "Built-in.Quit" ),
+    .windowCloseRequested = builtIn( "skye.window_close_requested", "Built-in.Window Close Requested" ),
+    .windowResized        = builtIn( "skye.window_resized", "Built-in.Window Resized" ),
+    .windowFocus          = builtIn( "skye.window_focus", "Built-in.Window Focus" ),
+  };
+
+  // After the built-in inputs, so entries naming them can be recognised and skipped.
+  LoadConfig();
 }
 
 InputSystem::~InputSystem() = default;
 
-InputID InputSystem::NewAction() {
-  return NewInput( Input{ .kind = InputKind::Action } );
+InputID InputSystem::NewAction( std::string_view name, std::string_view description ) {
+  const InputID action = NewInput( Input{ .kind = InputKind::Action }, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
+  rebindable_.push_back( action );
+  ClaimSavedBindings( action );
+  return action;
 }
 
-InputID InputSystem::NewState( float defaultValue, float min, float max ) {
+InputID InputSystem::NewState( std::string_view name, std::string_view description, float defaultValue, float min, float max ) {
   if ( !( min <= max ) )
-    util::Fail( "A state's minimum ({}) must not exceed its maximum ({}).", min, max );
+    util::Fail( "State '{}': its minimum ({}) must not exceed its maximum ({}).", name, min, max );
 
-  const InputID state = NewInput( Input{
+  const auto data = Input{
     .kind         = InputKind::State,
     .defaultValue = defaultValue,
     .min          = min,
     .max          = max,
     .value        = std::clamp( defaultValue, min, max ),
-  } );
+  };
+  const InputID state = NewInput( data, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
   states_.push_back( state );
+  rebindable_.push_back( state );
+  ClaimSavedBindings( state );
   return state;
+}
+
+const MenuText & InputSystem::Text( InputID input ) const {
+  CheckInput( input );
+  return texts_[input];
+}
+
+std::optional<InputID> InputSystem::FindInput( std::string_view name ) const {
+  for ( InputID input = 1; input < texts_.size(); ++input )
+    if ( inputIDs_.IsAlive( input ) && texts_[input].key == name ) return input;
+
+  return std::nullopt;
+}
+
+bool InputSystem::IsAction( InputID input ) const {
+  CheckInput( input );
+  return inputs_[input].kind == InputKind::Action;
+}
+
+bool InputSystem::IsState( InputID input ) const {
+  CheckInput( input );
+  return inputs_[input].kind == InputKind::State;
+}
+
+std::span<const InputID> InputSystem::RebindableInputs() const noexcept {
+  return rebindable_;
+}
+
+std::expected<void, std::string> InputSystem::SaveConfig() {
+  auto pairs = std::vector<ConfigPair>{};
+  for ( const InputID input : rebindable_ ) {
+    if ( HasDefaultBindings( input ) ) continue;
+
+    const BindingList & bindings = current_[input];
+    const auto          saved    = inputs_[input].kind == InputKind::State ? ToSavedBindings( bindings.states ) : ToSavedBindings( bindings.actions );
+    pairs.push_back( ConfigPair{ .key = texts_[input].key, .value = FormatSavedBindings( saved ) } );
+  }
+
+  for ( const SavedEntry & entry : unclaimed_ )
+    pairs.push_back( ConfigPair{ .key = entry.name, .value = FormatSavedBindings( entry.bindings ) } );
+  return config_.Write( pairs );
+}
+
+std::expected<void, std::string> InputSystem::RestoreDefaults() {
+  ResetAllBindings();
+  unclaimed_.clear();
+  return config_.Remove();
+}
+
+std::vector<std::string> InputSystem::TakeConfigMessages() {
+  return std::exchange( configMessages_, {} );
 }
 
 InputID InputSystem::MouseMotion() const noexcept {
@@ -76,19 +144,111 @@ InputID InputSystem::WindowFocus() const noexcept {
 }
 
 void InputSystem::MapAction( Key key, Trigger trigger, InputID action ) {
-  MapActionTo( SourceOf( key ), trigger, action );
+  MapActionTo( action, ActionBinding{ .control = key, .trigger = trigger } );
 }
 
 void InputSystem::MapAction( MouseButton button, Trigger trigger, InputID action ) {
-  MapActionTo( SourceOf( button ), trigger, action );
+  MapActionTo( action, ActionBinding{ .control = button, .trigger = trigger } );
 }
 
 void InputSystem::MapState( Key key, InputID state, float value ) {
-  MapStateTo( SourceOf( key ), state, value );
+  MapStateTo( state, StateBinding{ .control = key, .value = value } );
 }
 
 void InputSystem::MapState( MouseButton button, InputID state, float value ) {
-  MapStateTo( SourceOf( button ), state, value );
+  MapStateTo( state, StateBinding{ .control = button, .value = value } );
+}
+
+void InputSystem::Bind( InputID action, ActionBinding binding ) {
+  CheckBinding( action, binding );
+  RunOrDefer( [this, action, binding] {
+    followsDefaults_[action] = false;
+    ApplyBind( action, binding );
+  } );
+}
+
+void InputSystem::Bind( InputID state, StateBinding binding ) {
+  CheckBinding( state, binding );
+  RunOrDefer( [this, state, binding] {
+    followsDefaults_[state] = false;
+    ApplyBind( state, binding );
+  } );
+}
+
+void InputSystem::Unbind( InputID input, Control control ) {
+  CheckRebindable( input );
+  std::ignore = SourceOf( control );
+  RunOrDefer( [this, input, control] {
+    followsDefaults_[input] = false;
+    ApplyUnbind( input, control );
+  } );
+}
+
+void InputSystem::ClearBindings( InputID input ) {
+  CheckRebindable( input );
+  RunOrDefer( [this, input] {
+    followsDefaults_[input] = false;
+    ApplyClear( input );
+  } );
+}
+
+void InputSystem::ResetBindings( InputID input ) {
+  CheckRebindable( input );
+  RunOrDefer( [this, input] { ApplyReset( input ); } );
+}
+
+void InputSystem::ResetAllBindings() {
+  RunOrDefer( [this] {
+    for ( const InputID input : rebindable_ )
+      ApplyReset( input );
+  } );
+}
+
+std::span<const ActionBinding> InputSystem::ActionBindings( InputID action ) const {
+  std::ignore = InputOf( action, InputKind::Action );
+  return current_[action].actions;
+}
+
+std::span<const StateBinding> InputSystem::StateBindings( InputID state ) const {
+  std::ignore = InputOf( state, InputKind::State );
+  return current_[state].states;
+}
+
+std::span<const ActionBinding> InputSystem::DefaultActionBindings( InputID action ) const {
+  std::ignore = InputOf( action, InputKind::Action );
+  return defaults_[action].actions;
+}
+
+std::span<const StateBinding> InputSystem::DefaultStateBindings( InputID state ) const {
+  std::ignore = InputOf( state, InputKind::State );
+  return defaults_[state].states;
+}
+
+bool InputSystem::FollowsDefaults( InputID input ) const {
+  CheckRebindable( input );
+  return followsDefaults_[input];
+}
+
+bool InputSystem::HasDefaultBindings( InputID input ) const {
+  CheckRebindable( input );
+
+  // Neither list repeats a binding (an action's control and trigger, a state's control), so a permutation is the same
+  // set.
+  const BindingList & current  = current_[input];
+  const BindingList & defaults = defaults_[input];
+  return std::ranges::is_permutation( current.actions, defaults.actions ) && std::ranges::is_permutation( current.states, defaults.states );
+}
+
+std::vector<InputID> InputSystem::InputsBoundTo( Control control ) const {
+  std::ignore = SourceOf( control );
+
+  auto inputs = std::vector<InputID>{};
+  for ( const InputID input : rebindable_ ) {
+    const BindingList & bindings = current_[input];
+    if ( std::ranges::contains( bindings.actions, control, &ActionBinding::control ) || std::ranges::contains( bindings.states, control, &StateBinding::control ) )
+      inputs.push_back( input );
+  }
+  return inputs;
 }
 
 float InputSystem::State( InputID state ) const {
@@ -295,12 +455,27 @@ size_t InputSystem::SourceOf( MouseButton button ) {
   return KEY_COUNT + index;
 }
 
-InputID InputSystem::NewInput( Input data ) {
+size_t InputSystem::SourceOf( Control control ) {
+  return std::visit( []( auto code ) { return SourceOf( code ); }, control );
+}
+
+InputID InputSystem::NewInput( Input data, MenuText text ) {
+  // Checked before an ID is given out, so a failed creation leaves nothing behind.
+  ValidateMenuText( text );
+  if ( FindInput( text.key ) )
+    util::Fail( "An input named '{}' already exists.", text.key );
+
   const InputID input = inputIDs_.CreateID();
-  if ( input >= inputs_.size() )
+  if ( input >= inputs_.size() ) {
     inputs_.resize( input + 1 );
+    texts_.resize( input + 1 );
+    defaults_.resize( input + 1 );
+    current_.resize( input + 1 );
+    followsDefaults_.resize( input + 1, true );
+  }
 
   inputs_[input] = std::move( data );
+  texts_[input]  = std::move( text );
   return input;
 }
 
@@ -321,9 +496,58 @@ void InputSystem::CheckInput( InputID input ) const {
     util::Fail( "Input {:d} is unknown.", input );
 }
 
+void InputSystem::CheckRebindable( InputID input ) const {
+  CheckInput( input );
+  if ( inputs_[input].kind == InputKind::BuiltIn )
+    util::Fail( "Input {:d} ('{}') is built in and has no bindings.", input, texts_[input].key );
+}
+
 void InputSystem::CheckLayer( InputLayerID layer ) const {
   if ( !layerIDs_.IsAlive( layer ) )
     util::Fail( "Layer {:d} is unknown.", layer );
+}
+
+void InputSystem::LoadConfig() {
+  configMessages_.assign( config_.Problems().begin(), config_.Problems().end() );
+  for ( const ConfigPair & pair : config_.Pairs() ) {
+    // Only built-in inputs exist yet, and they have no bindings to save.
+    if ( FindInput( pair.key ) ) {
+      configMessages_.push_back( std::format( "Saved controls: ignoring '{}', a built-in input, which has no bindings.", pair.key ) );
+      continue;
+    }
+
+    std::expected<std::vector<SavedBinding>, std::string> bindings = ParseSavedBindings( pair.value );
+    if ( !bindings ) {
+      configMessages_.push_back( std::format( "Saved controls: ignoring the bindings of '{}': {}; keeping its defaults.", pair.key, bindings.error() ) );
+      continue;
+    }
+    unclaimed_.push_back( SavedEntry{ .name = pair.key, .bindings = std::move( *bindings ) } );
+  }
+}
+
+void InputSystem::ClaimSavedBindings( InputID input ) {
+  const std::string & name  = texts_[input].key;
+  const auto          found = std::ranges::find( unclaimed_, name, &SavedEntry::name );
+  if ( found == unclaimed_.end() ) return;
+
+  // Taken out either way: from now on the input's own bindings are what SaveConfig() writes.
+  const SavedEntry entry = std::move( *found );
+  unclaimed_.erase( found );
+
+  const bool isState = inputs_[input].kind == InputKind::State;
+  const bool fits    = std::ranges::all_of( entry.bindings, [&]( const SavedBinding & binding ) { return ( binding.kind == SavedBindingKind::Value ) == isState; } );
+  if ( !fits ) {
+    configMessages_.push_back( std::format( "Saved controls: ignoring the bindings of '{}', which are not {}'s; keeping its defaults.", name, isState ? "a state" : "an action" ) );
+    return;
+  }
+
+  // Through the public calls, so a creation during dispatch defers them, still ahead of the game's mappings.
+  ClearBindings( input );
+  for ( const SavedBinding & binding : entry.bindings )
+    if ( isState )
+      Bind( input, StateBinding{ .control = binding.control, .value = binding.value } );
+    else
+      Bind( input, ActionBinding{ .control = binding.control, .trigger = binding.kind == SavedBindingKind::Release ? Trigger::Released : Trigger::Pressed } );
 }
 
 void InputSystem::CheckNotDispatching( std::string_view caller ) const {
@@ -357,37 +581,103 @@ void InputSystem::ApplyDeferred() {
     call();
 }
 
-void InputSystem::MapActionTo( size_t source, Trigger trigger, InputID action ) {
-  if ( trigger != Trigger::Pressed && trigger != Trigger::Released )
-    util::Fail( "Actions can only be mapped to Pressed or Released." );
+void InputSystem::CheckBinding( InputID action, const ActionBinding & binding ) const {
+  std::ignore = SourceOf( binding.control );
+  if ( binding.trigger != Trigger::Pressed && binding.trigger != Trigger::Released )
+    util::Fail( "Actions can only be bound to Pressed or Released." );
 
   std::ignore = InputOf( action, InputKind::Action );
-  RunOrDefer( [this, source, trigger, action] { ApplyMapAction( source, trigger, action ); } );
 }
 
-void InputSystem::MapStateTo( size_t source, InputID state, float value ) {
+void InputSystem::CheckBinding( InputID state, const StateBinding & binding ) const {
+  std::ignore = SourceOf( binding.control );
   std::ignore = InputOf( state, InputKind::State );
-  RunOrDefer( [this, source, state, value] { ApplyMapState( source, state, value ); } );
 }
 
-void InputSystem::ApplyMapAction( size_t source, Trigger trigger, InputID action ) {
-  std::vector<ActionBinding> & actions = actionBindings_[source];
-  const bool                   mapped  = std::ranges::any_of( actions, [&]( const ActionBinding & binding ) {
-    return binding.action == action && binding.trigger == trigger;
+void InputSystem::MapActionTo( InputID action, ActionBinding binding ) {
+  CheckBinding( action, binding );
+  RunOrDefer( [this, action, binding] {
+    std::vector<ActionBinding> & defaults = defaults_[action].actions;
+    if ( !std::ranges::contains( defaults, binding ) )
+      defaults.push_back( binding );
+    if ( followsDefaults_[action] )
+      ApplyBind( action, binding );
   } );
-  if ( !mapped )
-    actions.push_back( ActionBinding{ .action = action, .trigger = trigger } );
 }
 
-void InputSystem::ApplyMapState( size_t source, InputID state, float value ) {
-  std::vector<StateSource> & sources = inputs_[state].sources;
-  const auto                 found   = std::ranges::find( sources, source, &StateSource::source );
-  if ( found != sources.end() )
-    found->value = value;
+void InputSystem::MapStateTo( InputID state, StateBinding binding ) {
+  CheckBinding( state, binding );
+  RunOrDefer( [this, state, binding] {
+    std::vector<StateBinding> & defaults = defaults_[state].states;
+    const auto                  found    = std::ranges::find( defaults, binding.control, &StateBinding::control );
+    if ( found != defaults.end() )
+      found->value = binding.value;
+    else
+      defaults.push_back( binding );
+
+    // Registered even when not bound now, so IsDown() works on a state's default controls either way.
+    TrackSource( SourceOf( binding.control ) );
+    if ( followsDefaults_[state] )
+      ApplyBind( state, binding );
+  } );
+}
+
+void InputSystem::ApplyBind( InputID action, const ActionBinding & binding ) {
+  std::vector<ActionBinding> & bindings = current_[action].actions;
+  if ( std::ranges::contains( bindings, binding ) ) return;
+
+  bindings.push_back( binding );
+  actionTargets_[SourceOf( binding.control )].push_back( ActionTarget{ .action = action, .trigger = binding.trigger } );
+}
+
+void InputSystem::ApplyBind( InputID state, const StateBinding & binding ) {
+  std::vector<StateBinding> & bindings = current_[state].states;
+  const auto                  found    = std::ranges::find( bindings, binding.control, &StateBinding::control );
+  if ( found != bindings.end() )
+    found->value = binding.value;
   else
-    sources.push_back( StateSource{ .source = source, .value = value } );
+    bindings.push_back( binding );
+
+  const size_t               source  = SourceOf( binding.control );
+  std::vector<StateSource> & sources = inputs_[state].sources;
+  const auto                 hot     = std::ranges::find( sources, source, &StateSource::source );
+  if ( hot != sources.end() )
+    hot->value = binding.value;
+  else
+    sources.push_back( StateSource{ .source = source, .value = binding.value } );
 
   TrackSource( source );
+}
+
+void InputSystem::ApplyUnbind( InputID input, Control control ) {
+  const size_t  source   = SourceOf( control );
+  BindingList & bindings = current_[input];
+  std::erase_if( bindings.actions, [&]( const ActionBinding & binding ) { return binding.control == control; } );
+  std::erase_if( bindings.states, [&]( const StateBinding & binding ) { return binding.control == control; } );
+  std::erase_if( actionTargets_[source], [&]( const ActionTarget & target ) { return target.action == input; } );
+  std::erase_if( inputs_[input].sources, [&]( const StateSource & state ) { return state.source == source; } );
+}
+
+void InputSystem::ApplyClear( InputID input ) {
+  BindingList & bindings = current_[input];
+  for ( const ActionBinding & binding : bindings.actions )
+    std::erase_if( actionTargets_[SourceOf( binding.control )], [&]( const ActionTarget & target ) { return target.action == input; } );
+
+  bindings.actions.clear();
+  bindings.states.clear();
+  inputs_[input].sources.clear();
+}
+
+void InputSystem::ApplyReset( InputID input ) {
+  ApplyClear( input );
+  followsDefaults_[input] = true;
+
+  // Copied: binding never touches the defaults, but the loop should not depend on that.
+  const BindingList defaults = defaults_[input];
+  for ( const ActionBinding & binding : defaults.actions )
+    ApplyBind( input, binding );
+  for ( const StateBinding & binding : defaults.states )
+    ApplyBind( input, binding );
 }
 
 void InputSystem::TrackSource( size_t source ) {
@@ -495,18 +785,18 @@ void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> 
   if ( heldByEvents_[source] == down ) return;
   heldByEvents_[source] = down;
 
-  // Each matching binding's event goes out as soon as it is found. A MapAction() from a handler is applied after that
-  // event, while this loop is still walking the bindings, and may grow the vector. So the loop goes by index up to the
-  // count at the start (bindings are never removed): a binding added while this platform event is delivered fires from
-  // the next one.
-  const Trigger                      trigger  = down ? Trigger::Pressed : Trigger::Released;
-  const std::vector<ActionBinding> & bindings = actionBindings_[source];
-  const size_t                       count    = bindings.size();
-  for ( size_t i = 0; i < count; ++i ) {
-    const ActionBinding binding = bindings[i];
-    if ( binding.trigger == trigger )
-      Dispatch( InputEvent{ .input = binding.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .window = window, .timestamp = timestamp } );
-  }
+  // A handler's binding changes are applied after its event, while the source's actions are still going out, and may
+  // add or remove some. So the actions to fire are copied first: a binding added or removed while this platform event
+  // is delivered counts from the next one. No platform event can be handled during dispatch, so the copy is never
+  // in use twice.
+  const Trigger trigger = down ? Trigger::Pressed : Trigger::Released;
+  firing_.clear();
+  for ( const ActionTarget & target : actionTargets_[source] )
+    if ( target.trigger == trigger )
+      firing_.push_back( target );
+
+  for ( const ActionTarget & target : firing_ )
+    Dispatch( InputEvent{ .input = target.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .window = window, .timestamp = timestamp } );
 }
 
 void InputSystem::Dispatch( const InputEvent & event ) {

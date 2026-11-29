@@ -1,5 +1,6 @@
 #pragma once
 
+#include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
 #include "skye/OptionsStore.hpp"
@@ -24,6 +25,8 @@ enum class AppResult : uint8_t {
 // The settings a game's options menus show and change, one store per area, each saved to its own file in the user's
 // storage. Changes take effect at once but are kept only when the area is saved (OptionsStore::Save()); restoring the
 // defaults (OptionsStore::RestoreDefaults()) also deletes the area's file. Games never touch the files themselves.
+// Controls are the input system's own: a controls menu rebinds through input::InputSystem, then calls its
+// SaveConfig() or RestoreDefaults().
 struct AppSettings {
   // The renderer's options (see gfx::Renderer2D::GetOptions()), saved in graphics.ini in a section per backend
   // ("graphics.sdl_gpu"), so switching backends keeps each one's choices. Loaded before CreateApp() is called, so the
@@ -39,6 +42,7 @@ struct AppContext {
   input::InputSystem &    input;
   window::WindowManager & windows;
   gfx::RenderSystem &     render;   // Games draw by giving entities its components.
+  ConfigManager &         config;   // Every system's config files; games may take handlers for their own.
   AppSettings             settings; // For options menus.
 };
 
