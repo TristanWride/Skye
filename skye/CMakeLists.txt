@@ -1,9 +1,16 @@
 add_library(skye STATIC
+  src/App.cpp
   src/Component.cpp
   src/Entity.cpp
   src/Event.cpp
+  src/Ini.cpp
+  src/MenuText.cpp
+  src/Options.cpp
+  src/OptionsStore.cpp
+  src/SettingsFile.cpp
   src/SparseSet.cpp
   src/Util.cpp
+  src/gfx/GraphicsSettings.cpp
   src/gfx/RenderSystem.cpp
   src/gfx/Renderer2D.cpp
   src/input/InputSystem.cpp
@@ -17,9 +24,11 @@ if (SKYE_BUILD_TESTING)
   # Games link this to get Skye, Skye's test helpers (such as MockInputService), googletest and gmock.
   # Code still includes the googletest headers it uses directly.
   add_library(skye_testing STATIC
+    testing/src/FakeOptions.cpp
     testing/src/InputDriver.cpp
     testing/src/MockInputService.cpp
     testing/src/MockRenderer2D.cpp
+    testing/src/MockStorage.cpp
     testing/src/MockWindowManager.cpp
     testing/src/RecordingEventHandler.cpp
   )
@@ -34,6 +43,7 @@ add_library(skye_sdl STATIC
   sdl/src/SDLGPURenderer2D.cpp
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
+  sdl/src/SDLStorage.cpp
   sdl/src/SDLWindowManager.cpp
 )
 add_library(skye::sdl ALIAS skye_sdl)

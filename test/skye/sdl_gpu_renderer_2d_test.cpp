@@ -1,3 +1,5 @@
+#include "skye/MenuText.hpp"
+#include "skye/Options.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
@@ -15,17 +17,20 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <tuple>
+#include <variant>
 #include <vector>
 
 namespace {
 
+using skye::ChoiceDomain;
+using skye::OptionChoice;
 using skye::WindowID;
 using skye::gfx::MeshID;
 using skye::gfx::MeshIDAllocator;
 using skye::gfx::MeshInstance;
 using skye::gfx::SDLGPURenderer2D;
-using skye::gfx::SDLGPURenderer2DSettings;
 using skye::gfx::View2D;
 using skye::util::Failure;
 using skye::window::SDLWindowManager;
@@ -88,11 +93,21 @@ protected:
     SDL_Quit();
   }
 
-  // Replaces the renderer with one of the given settings, with the SQUARE and TRIANGLE meshes.
-  void Recreate( const SDLGPURenderer2DSettings & settings ) {
-    renderer.reset();
-    renderer.emplace( *windows, settings );
-    CreateMeshes();
+  // Sets the antialiasing option to the most samples per pixel the GPU offers up to the count, as it takes effect.
+  void SetSamples( uint32_t samples ) {
+    const auto & domain = std::get<ChoiceDomain>( renderer->GetOptions().Descriptors()[SDLGPURenderer2D::ANTIALIASING].domain );
+    auto         choice = uint32_t{ 0 };
+    for ( uint32_t index = 0; index < domain.choices.size(); ++index )
+      if ( SamplesOf( domain.choices[index].key ) <= samples ) choice = index;
+    renderer->GetOptions().Set( SDLGPURenderer2D::ANTIALIASING, OptionChoice{ choice } );
+  }
+
+  // Returns the samples per pixel of an antialiasing choice's key.
+  static uint32_t SamplesOf( std::string_view key ) {
+    if ( key == "msaa2" ) return 2;
+    if ( key == "msaa4" ) return 4;
+    if ( key == "msaa8" ) return 8;
+    return 1;
   }
 
   // Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each renderer.
@@ -596,19 +611,13 @@ TEST_P( SDLGPURenderer2DTest, ReleasesAWindowsTargetsWhenItCloses ) {
 }
 
 TEST_P( SDLGPURenderer2DTest, DefaultsTo4xMSAA ) {
-  EXPECT_EQ( SDLGPURenderer2DSettings{}.sampleCount, 4u );
   EXPECT_EQ( renderer->SampleCount(), 4u );
-}
-
-TEST_P( SDLGPURenderer2DTest, RejectsInvalidSampleCounts ) {
-  for ( const uint32_t samples : { 0u, 3u, 5u, 16u } )
-    EXPECT_THROW( ( SDLGPURenderer2D{ *windows, SDLGPURenderer2DSettings{ .sampleCount = samples } } ), Failure ) << samples;
 }
 
 TEST_P( SDLGPURenderer2DTest, DrawsAtEverySampleCount ) {
   // A rotated square, opaque, under a translucent one: correct inside at any count, the count never above the request.
   for ( const uint32_t samples : { 1u, 2u, 4u, 8u } ) {
-    Recreate( SDLGPURenderer2DSettings{ .sampleCount = samples } );
+    SetSamples( samples );
     EXPECT_LE( renderer->SampleCount(), samples );
     EXPECT_GE( renderer->SampleCount(), 1u );
 
@@ -639,7 +648,7 @@ TEST_P( SDLGPURenderer2DTest, BlendsEdgePixelsWithMSAA ) {
 }
 
 TEST_P( SDLGPURenderer2DTest, DrawsHardEdgesWithoutMSAA ) {
-  Recreate( SDLGPURenderer2DSettings{ .sampleCount = 1 } );
+  SetSamples( 1 );
   ASSERT_EQ( renderer->SampleCount(), 1u );
 
   // Column 50's centre, x = 0.05, is inside the square, so the pixel is wholly red; every pixel is red or black.
@@ -649,7 +658,7 @@ TEST_P( SDLGPURenderer2DTest, DrawsHardEdgesWithoutMSAA ) {
 
 TEST_P( SDLGPURenderer2DTest, RemakesTargetsOnResizeAtEverySampleCount ) {
   for ( const uint32_t samples : { 1u, 8u } ) {
-    Recreate( SDLGPURenderer2DSettings{ .sampleCount = samples } );
+    SetSamples( samples );
     const WindowID window = OpenShown( { 160, 120 } );
     EXPECT_TRUE( RenderUntilTargetsFit( window ) ) << samples;
 
@@ -733,4 +742,185 @@ TEST_P( SDLGPURenderer2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDestroy 
   EXPECT_EQ( WorldPixel( image, 0, 0 ), RED );
   EXPECT_EQ( WorldPixel( image, 3, 3 ), GREEN );
   EXPECT_EQ( WorldPixel( image, -3, -3 ), BLACK );
+}
+
+namespace {
+
+// Returns the antialiasing option's choices.
+const std::vector<skye::MenuText> & AntialiasingChoices( skye::Options & options ) {
+  return std::get<ChoiceDomain>( options.Descriptors()[SDLGPURenderer2D::ANTIALIASING].domain ).choices;
+}
+
+// Returns the antialiasing choice with the key, or nothing if it is not offered.
+std::optional<OptionChoice> AntialiasingChoice( skye::Options & options, std::string_view key ) {
+  const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
+  for ( uint32_t index = 0; index < choices.size(); ++index )
+    if ( choices[index].key == key ) return OptionChoice{ index };
+  return std::nullopt;
+}
+
+// Returns whether every format the renderer draws at once can be multisampled at the count, asked of a device of its
+// own on the current driver.
+bool DeviceSupportsSamples( uint32_t samples ) {
+  SDL_GPUDevice * device = SDL_CreateGPUDevice( SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, false, nullptr );
+  if ( device == nullptr ) return false;
+
+  const auto count     = samples == 2 ? SDL_GPU_SAMPLECOUNT_2 : samples == 4 ? SDL_GPU_SAMPLECOUNT_4
+                                                                             : SDL_GPU_SAMPLECOUNT_8;
+  const auto depth     = SDL_GPUTextureSupportsFormat( device, SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET )
+                           ? SDL_GPU_TEXTUREFORMAT_D32_FLOAT
+                           : SDL_GPU_TEXTUREFORMAT_D24_UNORM;
+  auto       supported = true;
+  for ( const SDL_GPUTextureFormat format : { SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM, SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM, depth } )
+    supported = supported && SDL_GPUTextureSupportsSampleCount( device, format, count );
+  SDL_DestroyGPUDevice( device );
+  return supported;
+}
+
+// A rotated red square, whose sloped edges multisampling blends.
+const auto ROTATED_SQUARE = std::vector{ Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ) };
+
+}
+
+TEST_P( SDLGPURenderer2DTest, DescribesItsOptions ) {
+  skye::Options & options = renderer->GetOptions();
+  EXPECT_EQ( renderer->BackendID(), "sdl_gpu" );
+  ASSERT_EQ( options.Descriptors().size(), 2u );
+
+  const skye::OptionDescriptor & antialiasing = options.Descriptors()[SDLGPURenderer2D::ANTIALIASING];
+  EXPECT_EQ( antialiasing.text, ( skye::MenuText{ .key = "antialiasing", .label = "Display.Antialiasing" } ) );
+  EXPECT_NO_THROW( skye::ValidateDescriptor( antialiasing ) );
+  EXPECT_EQ( skye::FindOption( options, "antialiasing" ), SDLGPURenderer2D::ANTIALIASING );
+
+  const skye::OptionDescriptor & vsync = options.Descriptors()[SDLGPURenderer2D::VSYNC];
+  EXPECT_EQ( vsync.text, ( skye::MenuText{ .key = "vsync", .label = "Display.Vertical Sync" } ) );
+  EXPECT_EQ( vsync.domain, skye::OptionDomain{ skye::BoolDomain{} } );
+  EXPECT_EQ( vsync.defaultValue, skye::OptionValue{ true } );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( skye::FindOption( options, "vsync" ), SDLGPURenderer2D::VSYNC );
+
+  // Off always comes first; the rest are MSAA counts in increasing order, each labelled.
+  const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
+  ASSERT_FALSE( choices.empty() );
+  EXPECT_EQ( choices[0], ( skye::MenuText{ .key = "off", .label = "Off" } ) );
+  for ( size_t index = 1; index < choices.size(); ++index )
+    EXPECT_LT( SamplesOf( choices[index - 1].key ), SamplesOf( choices[index].key ) );
+  if ( const auto msaa4 = AntialiasingChoice( options, "msaa4" ) )
+    EXPECT_EQ( choices[msaa4->index].label, "MSAA 4x" );
+}
+
+TEST_P( SDLGPURenderer2DTest, OffersOnlySampleCountsTheGPUSupports ) {
+  skye::Options & options = renderer->GetOptions();
+  for ( const uint32_t samples : { 2u, 4u, 8u } )
+    EXPECT_EQ( AntialiasingChoice( options, "msaa" + std::to_string( samples ) ).has_value(), DeviceSupportsSamples( samples ) ) << samples;
+
+  // Each one offered draws, at exactly its count.
+  const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
+  for ( uint32_t index = 0; index < choices.size(); ++index ) {
+    options.Set( SDLGPURenderer2D::ANTIALIASING, OptionChoice{ index } );
+    EXPECT_EQ( renderer->SampleCount(), SamplesOf( choices[index].key ) );
+
+    const std::vector<uint8_t> image = RenderImage( ROTATED_SQUARE );
+    EXPECT_EQ( WorldPixel( image, 0, 0 ), RED ) << choices[index].key;
+    EXPECT_EQ( WorldPixel( image, -4.5f, 4.5f ), BLACK ) << choices[index].key;
+  }
+}
+
+TEST_P( SDLGPURenderer2DTest, DefaultsToMSAA4OrTheMostBelowIt ) {
+  skye::Options &                     options = renderer->GetOptions();
+  const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
+  const auto &                        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPURenderer2D::ANTIALIASING].defaultValue );
+
+  // The default is the last choice with at most 4 samples.
+  auto expected = uint32_t{ 0 };
+  for ( uint32_t index = 0; index < choices.size(); ++index )
+    if ( SamplesOf( choices[index].key ) <= 4 ) expected = index;
+  EXPECT_EQ( initial.index, expected );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), skye::OptionValue{ initial } );
+  EXPECT_EQ( renderer->SampleCount(), SamplesOf( choices[expected].key ) );
+}
+
+TEST_P( SDLGPURenderer2DTest, ChangesAntialiasingBetweenFrames ) {
+  skye::Options &                   options = renderer->GetOptions();
+  const std::optional<OptionChoice> msaa    = AntialiasingChoice( options, "msaa4" );
+  if ( !msaa ) GTEST_SKIP() << "No MSAA 4x here.";
+  const OptionChoice off = *AntialiasingChoice( options, "off" );
+
+  // A window drawn at one count keeps drawing, remade, at the next.
+  const WindowID window = OpenShown();
+  ASSERT_TRUE( RenderUntilTargetsFit( window ) );
+
+  options.Set( SDLGPURenderer2D::ANTIALIASING, off );
+  EXPECT_EQ( renderer->SampleCount(), 1u );
+  EXPECT_EQ( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 0u );
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+
+  options.Set( SDLGPURenderer2D::ANTIALIASING, *msaa );
+  EXPECT_EQ( renderer->SampleCount(), 4u );
+  EXPECT_GT( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 50u );
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+}
+
+TEST_P( SDLGPURenderer2DTest, DefersChangesMadeDuringAFrameUntilItEnds ) {
+  skye::Options & options = renderer->GetOptions();
+  const auto      off     = *AntialiasingChoice( options, "off" );
+  const uint32_t  before  = renderer->SampleCount();
+  if ( before == 1 ) GTEST_SKIP() << "No MSAA here.";
+
+  const WindowID window = OpenHidden();
+  renderer->BeginFrame();
+  renderer->Render( window, View2D{ .zoom = 10 }, SOME_INSTANCES );
+  options.Set( SDLGPURenderer2D::ANTIALIASING, off );
+  options.Set( SDLGPURenderer2D::VSYNC, false );
+
+  // Read back at once, but the frame finishes the way it started.
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), skye::OptionValue{ off } );
+  EXPECT_EQ( renderer->SampleCount(), before );
+  EXPECT_NO_THROW( renderer->Render( window, View2D{ .zoom = 20 }, SOME_INSTANCES ) );
+  renderer->EndFrame();
+
+  EXPECT_EQ( renderer->SampleCount(), 1u );
+  EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
+}
+
+TEST_P( SDLGPURenderer2DTest, SwitchesVsyncOffAndOn ) {
+  skye::Options & options = renderer->GetOptions();
+  const WindowID  window  = OpenShown();
+  ASSERT_TRUE( RenderUntilTargetsFit( window ) );
+  EXPECT_EQ( renderer->WaitsForVsync( window ), true );
+  EXPECT_EQ( renderer->WaitsForVsync( OpenHidden() ), std::nullopt ); // Not claimed yet.
+
+  options.Set( SDLGPURenderer2D::VSYNC, false );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ false } );
+  for ( int frame = 0; frame < 3; ++frame )
+    EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
+  EXPECT_TRUE( renderer->WaitsForVsync( window ).has_value() );
+
+  // A window claimed while vsync is off gets the same treatment.
+  const WindowID later = OpenShown();
+  EXPECT_TRUE( RenderUntilTargetsFit( later ) );
+  EXPECT_EQ( renderer->WaitsForVsync( later ), renderer->WaitsForVsync( window ) );
+
+  options.Set( SDLGPURenderer2D::VSYNC, true );
+  EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
+  EXPECT_EQ( renderer->WaitsForVsync( window ), true );
+  EXPECT_EQ( renderer->WaitsForVsync( later ), true );
+}
+
+TEST_P( SDLGPURenderer2DTest, FailsForInvalidOptionValues ) {
+  skye::Options &         options = renderer->GetOptions();
+  const skye::OptionValue before  = options.Get( SDLGPURenderer2D::ANTIALIASING );
+  const auto              count   = static_cast<uint32_t>( AntialiasingChoices( options ).size() );
+  const uint32_t          samples = renderer->SampleCount();
+
+  EXPECT_THROW( options.Set( SDLGPURenderer2D::ANTIALIASING, OptionChoice{ count } ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderer2D::ANTIALIASING, true ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderer2D::ANTIALIASING, int64_t{ 4 } ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderer2D::VSYNC, OptionChoice{ 0 } ), Failure );
+  EXPECT_THROW( options.Set( 2, true ), Failure );
+  EXPECT_THROW( std::ignore = options.Get( 2 ), Failure );
+
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), before );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( renderer->SampleCount(), samples );
 }

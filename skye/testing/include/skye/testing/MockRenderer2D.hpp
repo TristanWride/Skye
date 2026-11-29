@@ -1,14 +1,17 @@
 #pragma once
 
+#include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/Renderer2D.hpp"
+#include "skye/testing/FakeOptions.hpp"
 
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <map>
 #include <span>
+#include <string_view>
 #include <vector>
 
 namespace skye::testing {
@@ -16,9 +19,12 @@ namespace skye::testing {
 // Renderer2D that draws nothing and records its meshes and what it was asked to draw, frame by frame, for tests of
 // code that renders (such as gfx::RenderSystem). It knows no windows, so it accepts any window ID; it still fails, as
 // a real backend does, on Render() or EndFrame() outside a frame, on BeginFrame() inside one, on invalid mesh geometry
-// or IDs, and on instances of meshes it does not have.
+// or IDs, and on instances of meshes it does not have. Its backend ID is BACKEND_ID, and its options are whichever a
+// test describes (none by default), held by a FakeOptions.
 class MockRenderer2D final : public gfx::Renderer2D {
 public:
+  static constexpr std::string_view BACKEND_ID = "mock";
+
   // One Render() call.
   struct RenderCall {
     WindowID                       window = 0;
@@ -40,13 +46,21 @@ private:
   std::map<gfx::MeshID, Mesh>          meshes_;
   std::vector<std::vector<RenderCall>> frames_; // Ended frames, then the current one while inFrame_.
   bool                                 inFrame_{ false };
+  FakeOptions                          options_;
 
 public:
-  // Starts with no meshes and no frames recorded.
-  explicit MockRenderer2D() = default;
+  // Starts with no meshes and no frames recorded, and with the options described, by ID. Fails if a descriptor is
+  // invalid or a key repeats.
+  explicit MockRenderer2D( std::span<const OptionDescriptor> options = {} );
 
   MockRenderer2D( const MockRenderer2D & )             = delete;
   MockRenderer2D & operator=( const MockRenderer2D & ) = delete;
+
+  // Returns BACKEND_ID.
+  [[nodiscard]] std::string_view BackendID() const noexcept override;
+
+  // Returns the options described at construction.
+  [[nodiscard]] FakeOptions & GetOptions() override;
 
   // Records the mesh. Fails if the ID is 0 or in use, or the geometry is invalid.
   void CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;

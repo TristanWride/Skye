@@ -1,12 +1,15 @@
 #include "skye/App.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
+#include "skye/OptionsStore.hpp"
 #include "skye/Util.hpp"
+#include "skye/gfx/GraphicsSettings.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
 #include "skye/sdl/SDLGPURenderer2D.hpp"
 #include "skye/sdl/SDLInputService.hpp"
+#include "skye/sdl/SDLStorage.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
 // Makes SDL_main.h define the program's entry point (main(), and WinMain() on Windows), which runs the SDL_App*
@@ -19,6 +22,7 @@
 #include <exception>
 #include <memory>
 #include <span>
+#include <string>
 
 namespace skye {
 
@@ -28,6 +32,7 @@ class SDLAppRunner {
 private:
   // In construction order: each service borrows those above it. They are destroyed in reverse, so the app goes first
   // and the services it used outlive it.
+  SDLStorage               storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
   EntityRegistry           registry_;
   EventSystem              events_;
   window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
@@ -35,11 +40,13 @@ private:
   input::InputSystem       input_{ registry_, service_ };
   gfx::SDLGPURenderer2D    renderer_{ windows_ };
   gfx::RenderSystem        render_{ registry_, renderer_, windows_ };
-  AppContext               context_{ registry_, events_, input_, windows_, render_ };
+  OptionsStore             graphicsSettings_{ gfx::MakeGraphicsSettings( storage_, renderer_ ) };
+  AppContext               context_{ registry_, events_, input_, windows_, render_, AppSettings{ graphicsSettings_ } };
   std::unique_ptr<App>     app_;
 
 public:
-  // Creates the engine services, then the game's app. Fails if CreateApp() returns null; lets its exceptions through.
+  // Creates the engine services, loads the saved settings (logging anything it skips), then creates the game's app.
+  // Fails if CreateApp() returns null; lets its exceptions through.
   explicit SDLAppRunner( std::span<char * const> args );
 
   SDLAppRunner( const SDLAppRunner & )             = delete;
@@ -53,8 +60,12 @@ public:
   [[nodiscard]] AppResult Iterate();
 };
 
-SDLAppRunner::SDLAppRunner( std::span<char * const> args )
-  : app_{ CreateApp( context_, args ) } {
+SDLAppRunner::SDLAppRunner( std::span<char * const> args ) {
+  // Before the app, so its first frame uses the saved choices. A bad file only costs its bad parts, never the start.
+  for ( const std::string & message : graphicsSettings_.Load() )
+    SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
+
+  app_ = CreateApp( context_, args );
   if ( app_ == nullptr ) util::Fail( "CreateApp() returned no app" );
 }
 

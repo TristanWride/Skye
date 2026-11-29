@@ -1,5 +1,6 @@
 #pragma once
 
+#include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/Renderer2D.hpp"
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string_view>
 #include <vector>
 
 // Forward-declared so this header does not pull in SDL.
@@ -24,16 +26,6 @@ struct SDL_GPUTransferBuffer;
 struct SDL_Window;
 
 namespace skye::gfx {
-
-// How an SDLGPURenderer2D renders.
-struct SDLGPURenderer2DSettings {
-  // Multisample antialiasing samples per pixel: 1 (off), 2, 4 or 8. If the GPU cannot do the count, the renderer uses
-  // the most it can below it.
-  uint32_t sampleCount = 4;
-
-  // Compares every field.
-  friend bool operator==( const SDLGPURenderer2DSettings &, const SDLGPURenderer2DSettings & ) = default;
-};
 
 // Renderer2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
 // DXIL shaders, so Direct3D 12 and Vulkan.
@@ -63,21 +55,32 @@ struct SDLGPURenderer2DSettings {
 // which honours each command's first instance on Direct3D 12 and Vulkan alike; SV_InstanceID would not, as Direct3D 12
 // does not add it.
 //
-// Rendering is multisampled (SDLGPURenderer2DSettings::sampleCount, 4 by default): each Render() draws into a
+// Rendering is multisampled (the ANTIALIASING option, 4 samples per pixel by default): each Render() draws into a
 // multisampled colour texture and resolves it into the window's swapchain texture; without multisampling it draws into
 // the swapchain texture directly. A window's colour and depth textures are made the first time it is drawn, sized to
 // its swapchain texture, remade when that size changes, and released with the window's claim. RenderToImage() makes
 // its own for each image, so it draws the same way.
 //
-// Windows are claimed for the GPU lazily, the first time they are rendered, with SDL's default present mode (vsync),
-// so rendering paces the app loop to the display. A window that is minimised or has no area gets no swapchain
+// Windows are claimed for the GPU lazily, the first time they are rendered, presenting with vsync unless the VSYNC
+// option is off, so rendering paces the app loop to the display. A window that is minimised or has no area gets no swapchain
 // texture (or is not claimed until it has one), and rendering into it does nothing. The renderer observes the window
 // manager, so it releases a window's claim before the window is destroyed; it also releases every claim when it is
 // destroyed.
 // The window manager must outlive the renderer. Windows must not be closed during a frame (between BeginFrame() and
 // EndFrame()).
+//
+// Options (see GetOptions(), backend ID "sdl_gpu"):
+// - ANTIALIASING, key "antialiasing": a choice of "off" and the MSAA sample counts "msaa2", "msaa4" and "msaa8" that
+//   every format drawn at once (RenderToImage()'s, the usual swapchain format and the depth format) supports here;
+//   only those are offered. The default is "msaa4", or the most samples below 4 the GPU can do.
+// - VSYNC, key "vsync": whether to present with vsync (true by default). Off, each window presents with mailbox (no
+//   tearing, unthrottled) where its swapchain supports it, else immediate, else still vsync: SDL can only tell what a
+//   window supports once it is claimed, so the option is always offered and WaitsForVsync() says what a window got.
+// A change made outside a frame takes effect at once; one made during a frame (between BeginFrame() and EndFrame())
+// takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
+// every pipeline and window target, which are remade at the new count as they are next drawn.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLGPURenderer2D final : public Renderer2D, private window::SDLWindowObserver {
+class SDLGPURenderer2D final : public Renderer2D, private Options, private window::SDLWindowObserver {
 private:
   // Destroys the GPU device.
   struct DeviceDeleter {
@@ -145,10 +148,11 @@ private:
     // Index into pipelines_ for the swapchain's format, found once SDL has made the swapchain: a window claimed while
     // minimised may have none yet.
     std::optional<size_t> pipeline;
-    RenderTargets         targets;            // Made the first time the window is drawn, then kept.
-    SDL_GPUTexture *      texture  = nullptr; // Borrowed from SDL until the frame is submitted; null if none this frame.
-    bool                  acquired = false;   // Whether the texture was asked for this frame (it may still be null).
-    bool                  cleared  = false;   // Whether a Render() this frame has cleared it.
+    RenderTargets         targets;               // Made the first time the window is drawn, then kept.
+    uint32_t              presentMode = 0;       // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
+    SDL_GPUTexture *      texture     = nullptr; // Borrowed from SDL until the frame is submitted; null if none this frame.
+    bool                  acquired    = false;   // Whether the texture was asked for this frame (it may still be null).
+    bool                  cleared     = false;   // Whether a Render() this frame has cleared it.
   };
 
   // Where Draw() draws.
@@ -202,6 +206,13 @@ public:
   // The most instances one Render() or RenderToImage() can draw: past it, D24_UNORM would not keep their depths apart.
   static constexpr size_t MAX_INSTANCES_PER_RENDER = ( size_t{ 1 } << 23 ) - 1;
 
+  // The backend's ID, under which its options are saved.
+  static constexpr std::string_view BACKEND_ID = "sdl_gpu";
+
+  // The options' IDs.
+  static constexpr OptionID ANTIALIASING = 0; // A choice among "off", "msaa2", "msaa4" and "msaa8", those the GPU can do.
+  static constexpr OptionID VSYNC        = 1; // A bool.
+
 private:
   window::SDLWindowManager & windows_;
   // Declared before every resource, so it is destroyed after them.
@@ -209,7 +220,11 @@ private:
   Shader                               vertexShader_;
   Shader                               fragmentShader_;
   uint32_t                             depthFormat_{ 0 }; // An SDL_GPUTextureFormat.
-  uint32_t                             sampleCount_{ 1 }; // Samples per pixel: 1, 2, 4 or 8.
+  uint32_t                             sampleCount_{ 1 }; // Samples per pixel in use: 1, 2, 4 or 8.
+  bool                                 vsync_{ true };    // Whether windows present with vsync, as in use.
+  OptionSet                            options_;
+  std::vector<uint32_t>                antialiasingSamples_;     // Samples per pixel of each ANTIALIASING choice.
+  bool                                 optionsChanged_{ false }; // Whether options_ has changes not yet in use.
   std::vector<FormatPipeline>          pipelines_;
   std::vector<MeshRange>               meshes_; // By MeshID index.
   GeometryStream<std::array<float, 2>> positions_;
@@ -231,10 +246,10 @@ private:
 
 public:
   // Creates the GPU device, with whichever SDL_GPU driver SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER
-  // chooses one), picks the depth format and sample count, and starts observing the window manager. The manager's video
-  // subsystem must be up, as it is while the manager lives. Fails if the sample count is not 1, 2, 4 or 8, with SDL's
-  // error if no device can be created, or if the GPU has neither D32_FLOAT nor D24_UNORM depth.
-  explicit SDLGPURenderer2D( window::SDLWindowManager & windows, const SDLGPURenderer2DSettings & settings = {} );
+  // chooses one), picks the depth format, describes the options the GPU supports, set to their defaults, and starts
+  // observing the window manager. The manager's video subsystem must be up, as it is while the manager lives. Fails with
+  // SDL's error if no device can be created, or if the GPU has neither D32_FLOAT nor D24_UNORM depth.
+  explicit SDLGPURenderer2D( window::SDLWindowManager & windows );
 
   SDLGPURenderer2D( const SDLGPURenderer2D & )             = delete;
   SDLGPURenderer2D & operator=( const SDLGPURenderer2D & ) = delete;
@@ -242,14 +257,24 @@ public:
   // Submits any unfinished frame, waits for the GPU, releases every claimed window and stops observing the manager.
   ~SDLGPURenderer2D() override;
 
+  // Returns BACKEND_ID.
+  [[nodiscard]] std::string_view BackendID() const noexcept override;
+
+  // Returns the options the GPU supports, described in the class comment; their IDs are ANTIALIASING and VSYNC.
+  [[nodiscard]] Options & GetOptions() override;
+
   // Returns the name of the SDL_GPU driver in use, such as "vulkan" or "direct3d12".
   [[nodiscard]] const char * DriverName() const;
 
   // Returns how many windows are claimed for the GPU.
   [[nodiscard]] size_t ClaimedWindowCount() const noexcept;
 
-  // Returns the samples per pixel in use: the requested count, or the most below it the GPU supports.
+  // Returns the samples per pixel in use: ANTIALIASING's, once it has taken effect.
   [[nodiscard]] uint32_t SampleCount() const noexcept;
+
+  // Returns whether the window's swapchain presents with vsync, or nothing if the window is not claimed. With VSYNC
+  // off it still does if the swapchain supports neither mailbox nor immediate presentation.
+  [[nodiscard]] std::optional<bool> WaitsForVsync( WindowID window ) const;
 
   // Returns the pixel size of the window's colour and depth textures, or nothing if it has none (it has not been drawn,
   // or it is not claimed).
@@ -278,7 +303,8 @@ public:
   // mesh does not exist or SDL fails.
   void Render( WindowID window, const View2D & view, std::span<const MeshInstance> instances ) override;
 
-  // Submits the frame, presenting every window rendered in it. Fails if no frame is started or SDL fails.
+  // Submits the frame, presenting every window rendered in it, then puts options changed during the frame into use.
+  // Fails if no frame is started or SDL fails.
   void EndFrame() override;
 
   // Draws the instances through the view into a new offscreen image of the given pixel size (the coordinates
@@ -296,6 +322,24 @@ public:
   [[nodiscard]] size_t LastCommandCount() const noexcept;
 
 private:
+  // Returns every option's descriptor, by ID.
+  [[nodiscard]] std::span<const OptionDescriptor> Descriptors() const override;
+
+  // Returns the option's value, which may not have taken effect yet. Fails if no option has the ID.
+  [[nodiscard]] OptionValue Get( OptionID option ) const override;
+
+  // Sets the option, putting it into use at once outside a frame and after EndFrame() during one. Fails if no option
+  // has the ID or the value is invalid, such as a sample count the GPU cannot do.
+  void Set( OptionID option, const OptionValue & value ) override;
+
+  // Puts the options' values into use: drops the pipelines and window targets if the sample count changed, and sets
+  // every claimed window's present mode if vsync changed.
+  void ApplyOptions();
+
+  // Sets the claimed window's present mode to what vsync_ asks for, as near as its swapchain allows. Logs a warning and
+  // keeps the present mode if SDL refuses.
+  void ApplyPresentMode( Claim & claim );
+
   // Releases the window's claim before the window manager destroys it. Fails during a frame in which the window was
   // rendered.
   void OnWindowClosing( WindowID window, SDL_Window * native ) override;

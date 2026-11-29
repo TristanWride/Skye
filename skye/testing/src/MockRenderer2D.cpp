@@ -4,6 +4,17 @@
 
 namespace skye::testing {
 
+MockRenderer2D::MockRenderer2D( std::span<const OptionDescriptor> options )
+  : options_{ options } {}
+
+std::string_view MockRenderer2D::BackendID() const noexcept {
+  return BACKEND_ID;
+}
+
+FakeOptions & MockRenderer2D::GetOptions() {
+  return options_;
+}
+
 void MockRenderer2D::CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( mesh == 0 ) util::Fail( "Mesh ID 0 is never valid." );
   if ( meshes_.contains( mesh ) ) util::Fail( "Mesh {} already exists.", mesh );

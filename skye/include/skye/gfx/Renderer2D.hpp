@@ -1,11 +1,13 @@
 #pragma once
 
+#include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
 
 #include <array>
 #include <cstdint>
 #include <span>
+#include <string_view>
 
 namespace skye::gfx {
 
@@ -63,10 +65,20 @@ void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std:
 // Mesh IDs are chosen by the caller (RenderSystem), which validates the geometry and passes only IDs of live meshes.
 // Meshes can be created and destroyed at any time, including during a frame; a Render() already made keeps drawing
 // the meshes as they were.
+// Each backend describes the options it supports on this device (antialiasing, vsync and the like) through
+// GetOptions(), so a generic menu can offer them, and names itself with a stable BackendID(), under which its choices
+// are saved. Options may be changed at any time; a change made during a frame takes effect once the frame has ended.
 // Not thread-safe.
 class Renderer2D {
 public:
   virtual ~Renderer2D() = default;
+
+  // Returns the backend's stable name, such as "sdl_gpu": lower case, never translated, and the same in every version,
+  // since saved settings are kept under it.
+  [[nodiscard]] virtual std::string_view BackendID() const noexcept = 0;
+
+  // Returns the options the backend supports on this device, with only the choices the device can do.
+  [[nodiscard]] virtual Options & GetOptions() = 0;
 
   // Stores a mesh under an ID, for Render() to draw: its vertices' positions in local space, and counter-clockwise
   // triangles as indices into them. The spans need only stay valid during the call. Fails if the ID is 0 or in use, or

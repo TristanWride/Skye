@@ -13,8 +13,12 @@
 #include <iterator>
 #include <limits>
 #include <span>
+#include <string>
+#include <string_view>
 #include <tuple>
 #include <type_traits>
+#include <utility>
+#include <variant>
 
 namespace skye::gfx {
 
@@ -67,6 +71,27 @@ constexpr float CLEAR_DEPTH = 1;
 // is exact. In D24_UNORM, depth d is stored as d * ( 2^24 - 1 ) rounded, which keeps each of these depths 1 apart while
 // ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
 constexpr float DEPTH_STEP = 1.0f / 16777216.0f;
+
+// An ANTIALIASING choice: its saved key, display text and samples per pixel.
+struct AntialiasingChoice {
+  std::string_view key;
+  std::string_view label;
+  uint32_t         samples = 1;
+};
+
+// Every ANTIALIASING choice, fewest samples first; those the GPU cannot do are left out.
+constexpr auto ANTIALIASING_CHOICES = std::array{
+  AntialiasingChoice{ .key = "off", .label = "Off", .samples = 1 },
+  AntialiasingChoice{ .key = "msaa2", .label = "MSAA 2x", .samples = 2 },
+  AntialiasingChoice{ .key = "msaa4", .label = "MSAA 4x", .samples = 4 },
+  AntialiasingChoice{ .key = "msaa8", .label = "MSAA 8x", .samples = 8 },
+};
+
+// ANTIALIASING's default samples per pixel, or the most below it the GPU can do.
+constexpr uint32_t DEFAULT_SAMPLES = 4;
+
+// Claim::presentMode starts as 0, which must be the mode SDL claims windows with.
+static_assert( SDL_GPU_PRESENTMODE_VSYNC == 0 );
 
 // Releases a fence of the device it holds.
 struct FenceDeleter {
@@ -132,7 +157,7 @@ void SDLGPURenderer2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) co
   SDL_ReleaseGPUTexture( device, texture );
 }
 
-SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, const SDLGPURenderer2DSettings & settings )
+SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
   : windows_{ windows } {
   // The draw commands are uploaded byte for byte as SDL's.
   static_assert( sizeof( DrawCommand ) == sizeof( SDL_GPUIndexedIndirectDrawCommand ) );
@@ -141,9 +166,6 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, const SD
   static_assert( offsetof( DrawCommand, firstIndex ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, first_index ) );
   static_assert( offsetof( DrawCommand, vertexOffset ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, vertex_offset ) );
   static_assert( offsetof( DrawCommand, firstInstance ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, first_instance ) );
-
-  if ( settings.sampleCount != 1 && settings.sampleCount != 2 && settings.sampleCount != 4 && settings.sampleCount != 8 )
-    util::Fail( "The sample count must be 1, 2, 4 or 8, not {}.", settings.sampleCount );
 
 #ifdef NDEBUG
   constexpr bool DEBUG_MODE = false;
@@ -193,16 +215,35 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, const SD
   }
   if ( depthFormat_ == 0 ) util::Fail( "The GPU supports neither D32_FLOAT nor D24_UNORM depth targets." );
 
-  // Every format drawn at once must take the count, so it falls back to the most they all do.
+  // Every format drawn at once must take a count for it to be offered. The default is the most up to 4.
   const auto formats   = std::array{ IMAGE_FORMAT, SWAPCHAIN_FORMAT, static_cast<SDL_GPUTextureFormat>( depthFormat_ ) };
   const auto supported = [&]( uint32_t samples ) {
     return std::ranges::all_of( formats, [&]( SDL_GPUTextureFormat format ) {
       return SDL_GPUTextureSupportsSampleCount( device_.get(), format, SampleCountOf( samples ) );
     } );
   };
-  sampleCount_ = settings.sampleCount;
-  while ( sampleCount_ > 1 && !supported( sampleCount_ ) )
-    sampleCount_ /= 2;
+  auto antialiasing = ChoiceDomain{};
+  auto defaultIndex = uint32_t{ 0 };
+  for ( const AntialiasingChoice & choice : ANTIALIASING_CHOICES ) {
+    if ( choice.samples > 1 && !supported( choice.samples ) ) continue;
+
+    if ( choice.samples <= DEFAULT_SAMPLES ) defaultIndex = static_cast<uint32_t>( antialiasing.choices.size() );
+    antialiasing.choices.push_back( MenuText{ .key = std::string{ choice.key }, .label = std::string{ choice.label } } );
+    antialiasingSamples_.push_back( choice.samples );
+  }
+  sampleCount_ = antialiasingSamples_[defaultIndex];
+
+  // Added in ID order.
+  std::ignore = options_.Add( OptionDescriptor{
+    .text         = { .key = "antialiasing", .label = "Display.Antialiasing" },
+    .domain       = std::move( antialiasing ),
+    .defaultValue = OptionChoice{ defaultIndex },
+  } );
+  std::ignore = options_.Add( OptionDescriptor{
+    .text         = { .key = "vsync", .label = "Display.Vertical Sync" },
+    .domain       = BoolDomain{},
+    .defaultValue = true,
+  } );
 
   windows_.AddObserver( *this );
 }
@@ -223,8 +264,23 @@ size_t SDLGPURenderer2D::ClaimedWindowCount() const noexcept {
   return claims_.size();
 }
 
+std::string_view SDLGPURenderer2D::BackendID() const noexcept {
+  return BACKEND_ID;
+}
+
+Options & SDLGPURenderer2D::GetOptions() {
+  return *this;
+}
+
 uint32_t SDLGPURenderer2D::SampleCount() const noexcept {
   return sampleCount_;
+}
+
+std::optional<bool> SDLGPURenderer2D::WaitsForVsync( WindowID window ) const {
+  const auto found = std::ranges::find( claims_, window, &Claim::window );
+  if ( found == claims_.end() ) return std::nullopt;
+
+  return found->presentMode == static_cast<uint32_t>( SDL_GPU_PRESENTMODE_VSYNC );
 }
 
 std::optional<std::array<uint32_t, 2>> SDLGPURenderer2D::TargetSize( WindowID window ) const {
@@ -343,6 +399,8 @@ void SDLGPURenderer2D::EndFrame() {
 
   if ( !SDL_SubmitGPUCommandBuffer( commandBuffer_.release() ) )
     util::Fail( "Could not submit the frame's GPU commands: {}", SDL_GetError() );
+
+  if ( optionsChanged_ ) ApplyOptions();
 }
 
 std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
@@ -431,6 +489,65 @@ size_t SDLGPURenderer2D::LastCommandCount() const noexcept {
   return commands_.size();
 }
 
+std::span<const OptionDescriptor> SDLGPURenderer2D::Descriptors() const {
+  return options_.Descriptors();
+}
+
+OptionValue SDLGPURenderer2D::Get( OptionID option ) const {
+  return options_.Get( option );
+}
+
+void SDLGPURenderer2D::Set( OptionID option, const OptionValue & value ) {
+  if ( !options_.Set( option, value ) ) return;
+
+  // A frame draws one way throughout: its pipelines and targets stay until it is submitted.
+  optionsChanged_ = true;
+  if ( commandBuffer_ == nullptr ) ApplyOptions();
+}
+
+void SDLGPURenderer2D::ApplyOptions() {
+  optionsChanged_ = false;
+
+  const uint32_t samples = antialiasingSamples_[std::get<OptionChoice>( options_.Get( ANTIALIASING ) ).index];
+  if ( samples != sampleCount_ ) {
+    // Pipelines and targets are made for one count. SDL keeps released ones alive while submitted commands use them.
+    sampleCount_ = samples;
+    pipelines_.clear();
+    for ( Claim & claim : claims_ ) {
+      claim.pipeline.reset();
+      claim.targets = RenderTargets{};
+    }
+  }
+
+  const bool vsync = std::get<bool>( options_.Get( VSYNC ) );
+  if ( vsync != vsync_ ) {
+    vsync_ = vsync;
+    for ( Claim & claim : claims_ )
+      ApplyPresentMode( claim );
+  }
+}
+
+void SDLGPURenderer2D::ApplyPresentMode( Claim & claim ) {
+  // Mailbox replaces the queued frame rather than tearing, so it is preferred to immediate; vsync is always supported.
+  auto mode = SDL_GPU_PRESENTMODE_VSYNC;
+  if ( !vsync_ ) {
+    for ( const SDL_GPUPresentMode unsynced : { SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE } ) {
+      if ( SDL_WindowSupportsGPUPresentMode( device_.get(), claim.native, unsynced ) ) {
+        mode = unsynced;
+        break;
+      }
+    }
+  }
+  if ( static_cast<uint32_t>( mode ) == claim.presentMode ) return;
+
+  // A refusal is no reason to stop rendering: the window keeps presenting as it did.
+  if ( !SDL_SetGPUSwapchainParameters( device_.get(), claim.native, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode ) ) {
+    SDL_LogWarn( SDL_LOG_CATEGORY_GPU, "Could not change window %u's present mode: %s", claim.window, SDL_GetError() );
+    return;
+  }
+  claim.presentMode = static_cast<uint32_t>( mode );
+}
+
 void SDLGPURenderer2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
   const auto found = std::ranges::find( claims_, window, &Claim::window );
   if ( found == claims_.end() ) return;
@@ -460,7 +577,9 @@ SDLGPURenderer2D::Claim * SDLGPURenderer2D::ClaimOf( WindowID window ) {
   if ( !SDL_ClaimWindowForGPUDevice( device_.get(), native ) )
     util::Fail( "Could not claim window {} for the GPU: {}", window, SDL_GetError() );
 
-  return &claims_.emplace_back( Claim{ .window = window, .native = native } );
+  Claim & claim = claims_.emplace_back( Claim{ .window = window, .native = native } );
+  if ( !vsync_ ) ApplyPresentMode( claim );
+  return &claim;
 }
 
 size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
