@@ -135,11 +135,14 @@ private:
   using CommandBuffer  = std::unique_ptr<SDL_GPUCommandBuffer, CommandBufferSubmitter>;
   using Texture        = std::unique_ptr<SDL_GPUTexture, TextureDeleter>;
 
+  // How many pipelines a format has: opaque or translucent, each unmirrored or mirrored.
+  static constexpr size_t PIPELINES_PER_FORMAT = 4;
+
   // The pipelines for one target texture format (an SDL_GPUTextureFormat), by PipelineIndex(): opaque or translucent,
   // and unmirrored (front faces wind counter-clockwise) or mirrored (front faces wind clockwise).
   struct FormatPipeline {
-    uint32_t                format = 0;
-    std::array<Pipeline, 4> pipelines;
+    uint32_t                                   format = 0;
+    std::array<Pipeline, PIPELINES_PER_FORMAT> pipelines;
   };
 
   // The textures a target is drawn through: a multisampled colour texture that is resolved into it (null without
@@ -217,6 +220,12 @@ public:
 
   // The backend's ID, which names its config file (see GraphicsConfigName()).
   static constexpr std::string_view BACKEND_ID = "sdl_gpu";
+
+  // The options' saved keys, and the labels menus show.
+  static constexpr std::string_view ANTIALIASING_KEY   = "antialiasing";
+  static constexpr std::string_view ANTIALIASING_LABEL = "Display.Antialiasing";
+  static constexpr std::string_view VSYNC_KEY          = "vsync";
+  static constexpr std::string_view VSYNC_LABEL        = "Display.Vertical Sync";
 
   // The options' IDs.
   static constexpr OptionID ANTIALIASING = 0; // A choice among "off", "msaa2", "msaa4" and "msaa8", those the GPU can do.
@@ -389,6 +398,9 @@ private:
 
   // Returns a live mesh's range. Fails if no mesh has the ID.
   [[nodiscard]] const MeshRange & RangeOf( MeshID mesh ) const;
+
+  // Fails if the mesh does not exist.
+  void CheckMesh( MeshID mesh ) const;
 
   // Packs every live mesh's geometry to the front of the streams, which are then uploaded whole before the next draw.
   void Compact();

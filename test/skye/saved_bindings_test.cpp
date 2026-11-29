@@ -4,12 +4,12 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/SavedBindings.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -81,5 +81,5 @@ TEST( SavedBindingsTest, ConvertsCurrentBindings ) {
 }
 
 TEST( SavedBindingsTest, ControlsWithoutNamesCannotBeWritten ) {
-  EXPECT_THROW( std::ignore = FormatSavedBindings( Bindings{ { Key::Unknown } } ), Failure );
+  EXPECT_FAILURE( FormatSavedBindings( Bindings{ { Key::Unknown } } ) );
 }

@@ -7,7 +7,6 @@
 
 #include <cstdint>
 #include <optional>
-#include <tuple>
 
 namespace skye::input {
 
@@ -105,7 +104,7 @@ bool SDLInputService::IsDown( MouseButton button ) const {
 
 std::array<float, 2> SDLInputService::MousePosition() const {
   auto position = std::array<float, 2>{};
-  std::ignore   = SDL_GetMouseState( &position[0], &position[1] );
+  SDL_GetMouseState( &position[0], &position[1] );
   return position;
 }
 
@@ -123,17 +122,17 @@ void SDLInputService::SetCursorMode( WindowID window, CursorMode mode ) {
   // reads SDL's state, so it reports what SDL actually did.
   switch ( mode ) {
     case CursorMode::Normal:
-      std::ignore = SDL_SetWindowRelativeMouseMode( native, false );
-      std::ignore = SDL_ShowCursor();
+      SDL_SetWindowRelativeMouseMode( native, false );
+      SDL_ShowCursor();
       break;
 
     case CursorMode::Hidden:
-      std::ignore = SDL_SetWindowRelativeMouseMode( native, false );
-      std::ignore = SDL_HideCursor();
+      SDL_SetWindowRelativeMouseMode( native, false );
+      SDL_HideCursor();
       break;
 
     case CursorMode::Relative:
-      std::ignore = SDL_SetWindowRelativeMouseMode( native, true );
+      SDL_SetWindowRelativeMouseMode( native, true );
       break;
 
     default:
@@ -150,11 +149,11 @@ CursorMode SDLInputService::CurrentCursorMode( WindowID window ) const {
 }
 
 void SDLInputService::StartTextInput( WindowID window ) {
-  std::ignore = SDL_StartTextInput( windows_.NativeWindow( window ) );
+  SDL_StartTextInput( windows_.NativeWindow( window ) );
 }
 
 void SDLInputService::StopTextInput( WindowID window ) {
-  std::ignore = SDL_StopTextInput( windows_.NativeWindow( window ) );
+  SDL_StopTextInput( windows_.NativeWindow( window ) );
 }
 
 bool SDLInputService::IsTextInputActive( WindowID window ) const {

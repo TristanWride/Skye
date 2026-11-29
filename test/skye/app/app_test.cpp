@@ -4,7 +4,6 @@
 
 #include <cstdio>
 #include <string>
-#include <tuple>
 
 namespace {
 
@@ -20,9 +19,9 @@ struct StorageFolderRemover {
     const auto application = std::string{ path };
     SDL_free( path );
 
-    std::ignore                    = SDL_RemovePath( application.c_str() );
+    SDL_RemovePath( application.c_str() );
     const std::string organisation = application.substr( 0, application.find_last_of( "/\\", application.size() - 2 ) + 1 );
-    std::ignore                    = SDL_RemovePath( organisation.c_str() );
+    SDL_RemovePath( organisation.c_str() );
   }
 };
 
@@ -41,7 +40,15 @@ bool skye::app_test::UsesOffscreenDriver() {
   return true;
 }
 
-skye::AppResult skye::app_test::Fail( std::string_view why ) {
+void skye::app_test::ReportFailure( std::string_view why ) {
   std::fprintf( stderr, "sdl_app_test: %.*s\n", static_cast<int>( why.size() ), why.data() );
+}
+
+void skye::app_test::ReportCleanup( const std::expected<void, std::string> & result ) {
+  if ( !result ) ReportFailure( "clean-up failed: " + result.error() );
+}
+
+skye::AppResult skye::app_test::Fail( std::string_view why ) {
+  ReportFailure( why );
   return AppResult::Failure;
 }

@@ -1,6 +1,7 @@
 #include "skye/MenuText.hpp"
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/FakeOptions.hpp"
 
 #include <gtest/gtest.h>
@@ -10,7 +11,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -144,8 +144,8 @@ TEST( OptionsTest, FormatsValuesAsTheyAreSaved ) {
   EXPECT_EQ( skye::FormatOptionValue( RENDER_SCALE, 0.3 ), "0.3" );
   EXPECT_EQ( skye::FormatOptionValue( ANTIALIASING, OptionChoice{ 1 } ), "msaa2" );
 
-  EXPECT_THROW( std::ignore = skye::FormatOptionValue( FPS_LIMIT, int64_t{ 1 } ), Failure );
-  EXPECT_THROW( std::ignore = skye::FormatOptionValue( VSYNC, OptionChoice{ 0 } ), Failure );
+  EXPECT_FAILURE( skye::FormatOptionValue( FPS_LIMIT, int64_t{ 1 } ) );
+  EXPECT_FAILURE( skye::FormatOptionValue( VSYNC, OptionChoice{ 0 } ) );
 }
 
 TEST( OptionsTest, ParsesSavedValues ) {
@@ -183,9 +183,7 @@ TEST( OptionsTest, RoundTripsEveryValueThroughText ) {
 }
 
 TEST( OptionSetTest, GivesIDsInOrderAndStartsAtTheDefaults ) {
-  auto set = OptionSet{};
-  for ( size_t i = 0; i < ALL.size(); ++i )
-    EXPECT_EQ( set.Add( ALL[i] ), static_cast<OptionID>( i ) );
+  const auto set = OptionSet{ ALL };
 
   ASSERT_EQ( set.Descriptors().size(), ALL.size() );
   for ( size_t i = 0; i < ALL.size(); ++i ) {
@@ -195,8 +193,8 @@ TEST( OptionSetTest, GivesIDsInOrderAndStartsAtTheDefaults ) {
 }
 
 TEST( OptionSetTest, SetsValidValuesAndSaysWhetherTheyChanged ) {
-  auto           set = OptionSet{};
-  const OptionID id  = set.Add( FPS_LIMIT );
+  auto           set = OptionSet{ { FPS_LIMIT } };
+  const OptionID id  = 0;
 
   EXPECT_TRUE( set.Set( id, int64_t{ 120 } ) );
   EXPECT_FALSE( set.Set( id, int64_t{ 120 } ) );
@@ -204,17 +202,21 @@ TEST( OptionSetTest, SetsValidValuesAndSaysWhetherTheyChanged ) {
 }
 
 TEST( OptionSetTest, FailsForUnknownIDsInvalidValuesAndRepeatedKeys ) {
-  auto           set = OptionSet{};
-  const OptionID id  = set.Add( ANTIALIASING );
+  auto           set = OptionSet{ { ANTIALIASING } };
+  const OptionID id  = 0;
 
   EXPECT_THROW( set.Set( id, OptionChoice{ 3 } ), Failure );
   EXPECT_THROW( set.Set( id, true ), Failure );
   EXPECT_THROW( set.Set( id + 1, OptionChoice{ 0 } ), Failure );
-  EXPECT_THROW( std::ignore = set.Get( id + 1 ), Failure );
-  EXPECT_THROW( std::ignore = set.Add( ANTIALIASING ), Failure );
-  EXPECT_THROW( std::ignore = set.Add( WithDefault( VSYNC, int64_t{ 0 } ) ), Failure );
+  EXPECT_FAILURE( set.Get( id + 1 ) );
   EXPECT_EQ( set.Get( id ), ANTIALIASING.defaultValue );
   EXPECT_EQ( set.Descriptors().size(), 1u );
+}
+
+TEST( OptionSetTest, FailsForInvalidDescriptorsAndRepeatedKeys ) {
+  EXPECT_THROW( OptionSet( { ANTIALIASING, ANTIALIASING } ), Failure );
+  EXPECT_THROW( OptionSet( { VSYNC, WithDefault( VSYNC, int64_t{ 0 } ) } ), Failure );
+  EXPECT_THROW( OptionSet( { WithDefault( VSYNC, int64_t{ 0 } ) } ), Failure );
 }
 
 TEST( FakeOptionsTest, GetsAndSetsByID ) {

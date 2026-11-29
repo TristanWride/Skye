@@ -12,7 +12,6 @@
 #include <concepts>
 #include <cstdint>
 #include <span>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -38,7 +37,9 @@ concept RenderComponent = std::same_as<T, Transform2D> || std::same_as<T, Mesh2D
 //    Renderer2D), so it is also the depth order, however sparse the layer values are.
 // 2. For each Camera2D whose window is open, in entity index order, hands the camera's window, view and every instance
 //    to the renderer, which draws them in one go. Cameras of windows that are closed (or 0) are skipped, and windows
-//    with no camera are not rendered.
+//    with no camera are not rendered. The skip asks the window manager whether the ID is open, which without
+//    generations (release builds) cannot tell a closed window from a new one in its slot: destroy or retarget a camera
+//    before closing its window.
 // The components are stored in ComponentStorages registered with the registry, so EntityRegistry::DestroyEntity()
 // removes them. The registry, renderer and window manager must outlive the system.
 // Not thread-safe.
@@ -99,18 +100,20 @@ public:
   void DestroyMesh( MeshID mesh );
 
   // Fails if the mesh ID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS), where
-  // Render() still fails for a destroyed mesh, in the renderer.
+  // Render() still fails for a destroyed mesh, in the renderer. A debug check only: never branch on it or rely on it
+  // for behaviour.
   constexpr void CheckID( MeshID mesh ) const {
     meshIDs_.CheckID( mesh );
   }
 
-  // Returns whether the mesh is alive: created and not yet destroyed.
+  // Returns whether the mesh is alive: created and not yet destroyed. Without generations (release builds) a destroyed
+  // mesh's reused ID looks alive, so use it to answer a question, never to decide whether to draw.
   [[nodiscard]] bool IsMeshAlive( MeshID mesh ) const noexcept;
 
   // Gives the entity a T component. Fails if the entity is not alive or already has a T.
   template <RenderComponent T>
   void AddComponent( EntityID entity, T component ) {
-    std::ignore = StorageOf<T>( *this ).Create( entity, std::move( component ) );
+    StorageOf<T>( *this ).Create( entity, std::move( component ) );
   }
 
   // Removes the entity's T component. Fails if it has none.

@@ -2,6 +2,7 @@
 
 #include "skye/Ini.hpp"
 #include "skye/MenuText.hpp"
+#include "skye/Text.hpp"
 #include "skye/Util.hpp"
 
 #include <algorithm>
@@ -15,6 +16,8 @@ namespace skye {
 
 namespace {
 
+constexpr std::string_view FILE_EXTENSION = ".ini";
+
 // Returns whether two names are the same, ignoring ASCII case. Names are ASCII by MenuText's key rules.
 [[nodiscard]] bool SameName( std::string_view a, std::string_view b ) noexcept {
   const auto lower = []( char c ) { return c >= 'A' && c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c; };
@@ -26,7 +29,7 @@ namespace {
 void ValidateRoot( std::string_view root ) {
   if ( root.empty() ) util::Fail( "The config root directory must not be empty." );
 
-  for ( const auto part : std::views::split( root, '/' ) )
+  for ( const auto part : std::views::split( root, STORAGE_PATH_SEPARATOR ) )
     ValidateMenuKey( std::string_view{ part.begin(), part.end() } );
 }
 
@@ -94,7 +97,7 @@ std::expected<void, std::string> ConfigHandler::Write( std::span<const ConfigPai
   CheckLive();
 
   // Built and checked in full before anything is written, so a bad pair leaves the file as it was.
-  auto section = IniDocument::Section{ .name = "", .entries = {} };
+  auto section = IniDocument::Section{ .name = std::string{ INI_UNNAMED_SECTION }, .entries = {} };
   for ( const ConfigPair & pair : pairs )
     section.entries.push_back( IniDocument::Entry{ .key = pair.key, .value = pair.value } );
   auto document = IniDocument{};
@@ -148,15 +151,15 @@ const std::string & ConfigManager::Root() const noexcept {
 std::string ConfigManager::PathFor( std::string_view name ) const {
   ValidateMenuKey( name );
 
-  auto path = root_ + "/";
+  auto path = root_ + STORAGE_PATH_SEPARATOR;
   for ( const char c : name )
-    path += c == '.' ? '/' : c;
-  return path + ".ini";
+    path += c == MENU_GROUP_SEPARATOR ? STORAGE_PATH_SEPARATOR : c;
+  return path + std::string{ FILE_EXTENSION };
 }
 
 std::expected<void, std::string> ConfigManager::RemoveAll() {
   auto       result = std::expected<void, std::string>{};
-  const auto prefix = root_ + "/";
+  const auto prefix = root_ + STORAGE_PATH_SEPARATOR;
   for ( const std::string & file : storage_.ListFiles( root_ ) ) {
     // Checked again here, so a storage that lists more than it should can never make this touch other files.
     if ( !file.starts_with( prefix ) ) continue;
@@ -171,7 +174,7 @@ std::expected<void, std::string> ConfigManager::RemoveAll() {
 }
 
 std::expected<void, std::string> ConfigManager::MakeDirectoriesFor( std::string_view path ) {
-  for ( size_t slash = path.find( '/' ); slash != std::string_view::npos; slash = path.find( '/', slash + 1 ) )
+  for ( size_t slash = path.find( STORAGE_PATH_SEPARATOR ); slash != std::string_view::npos; slash = path.find( STORAGE_PATH_SEPARATOR, slash + 1 ) )
     if ( auto made = storage_.MakeDirectory( path.substr( 0, slash ) ); !made ) return made;
 
   return {};

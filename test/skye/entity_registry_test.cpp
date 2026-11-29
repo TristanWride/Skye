@@ -1,10 +1,12 @@
 #include "skye/Entity.hpp"
 #include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
-#include <tuple>
+#include <algorithm>
+#include <vector>
 
 TEST( EntityRegistryTest, CanCreateEntity ) {
   auto registry = skye::EntityRegistry{};
@@ -13,10 +15,12 @@ TEST( EntityRegistryTest, CanCreateEntity ) {
 }
 
 TEST( EntityRegistryTest, DestroyedIDIsReusedFirst ) {
-  auto registry               = skye::EntityRegistry{};
-  std::ignore                 = registry.CreateEntity();
-  const skye::EntityID second = registry.CreateEntity();
-  std::ignore                 = registry.CreateEntity();
+  auto                 registry = skye::EntityRegistry{};
+  const skye::EntityID first    = registry.CreateEntity();
+  const skye::EntityID second   = registry.CreateEntity();
+  const skye::EntityID third    = registry.CreateEntity();
+  EXPECT_EQ( first, 0 );
+  EXPECT_EQ( third, 2 );
 
   registry.DestroyEntity( second );
   const skye::EntityID recycled = registry.CreateEntity();
@@ -46,10 +50,11 @@ TEST( EntityRegistryTest, DestroyingOutOfRangeIDFails ) {
 
 TEST( EntityRegistryTest, CreatingPastLimitFails ) {
   auto registry = skye::EntityRegistry{};
-  for ( skye::EntityRegistry::size_type i = 0; i < skye::EntityRegistry::MAX_ENTITIES; ++i )
-    std::ignore = registry.CreateEntity();
+  auto created  = std::vector<skye::EntityID>( skye::EntityRegistry::MAX_ENTITIES );
+  std::ranges::generate( created, [&] { return registry.CreateEntity(); } );
+  EXPECT_EQ( created.size(), skye::EntityRegistry::MAX_ENTITIES );
 
-  EXPECT_THROW( std::ignore = registry.CreateEntity(), skye::util::Failure );
+  EXPECT_FAILURE( registry.CreateEntity() );
 }
 
 TEST( EntityRegistryTest, IsAliveTracksLifetime ) {

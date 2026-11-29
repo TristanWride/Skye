@@ -2,6 +2,7 @@
 #include "skye/App.hpp"
 #include "skye/Options.hpp"
 #include "skye/gfx/Renderer2D.hpp"
+#include "skye/sdl/SDLGPURenderer2D.hpp"
 #include "skye/sdl/SDLStorage.hpp"
 
 #include <memory>
@@ -9,7 +10,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 // A config/graphics/sdl_gpu.ini written before the runner starts is read by the backend itself when the runner creates
@@ -24,7 +24,10 @@ using skye::AppResult;
 using skye::SDLStorage;
 using skye::app_test::APP_IDENTITY;
 using skye::app_test::Fail;
+using skye::app_test::ReportCleanup;
+using skye::app_test::ReportFailure;
 using skye::gfx::Renderer2D;
+using skye::gfx::SDLGPURenderer2D;
 
 constexpr std::string_view PATH = "config/graphics/sdl_gpu.ini";
 
@@ -73,14 +76,14 @@ public:
 
   // Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
   ~GraphicsApp() override {
-    std::ignore = renderer_.RestoreDefaults();
-    std::ignore = TestStorage().RemoveFile( "config/graphics" );
-    std::ignore = TestStorage().RemoveFile( "config" );
+    ReportCleanup( renderer_.RestoreDefaults() );
+    ReportCleanup( TestStorage().RemoveFile( "config/graphics" ) );
+    ReportCleanup( TestStorage().RemoveFile( "config" ) );
   }
 
   AppResult Iterate() override {
     skye::Options & options = renderer_.GetOptions();
-    const auto      vsync   = skye::FindOption( options, "vsync" );
+    const auto      vsync   = skye::FindOption( options, SDLGPURenderer2D::VSYNC_KEY );
     if ( !vsync ) return Fail( "There is no vsync option" );
 
     options.Set( *vsync, true );
@@ -89,7 +92,7 @@ public:
 
     if ( !renderer_.RestoreDefaults() ) return Fail( "Restoring the defaults failed" );
     if ( TestStorage().ReadFile( PATH ) ) return Fail( "Restoring the defaults left the file" );
-    if ( SavedValue( options, "antialiasing" ) == "off" ) return Fail( "Restoring the defaults kept antialiasing off" );
+    if ( SavedValue( options, SDLGPURenderer2D::ANTIALIASING_KEY ) == "off" ) return Fail( "Restoring the defaults kept antialiasing off" );
     return AppResult::Success;
   }
 };
@@ -102,14 +105,14 @@ std::unique_ptr<App> skye::CreateApp( AppContext & context, std::span<char * con
   Renderer2D & renderer = context.render.Renderer();
   auto         app      = std::make_unique<GraphicsApp>( renderer ); // Cleans up if a check fails.
   const auto   fail     = [&]( std::string_view why ) {
-    std::ignore = Fail( why );
+    ReportFailure( why );
     return nullptr;
   };
 
   if ( !WRITER.written ) return fail( "Could not write the saved options" );
   if ( context.config.PathFor( gfx::GraphicsConfigName( renderer.BackendID() ) ) != PATH ) return fail( "The graphics options are not saved in config/graphics/sdl_gpu.ini" );
-  if ( SavedValue( renderer.GetOptions(), "vsync" ) != "false" ) return fail( "vsync = false was not loaded before CreateApp()" );
-  if ( SavedValue( renderer.GetOptions(), "antialiasing" ) != "off" ) return fail( "antialiasing = off was not loaded before CreateApp()" );
+  if ( SavedValue( renderer.GetOptions(), SDLGPURenderer2D::VSYNC_KEY ) != "false" ) return fail( "vsync = false was not loaded before CreateApp()" );
+  if ( SavedValue( renderer.GetOptions(), SDLGPURenderer2D::ANTIALIASING_KEY ) != "off" ) return fail( "antialiasing = off was not loaded before CreateApp()" );
 
   // The runner logs the messages after CreateApp(); taken here, they are checked instead.
   const std::vector<std::string> messages = renderer.TakeConfigMessages();

@@ -5,6 +5,9 @@
 
 namespace skye {
 
+// Separates the groups (menu subsections) in a key or a label.
+inline constexpr char MENU_GROUP_SEPARATOR = '.';
+
 // The two names of something a player can configure, such as an option or an input action: the text menus show and
 // settings files save. It is cold data, used only to build menus, read and write settings files and debug; nothing
 // that runs every frame looks at it. Code refers to configurable things by small IDs instead, given out when they are

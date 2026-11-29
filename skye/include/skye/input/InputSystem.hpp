@@ -124,7 +124,8 @@ public:
 //   then the current event carries on as if they had not been called (a component removed by RemoveComponent can
 //   still receive it), and IsSubscribed(), HasComponent() and the binding queries report the old state. CreateLayer()
 //   returns the new ID at once, usable in other deferred calls. Deferred calls about an entity that is destroyed
-//   before they are applied are dropped.
+//   before they are applied are cancelled when it is destroyed, so they never reach a new entity that gets its ID
+//   (which, without generations, cannot be told from it).
 //   An action binding added or removed during dispatch counts from the next platform event, even when the current one
 //   still has other actions to deliver.
 //   A state binding changed during dispatch shows the next time its state is polled: later in the same PollStates()
@@ -219,7 +220,16 @@ private:
     void OnWindowFocus( WindowID window, bool focused, uint64_t timestamp ) override;
   };
 
-  using DeferredCall = std::move_only_function<void()>;
+  // A call queued during dispatch. Calls about an entity are cancelled if the entity is destroyed before they run.
+  struct DeferredCall {
+    std::optional<EntityID>         entity; // The entity the call is about, or nothing.
+    std::move_only_function<void()> run;    // Null once cancelled.
+  };
+
+  // Marks an entity that has deferred calls queued: its destruction releases the mark, which cancels the calls. An
+  // entity's calls cannot rely on asking whether its ID is still alive, as without generations a destroyed entity's
+  // slot, reused by a new entity, cannot be told apart.
+  struct PendingMark {};
 
   // Keys first, then mouse buttons.
   static constexpr size_t SOURCE_COUNT = KEY_COUNT + MOUSE_BUTTON_COUNT;
@@ -228,10 +238,28 @@ public:
   // The name of the system's config file: config/controls.ini under ConfigManager's default root.
   static constexpr std::string_view CONFIG_NAME = "controls";
 
+  // The keys and labels of the built-in inputs (MouseMotion(), MouseWheel(), TextInput(), Quit(), WindowCloseRequested(),
+  // WindowResized() and WindowFocus()), in the reserved "skye" group.
+  static constexpr std::string_view MOUSE_MOTION_KEY             = "skye.mouse_motion";
+  static constexpr std::string_view MOUSE_MOTION_LABEL           = "Built-in.Mouse Motion";
+  static constexpr std::string_view MOUSE_WHEEL_KEY              = "skye.mouse_wheel";
+  static constexpr std::string_view MOUSE_WHEEL_LABEL            = "Built-in.Mouse Wheel";
+  static constexpr std::string_view TEXT_INPUT_KEY               = "skye.text_input";
+  static constexpr std::string_view TEXT_INPUT_LABEL             = "Built-in.Text Input";
+  static constexpr std::string_view QUIT_KEY                     = "skye.quit";
+  static constexpr std::string_view QUIT_LABEL                   = "Built-in.Quit";
+  static constexpr std::string_view WINDOW_CLOSE_REQUESTED_KEY   = "skye.window_close_requested";
+  static constexpr std::string_view WINDOW_CLOSE_REQUESTED_LABEL = "Built-in.Window Close Requested";
+  static constexpr std::string_view WINDOW_RESIZED_KEY           = "skye.window_resized";
+  static constexpr std::string_view WINDOW_RESIZED_LABEL         = "Built-in.Window Resized";
+  static constexpr std::string_view WINDOW_FOCUS_KEY             = "skye.window_focus";
+  static constexpr std::string_view WINDOW_FOCUS_LABEL           = "Built-in.Window Focus";
+
 private:
   EntityRegistry &                                    registry_;
   InputService &                                      service_;
   ComponentStorage<Entry>                             entries_;
+  ComponentStorage<PendingMark>                       pending_;
   IDAllocator<InputID>                                inputIDs_{ 1 };
   IDAllocator<InputLayerID>                           layerIDs_{ 1 };
   std::vector<Input>                                  inputs_;          // Indexed by InputID; [0] unused.
@@ -249,10 +277,11 @@ private:
   std::array<bool, SOURCE_COUNT>                      heldByEvents_{}; // From platform events: only filters repeats and stray releases out of actions.
   BuiltIns                                            builtIns_;
   PlatformHandler                                     handler_{ *this };
-  std::vector<EntityID>                               recipients_; // Copy of one layer's subscribers for the current event.
+  std::vector<std::optional<EntityID>>                recipients_; // Copy of one layer's subscribers for the current event; emptied for an entity destroyed during it.
   std::vector<ActionTarget>                           firing_;     // Copy of the actions the current platform event fires.
   std::vector<std::unique_ptr<InputComponent>>        released_;   // Components destroyed during dispatch, deleted after it.
   std::vector<DeferredCall>                           deferred_;
+  std::vector<DeferredCall> *                         applying_{ nullptr }; // The calls ApplyDeferred() is running.
   bool                                                dispatching_{ false };
   ConfigHandler                                       config_;         // Cold.
   std::vector<SavedEntry>                             unclaimed_;      // Cold: saved entries for inputs not created yet, in file order.
@@ -495,6 +524,15 @@ public:
   [[nodiscard]] bool IsTextInputActive( WindowID window ) const;
 
 private:
+  // Fails if the key is Unknown or out of range.
+  static void CheckControl( Key key );
+
+  // Fails if the button is out of range.
+  static void CheckControl( MouseButton button );
+
+  // Fails if the control is Key::Unknown or out of range.
+  static void CheckControl( Control control );
+
   // Returns the source index of a key. Fails if the key is Unknown or out of range.
   [[nodiscard]] static size_t SourceOf( Key key );
 
@@ -509,6 +547,9 @@ private:
 
   // Returns the input's data. Fails if the ID is not of the given kind.
   [[nodiscard]] const Input & InputOf( InputID input, InputKind kind ) const;
+
+  // Fails if the ID is not a created input, or is not of the given kind.
+  void CheckInputKind( InputID input, InputKind kind ) const;
 
   // Fails if the ID is not a created input.
   void CheckInput( InputID input ) const;
@@ -532,11 +573,15 @@ private:
   // dispatch that a handler aborted by throwing.
   void BeginPlatformEvent();
 
-  // Runs call now, or after the current event if dispatching.
-  void RunOrDefer( DeferredCall call );
+  // Runs call now, or after the current event if dispatching. A call about an entity is dropped, if deferred, when the
+  // entity is destroyed before it runs.
+  void RunOrDefer( std::move_only_function<void()> call, std::optional<EntityID> entity = std::nullopt );
 
-  // Runs every deferred call, in order.
+  // Runs every deferred call, in order, skipping the cancelled ones.
   void ApplyDeferred();
+
+  // Cancels the deferred calls about the entity, which has been destroyed.
+  void CancelCalls( EntityID entity );
 
   // Fails unless the binding's control is valid, its trigger is Pressed or Released, and the ID is an action.
   void CheckBinding( InputID action, const ActionBinding & binding ) const;

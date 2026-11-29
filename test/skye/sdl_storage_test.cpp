@@ -7,7 +7,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -27,7 +26,7 @@ protected:
   void SetUp() override {
     SDL_Storage * probe = SDL_OpenUserStorage( ORGANISATION.data(), APPLICATION.data(), 0 );
     if ( probe == nullptr ) GTEST_SKIP() << "User storage cannot be opened here: " << SDL_GetError();
-    std::ignore = SDL_CloseStorage( probe );
+    SDL_CloseStorage( probe );
     RemoveTestFiles();
   }
 
@@ -39,10 +38,10 @@ protected:
     if ( path == nullptr ) return;
     const auto application = std::string{ path };
     SDL_free( path );
-    std::ignore = SDL_RemovePath( application.c_str() );
+    SDL_RemovePath( application.c_str() );
 
     const std::string organisation = application.substr( 0, application.find_last_of( "/\\", application.size() - 2 ) + 1 );
-    std::ignore                    = SDL_RemovePath( organisation.c_str() );
+    SDL_RemovePath( organisation.c_str() );
   }
 
   // Removes every file and directory the tests write, innermost first. SDL removes empty directories like files.

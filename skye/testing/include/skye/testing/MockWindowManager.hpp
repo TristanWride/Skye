@@ -64,11 +64,12 @@ public:
   // Closes the window.
   void CloseWindow( WindowID window ) override;
 
-  // Returns whether the ID names an open window.
+  // Returns whether the ID names an open window. Without generations (release builds) a closed window's reused ID names
+  // the new window, so never decide behaviour with it.
   [[nodiscard]] bool IsOpen( WindowID window ) const override;
 
   // Fails if the ID is not an open window's (it is stale, or was never opened). Does nothing in builds without
-  // generations (see ID_GENERATIONS).
+  // generations (see ID_GENERATIONS). A debug check only: never branch on it or rely on it for behaviour.
   constexpr void CheckID( WindowID window ) const {
     ids_.CheckID( window );
   }

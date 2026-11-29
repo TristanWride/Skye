@@ -2,6 +2,8 @@
 
 #include "skye/App.hpp"
 
+#include <expected>
+#include <string>
 #include <string_view>
 
 // Helpers shared by the SDL app test programs. Each program in this folder is run by Skye's SDL runner
@@ -19,6 +21,13 @@ inline const auto APP_IDENTITY = AppIdentity{ .organisation = "SkyeTest", .appli
 
 // Returns whether SDL is running its offscreen video driver, printing why the program will not run otherwise.
 [[nodiscard]] bool UsesOffscreenDriver();
+
+// Prints why the scenario failed.
+void ReportFailure( std::string_view why );
+
+// Prints why a clean-up step failed, if it did. Clean-up runs on every path, so a failure in it cannot fail the scenario
+// again; the message is for whoever reads the log.
+void ReportCleanup( const std::expected<void, std::string> & result );
 
 // Prints why the scenario failed and returns Failure.
 AppResult Fail( std::string_view why );

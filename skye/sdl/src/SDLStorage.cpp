@@ -5,7 +5,6 @@
 #include <cstdint>
 #include <format>
 #include <memory>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -16,7 +15,7 @@ namespace {
 // Closes a storage container whose closing result nobody needs.
 struct StorageCloser {
   void operator()( SDL_Storage * storage ) const noexcept {
-    std::ignore = SDL_CloseStorage( storage );
+    SDL_CloseStorage( storage );
   }
 };
 
@@ -47,7 +46,7 @@ void CollectFiles( SDL_Storage * storage, const std::string & directory, std::ve
   if ( !SDL_EnumerateStorageDirectory( storage, directory.c_str(), collect, &names ) ) return;
 
   for ( const std::string & name : names ) {
-    const std::string path = directory + "/" + name;
+    const std::string path = directory + STORAGE_PATH_SEPARATOR + name;
     auto              info = SDL_PathInfo{};
     if ( !SDL_GetStoragePathInfo( storage, path.c_str(), &info ) ) continue;
 

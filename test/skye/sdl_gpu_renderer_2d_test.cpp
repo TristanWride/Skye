@@ -8,6 +8,7 @@
 #include "skye/gfx/Renderer2D.hpp"
 #include "skye/sdl/SDLGPURenderer2D.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockStorage.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -84,7 +85,7 @@ protected:
   std::optional<SDLGPURenderer2D> renderer;
 
   void SetUp() override {
-    std::ignore = SDL_ResetHint( SDL_HINT_VIDEO_DRIVER ); // False if it was not set.
+    SDL_ResetHint( SDL_HINT_VIDEO_DRIVER ); // False if it was not set.
     ASSERT_TRUE( SDL_SetHint( SDL_HINT_GPU_DRIVER, GetParam().c_str() ) );
     windows.emplace();
     try {
@@ -369,7 +370,7 @@ TEST_P( SDLGPURenderer2DTest, FailsOutsideAFrameOrForAClosedWindow ) {
   EXPECT_THROW( renderer->BeginFrame(), Failure );
   EXPECT_THROW( renderer->Render( window, View2D{}, SOME_INSTANCES ), Failure );
   renderer->EndFrame();
-  EXPECT_THROW( std::ignore = renderer->RenderToImage( { 0, 4 }, View2D{}, SOME_INSTANCES ), Failure );
+  EXPECT_FAILURE( renderer->RenderToImage( { 0, 4 }, View2D{}, SOME_INSTANCES ) );
 }
 
 TEST_P( SDLGPURenderer2DTest, FailsForInvalidMeshesAndIDs ) {
@@ -380,7 +381,7 @@ TEST_P( SDLGPURenderer2DTest, FailsForInvalidMeshesAndIDs ) {
   EXPECT_THROW( renderer->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1 } ), Failure );
   EXPECT_THROW( renderer->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1, 4 } ), Failure );
   EXPECT_THROW( renderer->DestroyMesh( 3 ), Failure );
-  EXPECT_THROW( std::ignore = RenderImage( { Instance( 3, { 0, 0 }, { 1, 1 }, RED ) } ), Failure );
+  EXPECT_FAILURE( RenderImage( { Instance( 3, { 0, 0 }, { 1, 1 }, RED ) } ) );
 }
 
 TEST_P( SDLGPURenderer2DTest, FailsForStaleMeshIDs ) {
@@ -498,7 +499,7 @@ TEST_P( SDLGPURenderer2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances 
   EXPECT_EQ( WorldPixel( image, 0, -0.75f ), BLUE );
   EXPECT_EQ( WorldPixel( image, 0, 0 ), RED );
 
-  std::ignore = RenderImage( std::vector<MeshInstance>{} );
+  RenderImage( std::vector<MeshInstance>{} );
   EXPECT_EQ( renderer->LastDrawCount(), 0u );
 }
 
@@ -582,7 +583,7 @@ TEST_P( SDLGPURenderer2DTest, BlendsTranslucentInstancesInOrder ) {
   ExpectNear( WorldPixel( greenOnTop, 0, 0 ), { 64, 128, 0 } );
 
   // Translucent runs of one mesh merge into one command.
-  std::ignore = RenderImage( { green, green, red, red, green } );
+  RenderImage( { green, green, red, red, green } );
   EXPECT_EQ( renderer->LastCommandCount(), 3u );
 }
 
@@ -751,7 +752,7 @@ TEST_P( SDLGPURenderer2DTest, FailsForInstancesOfAStaleMeshID ) {
 
   renderer->DestroyMesh( TRIANGLE );
   renderer->CreateMesh( MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 ), SQUARE_POSITIONS, SQUARE_INDICES );
-  EXPECT_THROW( std::ignore = RenderImage( { Instance( TRIANGLE, { 0, 0 }, { 1, 1 }, RED ) } ), Failure );
+  EXPECT_FAILURE( RenderImage( { Instance( TRIANGLE, { 0, 0 }, { 1, 1 }, RED ) } ) );
 }
 
 TEST_P( SDLGPURenderer2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDestroy ) {
@@ -817,16 +818,16 @@ TEST_P( SDLGPURenderer2DTest, DescribesItsOptions ) {
   ASSERT_EQ( options.Descriptors().size(), 2u );
 
   const skye::OptionDescriptor & antialiasing = options.Descriptors()[SDLGPURenderer2D::ANTIALIASING];
-  EXPECT_EQ( antialiasing.text, ( skye::MenuText{ .key = "antialiasing", .label = "Display.Antialiasing" } ) );
+  EXPECT_EQ( antialiasing.text, ( skye::MenuText{ .key = std::string{ SDLGPURenderer2D::ANTIALIASING_KEY }, .label = std::string{ SDLGPURenderer2D::ANTIALIASING_LABEL } } ) );
   EXPECT_NO_THROW( skye::ValidateDescriptor( antialiasing ) );
-  EXPECT_EQ( skye::FindOption( options, "antialiasing" ), SDLGPURenderer2D::ANTIALIASING );
+  EXPECT_EQ( skye::FindOption( options, SDLGPURenderer2D::ANTIALIASING_KEY ), SDLGPURenderer2D::ANTIALIASING );
 
   const skye::OptionDescriptor & vsync = options.Descriptors()[SDLGPURenderer2D::VSYNC];
-  EXPECT_EQ( vsync.text, ( skye::MenuText{ .key = "vsync", .label = "Display.Vertical Sync" } ) );
+  EXPECT_EQ( vsync.text, ( skye::MenuText{ .key = std::string{ SDLGPURenderer2D::VSYNC_KEY }, .label = std::string{ SDLGPURenderer2D::VSYNC_LABEL } } ) );
   EXPECT_EQ( vsync.domain, skye::OptionDomain{ skye::BoolDomain{} } );
   EXPECT_EQ( vsync.defaultValue, skye::OptionValue{ true } );
   EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
-  EXPECT_EQ( skye::FindOption( options, "vsync" ), SDLGPURenderer2D::VSYNC );
+  EXPECT_EQ( skye::FindOption( options, SDLGPURenderer2D::VSYNC_KEY ), SDLGPURenderer2D::VSYNC );
 
   // Off always comes first; the rest are MSAA counts in increasing order, each labelled.
   const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
@@ -947,7 +948,7 @@ TEST_P( SDLGPURenderer2DTest, FailsForInvalidOptionValues ) {
   EXPECT_THROW( options.Set( SDLGPURenderer2D::ANTIALIASING, int64_t{ 4 } ), Failure );
   EXPECT_THROW( options.Set( SDLGPURenderer2D::VSYNC, OptionChoice{ 0 } ), Failure );
   EXPECT_THROW( options.Set( 2, true ), Failure );
-  EXPECT_THROW( std::ignore = options.Get( 2 ), Failure );
+  EXPECT_FAILURE( options.Get( 2 ) );
 
   EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), before );
   EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );

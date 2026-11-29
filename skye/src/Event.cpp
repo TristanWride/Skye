@@ -56,7 +56,7 @@ size_t EventSystem::QueueCapacity() const noexcept {
 }
 
 EventSystem::EventTypeID EventSystem::NextTypeID() noexcept {
-  static EventTypeID nextTypeID = 0;
+  static constinit EventTypeID nextTypeID = 0;
   return nextTypeID++;
 }
 

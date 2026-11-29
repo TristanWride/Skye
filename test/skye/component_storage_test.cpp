@@ -3,6 +3,7 @@
 #include "skye/Entity.hpp"
 #include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -10,7 +11,6 @@
 #include <memory>
 #include <ranges>
 #include <string>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -87,8 +87,8 @@ TEST( ComponentStorageTest, CreateGetDestroy ) {
   storage.Destroy( entity );
   EXPECT_FALSE( storage.IsAlive( id ) );
   EXPECT_FALSE( registry.HasComponent<Health>( entity ) );
-  EXPECT_THROW( std::ignore = storage.Get( id ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = storage.GetForEntity( entity ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Get( id ) );
+  EXPECT_FAILURE( storage.GetForEntity( entity ) );
   EXPECT_THROW( storage.Destroy( entity ), skye::util::Failure );
   EXPECT_EQ( storage.Size(), 0 );
   EXPECT_TRUE( registry.IsAlive( entity ) );
@@ -100,11 +100,11 @@ TEST( ComponentStorageTest, FailedCreateLeavesStorageUnchanged ) {
 
   const skye::EntityID    entity = registry.CreateEntity();
   const skye::ComponentID id     = storage.Create( entity, Health{ 1 } );
-  EXPECT_THROW( std::ignore = storage.Create( entity, Health{ 2 } ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Create( entity, Health{ 2 } ) );
 
   const skye::EntityID dead = registry.CreateEntity();
   registry.DestroyEntity( dead );
-  EXPECT_THROW( std::ignore = storage.Create( dead, Health{ 3 } ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Create( dead, Health{ 3 } ) );
 
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.GetForEntity( entity ).points, 1 );
@@ -122,7 +122,7 @@ TEST( ComponentStorageTest, DestroyingEntityFreesItsComponent ) {
 
   registry.DestroyEntity( entity );
   EXPECT_FALSE( storage.IsAlive( id ) );
-  EXPECT_THROW( std::ignore = storage.Get( id ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Get( id ) );
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.Get( kept ).points, 2 );
 
@@ -140,7 +140,7 @@ TEST( ComponentStorageTest, IterationVisitsLiveComponents ) {
   auto entities = std::vector<skye::EntityID>{};
   for ( int i = 0; i < 6; ++i ) {
     entities.push_back( registry.CreateEntity() );
-    std::ignore = storage.Create( entities.back(), Health{ i } );
+    storage.Create( entities.back(), Health{ i } );
   }
   storage.Destroy( entities[1] );
   registry.DestroyEntity( entities[4] );
@@ -167,7 +167,7 @@ TEST( ComponentStorageTest, StoresNonTriviallyCopyableTypes ) {
   const skye::EntityID    first  = registry.CreateEntity();
   const skye::EntityID    second = registry.CreateEntity();
   const skye::ComponentID id     = storage.Create( first, Inventory{ .owner = "first", .items = { "rope", "lamp" } } );
-  std::ignore                    = storage.Create( second, Inventory{ .owner = "second", .items = {} } );
+  storage.Create( second, Inventory{ .owner = "second", .items = {} } );
 
   storage.Get( id ).items.push_back( "key" );
   EXPECT_EQ( storage.GetForEntity( first ).owner, "first" );
@@ -175,7 +175,7 @@ TEST( ComponentStorageTest, StoresNonTriviallyCopyableTypes ) {
 
   registry.DestroyEntity( first );
   const skye::EntityID third = registry.CreateEntity();
-  std::ignore                = storage.Create( third, Inventory{ .owner = "third", .items = { "map" } } );
+  storage.Create( third, Inventory{ .owner = "third", .items = { "map" } } );
 
   EXPECT_EQ( storage.GetForEntity( second ).owner, "second" );
   EXPECT_EQ( storage.GetForEntity( third ).items, ( std::vector<std::string>{ "map" } ) );
@@ -186,7 +186,7 @@ TEST( ComponentStorageTest, StoresMoveOnlyTypes ) {
   auto storage  = skye::ComponentStorage<Unique>{ registry };
 
   const skye::EntityID entity = registry.CreateEntity();
-  std::ignore                 = storage.Create( entity, Unique{ 7 } );
+  storage.Create( entity, Unique{ 7 } );
   EXPECT_EQ( storage.GetForEntity( entity ).value, 7 );
 }
 
@@ -197,9 +197,9 @@ TEST( ComponentStorageTest, WorksWithViews ) {
 
   const skye::EntityID both   = registry.CreateEntity();
   const skye::EntityID onlyHP = registry.CreateEntity();
-  std::ignore                 = healths.Create( both, Health{ 1 } );
-  std::ignore                 = healths.Create( onlyHP, Health{ 2 } );
-  std::ignore                 = items.Create( both, Inventory{ .owner = "both", .items = {} } );
+  healths.Create( both, Health{ 1 } );
+  healths.Create( onlyHP, Health{ 2 } );
+  items.Create( both, Inventory{ .owner = "both", .items = {} } );
 
   auto visits = 0;
   for ( auto [entity, healthID, inventoryID] : registry.View<Health, Inventory>() ) {
@@ -221,8 +221,8 @@ TEST( ComponentStorageTest, ReleaseHookRunsWhenTheRegistryReleases ) {
 
   const skye::EntityID destroyed = registry.CreateEntity();
   const skye::EntityID removed   = registry.CreateEntity();
-  std::ignore                    = storage.Create( destroyed, Health{ 1 } );
-  std::ignore                    = storage.Create( removed, Health{ 2 } );
+  storage.Create( destroyed, Health{ 1 } );
+  storage.Create( removed, Health{ 2 } );
 
   // Destroy() is the owner's own call, so the hook only runs for registry releases.
   storage.Destroy( removed );
@@ -241,7 +241,7 @@ TEST( ComponentStorageTest, ReleaseHookCanMoveTheValueOut ) {
                                                               } };
 
   const skye::EntityID entity = registry.CreateEntity();
-  std::ignore                 = storage.Create( entity, std::make_unique<int>( 42 ) );
+  storage.Create( entity, std::make_unique<int>( 42 ) );
   registry.DestroyEntity( entity );
 
   ASSERT_EQ( kept.size(), 1 );
@@ -266,14 +266,14 @@ TEST( ComponentStorageTest, AccessThroughAStaleEntityFails ) {
   const skye::ComponentID freshID = storage.Create( fresh, Health{ 2 } );
   EXPECT_NE( freshID, id );
 
-  EXPECT_THROW( std::ignore = storage.GetForEntity( stale ), skye::util::Failure );
+  EXPECT_FAILURE( storage.GetForEntity( stale ) );
   EXPECT_THROW( storage.Destroy( stale ), skye::util::Failure );
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.GetForEntity( fresh ).points, 2 );
 
   // The same holds for a const storage.
   const auto & constStorage = storage;
-  EXPECT_THROW( std::ignore = constStorage.GetForEntity( stale ), skye::util::Failure );
+  EXPECT_FAILURE( constStorage.GetForEntity( stale ) );
 }
 
 TEST( ComponentStorageTest, CheckIDFailsForDeadAndStaleComponents ) {

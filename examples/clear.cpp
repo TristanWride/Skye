@@ -13,8 +13,8 @@
 #include <SDL3/SDL_main.h>
 
 /* We will use this renderer to draw into this window every frame. */
-static SDL_Window *window = nullptr;
-static SDL_Renderer *renderer = nullptr;
+static constinit SDL_Window *window = nullptr;
+static constinit SDL_Renderer *renderer = nullptr;
 
 /* This function runs once at startup. */
 SDL_AppResult SDL_AppInit([[maybe_unused]] void **appstate, [[maybe_unused]] int argc, [[maybe_unused]] char *argv[])

@@ -2,6 +2,7 @@
 #include "skye/Ini.hpp"
 #include "skye/Options.hpp"
 #include "skye/OptionsConfig.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/FakeOptions.hpp"
 #include "skye/testing/MockStorage.hpp"
 
@@ -10,7 +11,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -162,11 +162,21 @@ TEST_F( OptionsConfigTest, IgnoresAndReportsWhatItCannotLoad ) {
   ExpectDefaults();
 }
 
+TEST_F( OptionsConfigTest, ASavedChoiceThisDeviceDoesNotOfferResetsToTheDefaultAndIsReported ) {
+  ChangeEverything();
+  storage.PutFile( CONFIG_PATH, "antialiasing = msaa8\n" );
+
+  const std::vector<std::string> messages = skye::LoadOptions( options, Handler() );
+  ASSERT_EQ( messages.size(), 1u );
+  EXPECT_TRUE( messages[0].contains( "msaa8" ) ) << messages[0];
+  EXPECT_EQ( options.Get( ANTIALIASING ), DESCRIPTORS[ANTIALIASING].defaultValue );
+}
+
 TEST_F( OptionsConfigTest, SurvivesAFileOfGarbage ) {
   storage.PutFile( CONFIG_PATH, std::string{ "\x00\xFF[[[\n=\n\r\r\n]]]", 14 } );
   ConfigHandler handler = Handler();
 
-  EXPECT_NO_THROW( std::ignore = skye::LoadOptions( options, handler ) );
+  EXPECT_NO_FAILURE( skye::LoadOptions( options, handler ) );
   ExpectDefaults();
 
   // Saving afterwards writes a clean file.

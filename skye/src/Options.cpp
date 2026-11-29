@@ -9,7 +9,6 @@
 #include <cstddef>
 #include <string>
 #include <system_error>
-#include <tuple>
 #include <utility>
 
 namespace skye {
@@ -17,6 +16,12 @@ namespace skye {
 namespace {
 
 static_assert( std::variant_size_v<OptionValue> == std::variant_size_v<OptionDomain>, "Each option type has a value and a domain." );
+
+constexpr std::string_view TRUE_TEXT  = "true";
+constexpr std::string_view FALSE_TEXT = "false";
+
+// Room for the longest text a double takes in the shortest round-trip form.
+constexpr size_t NUMBER_TEXT_CAPACITY = 32;
 
 // Reads the whole text as a number, or returns nothing.
 template <class T>
@@ -32,7 +37,7 @@ template <class T>
 // Returns the number in the shortest text that reads back as it.
 template <class T>
 [[nodiscard]] std::string FormatNumber( T value ) {
-  auto       buffer = std::array<char, 32>{};
+  auto       buffer = std::array<char, NUMBER_TEXT_CAPACITY>{};
   const auto result = std::to_chars( buffer.data(), buffer.data() + buffer.size(), value );
   return std::string{ buffer.data(), result.ptr };
 }
@@ -108,7 +113,7 @@ std::string FormatOptionValue( const OptionDescriptor & descriptor, const Option
 
   switch ( TypeOf( value ) ) {
     case OptionType::Bool:
-      return std::get<bool>( value ) ? "true" : "false";
+      return std::string{ std::get<bool>( value ) ? TRUE_TEXT : FALSE_TEXT };
     case OptionType::Int:
       return FormatNumber( std::get<int64_t>( value ) );
     case OptionType::Float:
@@ -123,8 +128,8 @@ std::optional<OptionValue> ParseOptionValue( const OptionDescriptor & descriptor
   auto value = std::optional<OptionValue>{};
   switch ( TypeOf( descriptor.domain ) ) {
     case OptionType::Bool:
-      if ( text == "true" ) value = true;
-      if ( text == "false" ) value = false;
+      if ( text == TRUE_TEXT ) value = true;
+      if ( text == FALSE_TEXT ) value = false;
       break;
     case OptionType::Int:
       if ( const auto number = ParseNumber<int64_t>( text ) ) value = *number;
@@ -158,28 +163,32 @@ void ResetOptions( Options & options ) {
     options.Set( static_cast<OptionID>( option ), descriptors[option].defaultValue );
 }
 
-OptionID OptionSet::Add( OptionDescriptor descriptor ) {
-  ValidateDescriptor( descriptor );
-  if ( std::ranges::any_of( descriptors_, [&]( const OptionDescriptor & existing ) { return existing.text.key == descriptor.text.key; } ) )
-    util::Fail( "An option with the key '{}' already exists.", descriptor.text.key );
+OptionSet::OptionSet( std::vector<OptionDescriptor> descriptors )
+  : descriptors_{ std::move( descriptors ) } {
+  for ( auto descriptor = descriptors_.begin(); descriptor != descriptors_.end(); ++descriptor ) {
+    ValidateDescriptor( *descriptor );
+    if ( std::ranges::find( descriptors_.begin(), descriptor, descriptor->text.key, [&]( const OptionDescriptor & existing ) { return existing.text.key; } ) != descriptor )
+      util::Fail( "An option with the key '{}' already exists.", descriptor->text.key );
 
-  values_.push_back( descriptor.defaultValue );
-  descriptors_.push_back( std::move( descriptor ) );
-  return static_cast<OptionID>( descriptors_.size() - 1 );
+    values_.push_back( descriptor->defaultValue );
+  }
 }
 
 std::span<const OptionDescriptor> OptionSet::Descriptors() const noexcept {
   return descriptors_;
 }
 
-const OptionDescriptor & OptionSet::Descriptor( OptionID option ) const {
+void OptionSet::RequireOption( OptionID option ) const {
   if ( option >= descriptors_.size() ) util::Fail( "There is no option {}: there are {}.", option, descriptors_.size() );
+}
 
+const OptionDescriptor & OptionSet::Descriptor( OptionID option ) const {
+  RequireOption( option );
   return descriptors_[option];
 }
 
 const OptionValue & OptionSet::Get( OptionID option ) const {
-  std::ignore = Descriptor( option );
+  RequireOption( option );
   return values_[option];
 }
 

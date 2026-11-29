@@ -10,6 +10,7 @@
 #include "skye/input/InputSystem.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/InputDriver.hpp"
 #include "skye/testing/MockStorage.hpp"
 #include "skye/testing/PlatformInput.hpp"
@@ -24,7 +25,6 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
-#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -412,10 +412,10 @@ TEST_F( SDLInputServiceTest, ClosedAndUnknownWindowIDsFail ) {
   windows->CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed } ) {
     EXPECT_THROW( service->SetCursorMode( window, CursorMode::Hidden ), Failure );
-    EXPECT_THROW( std::ignore = service->CurrentCursorMode( window ), Failure );
+    EXPECT_FAILURE( service->CurrentCursorMode( window ) );
     EXPECT_THROW( service->StartTextInput( window ), Failure );
     EXPECT_THROW( service->StopTextInput( window ), Failure );
-    EXPECT_THROW( std::ignore = service->IsTextInputActive( window ), Failure );
+    EXPECT_FAILURE( service->IsTextInputActive( window ) );
   }
 }
 
@@ -494,14 +494,14 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
 // Reading SDL's keyboard and mouse state needs real device events, so only the registration checks, which fail before
 // SDL is asked, are tested here.
 TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
-  EXPECT_THROW( std::ignore = service->IsDown( Key::W ), Failure );
-  EXPECT_THROW( std::ignore = service->IsDown( MouseButton::Left ), Failure );
+  EXPECT_FAILURE( service->IsDown( Key::W ) );
+  EXPECT_FAILURE( service->IsDown( MouseButton::Left ) );
   EXPECT_THROW( service->TrackForPolling( Key::Unknown ), Failure );
   EXPECT_THROW( service->TrackForPolling( Key::Count ), Failure );
   EXPECT_THROW( service->TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
 
   service->TrackForPolling( Key::W );
-  EXPECT_THROW( std::ignore = service->IsDown( Key::S ), Failure );
+  EXPECT_FAILURE( service->IsDown( Key::S ) );
   EXPECT_FALSE( service->IsDown( Key::W ) );
 }
 

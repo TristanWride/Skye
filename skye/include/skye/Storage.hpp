@@ -8,6 +8,9 @@
 
 namespace skye {
 
+// Separates the directories in a storage path.
+inline constexpr char STORAGE_PATH_SEPARATOR = '/';
+
 // A place to keep the user's files between runs, such as settings: the interface every platform's storage (SDL's user
 // storage, and later a browser's) implements, and that tests replace with skye::testing::MockStorage. Paths are
 // relative, with '/' between directories; each storage keeps its files apart from every other's. A file can only be

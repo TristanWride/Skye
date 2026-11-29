@@ -143,9 +143,9 @@ public:
   // Starts with no options.
   explicit OptionSet() = default;
 
-  // Adds an option, set to its default, and returns its ID: the number of options before it. Fails if the descriptor
-  // is invalid (see ValidateDescriptor()) or its key is taken.
-  OptionID Add( OptionDescriptor descriptor );
+  // Holds the options, each set to its default, with IDs in the order given. Fails if a descriptor is invalid (see
+  // ValidateDescriptor()) or a key repeats.
+  explicit OptionSet( std::vector<OptionDescriptor> descriptors );
 
   // Returns every option's descriptor, by ID.
   [[nodiscard]] std::span<const OptionDescriptor> Descriptors() const noexcept;
@@ -158,6 +158,10 @@ public:
 
   // Sets the option's value and returns whether it changed. Fails if no option has the ID or the value is invalid.
   bool Set( OptionID option, const OptionValue & value );
+
+private:
+  // Fails if no option has the ID.
+  void RequireOption( OptionID option ) const;
 };
 
 }

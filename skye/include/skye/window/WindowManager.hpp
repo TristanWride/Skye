@@ -11,6 +11,9 @@
 
 namespace skye::window {
 
+// The windowed size a window is opened with unless told otherwise.
+inline constexpr std::array<int32_t, 2> DEFAULT_WINDOW_SIZE{ 1280, 720 };
+
 // How a window covers the screen.
 // Fullscreen is borderless fullscreen at the desktop's resolution: the display mode is never changed. Exclusive
 // fullscreen with its own display mode is not supported yet.
@@ -23,7 +26,7 @@ enum class WindowMode : uint8_t {
 // displays (see WindowManager::PixelSize()).
 struct WindowDesc {
   std::string            title;
-  std::array<int32_t, 2> size{ 1280, 720 }; // Windowed size, kept for when a fullscreen window returns to windowed.
+  std::array<int32_t, 2> size      = DEFAULT_WINDOW_SIZE; // Windowed size, kept for when a fullscreen window returns to windowed.
   WindowMode             mode      = WindowMode::Windowed;
   bool                   resizable = true;
   bool                   hidden    = false; // Opens without showing; Show() shows it.
@@ -53,7 +56,8 @@ public:
   // Closes the window. Its ID becomes stale.
   virtual void CloseWindow( WindowID window ) = 0;
 
-  // Returns whether the ID names an open window. Never fails.
+  // Returns whether the ID names an open window. Never fails. Without generations (release builds) a closed window's
+  // reused ID names the new window, so never decide behaviour with it.
   [[nodiscard]] virtual bool IsOpen( WindowID window ) const = 0;
 
   // Returns the IDs of all open windows.

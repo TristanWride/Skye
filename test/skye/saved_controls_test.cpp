@@ -18,7 +18,6 @@
 #include <ranges>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -150,7 +149,7 @@ TEST_F( SavedControlsTest, SavingWritesOnlyTheInputsThatDifferFromTheirDefaults 
 
 TEST_F( SavedControlsTest, SavingWithEverythingAtItsDefaultsWritesAnEmptyFile ) {
   Start();
-  std::ignore = Define();
+  Define();
   ASSERT_TRUE( input->SaveConfig() );
   EXPECT_EQ( storage.FileContents( PATH ), "" );
 }
@@ -189,7 +188,7 @@ TEST_F( SavedControlsTest, SavedBindingsReplaceTheDefaultsWhenInputsAreCreated )
 TEST_F( SavedControlsTest, SavedBindingsApplyToInputsCreatedLater ) {
   storage.PutFile( PATH, "vehicle.horn = h\n" );
   Start();
-  std::ignore = Define();
+  Define();
 
   // Created after the others, as a game might on first entering a vehicle; its default is mapped first this time.
   const InputID horn = input->NewAction( "vehicle.horn", "Vehicle.Horn" );

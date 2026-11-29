@@ -14,6 +14,10 @@
 
 namespace skye {
 
+// The names an AppIdentity starts with.
+inline constexpr std::string_view DEFAULT_ORGANISATION = "Skye";
+inline constexpr std::string_view DEFAULT_APPLICATION  = "Skye App";
+
 // What an application wants after a frame.
 enum class AppResult : uint8_t {
   Continue, // Run another frame.
@@ -41,8 +45,8 @@ struct AppContext {
 // <user data>/<organisation>/<application>. They should never change once the game has shipped, or players lose their
 // settings.
 struct AppIdentity {
-  std::string organisation = "Skye";
-  std::string application  = "Skye App";
+  std::string organisation = std::string{ DEFAULT_ORGANISATION };
+  std::string application  = std::string{ DEFAULT_APPLICATION };
 
   // Compares every field.
   friend bool operator==( const AppIdentity &, const AppIdentity & ) = default;

@@ -2,6 +2,7 @@
 #include "skye/Entity.hpp"
 #include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -189,8 +190,8 @@ TEST_F( EntityComponentTest, StaleEntityIsRejected ) {
   ASSERT_EQ( skye::EntityRegistry::IndexOf( fresh ), skye::EntityRegistry::IndexOf( stale ) );
   registry_.AddComponent<A>( fresh, 2 );
 
-  EXPECT_THROW( std::ignore = registry_.HasComponent<A>( stale ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = registry_.FindComponent<A>( stale ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.HasComponent<A>( stale ) );
+  EXPECT_FAILURE( registry_.FindComponent<A>( stale ) );
   EXPECT_THROW( registry_.RemoveComponent<A>( stale ), skye::util::Failure );
   EXPECT_THROW( registry_.AddComponent<A>( stale, 3 ), skye::util::Failure );
   EXPECT_THROW( registry_.DestroyEntity( stale ), skye::util::Failure );
@@ -203,9 +204,9 @@ TEST_F( EntityComponentTest, UnregisteredTypeFails ) {
   EXPECT_FALSE( registry_.IsComponentTypeRegistered<Unregistered>() );
   EXPECT_THROW( registry_.AddComponent<Unregistered>( entity, 1 ), skye::util::Failure );
   EXPECT_THROW( registry_.RemoveComponent<Unregistered>( entity ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = registry_.FindComponent<Unregistered>( entity ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = registry_.HasComponent<Unregistered>( entity ), skye::util::Failure );
-  EXPECT_THROW( std::ignore = ( registry_.View<A, Unregistered>() ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.FindComponent<Unregistered>( entity ) );
+  EXPECT_FAILURE( registry_.HasComponent<Unregistered>( entity ) );
+  EXPECT_FAILURE( ( registry_.View<A, Unregistered>() ) );
   EXPECT_THROW( registry_.UnregisterComponentType<Unregistered>(), skye::util::Failure );
 }
 

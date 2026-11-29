@@ -152,10 +152,21 @@ static_assert( [] {
   return true;
 }() );
 
-// Indexed by MouseButton.
-constexpr auto SDL_BUTTONS = std::to_array<int>( { SDL_BUTTON_LEFT, SDL_BUTTON_RIGHT, SDL_BUTTON_MIDDLE, SDL_BUTTON_X1, SDL_BUTTON_X2 } );
+struct ButtonMapping {
+  int         button;
+  MouseButton mouseButton;
+};
 
-static_assert( SDL_BUTTONS.size() == MOUSE_BUTTON_COUNT );
+// One entry per Skye mouse button; each names its button, so no mapping depends on its position in the list.
+constexpr auto BUTTON_MAPPINGS = std::to_array<ButtonMapping>( {
+  { SDL_BUTTON_LEFT, MouseButton::Left },
+  { SDL_BUTTON_RIGHT, MouseButton::Right },
+  { SDL_BUTTON_MIDDLE, MouseButton::Middle },
+  { SDL_BUTTON_X1, MouseButton::X1 },
+  { SDL_BUTTON_X2, MouseButton::X2 },
+} );
+
+static_assert( BUTTON_MAPPINGS.size() == MOUSE_BUTTON_COUNT );
 
 }
 
@@ -173,18 +184,17 @@ int SDLScancodeFromKey( Key key ) noexcept {
 }
 
 std::optional<MouseButton> MouseButtonFromSDL( int button ) noexcept {
-  for ( size_t i = 0; i < SDL_BUTTONS.size(); ++i )
-    if ( SDL_BUTTONS[i] == button )
-      return static_cast<MouseButton>( i );
+  for ( const ButtonMapping & mapping : BUTTON_MAPPINGS )
+    if ( mapping.button == button ) return mapping.mouseButton;
 
   return std::nullopt;
 }
 
 int SDLButtonFromMouseButton( MouseButton button ) noexcept {
-  const auto index = static_cast<size_t>( button );
-  if ( index >= SDL_BUTTONS.size() ) return 0;
+  for ( const ButtonMapping & mapping : BUTTON_MAPPINGS )
+    if ( mapping.mouseButton == button ) return mapping.button;
 
-  return SDL_BUTTONS[index];
+  return 0;
 }
 
 }

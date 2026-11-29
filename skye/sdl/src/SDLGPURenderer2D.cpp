@@ -75,21 +75,86 @@ constexpr float DEPTH_STEP = 1.0f / 16777216.0f;
 
 // An ANTIALIASING choice: its saved key, display text and samples per pixel.
 struct AntialiasingChoice {
-  std::string_view key;
-  std::string_view label;
-  uint32_t         samples = 1;
+  std::string_view   key;
+  std::string_view   label;
+  uint32_t           samples  = 1;
+  SDL_GPUSampleCount sdlCount = SDL_GPU_SAMPLECOUNT_1; // SDL's name for the samples.
 };
 
 // Every ANTIALIASING choice, fewest samples first; those the GPU cannot do are left out.
 constexpr auto ANTIALIASING_CHOICES = std::array{
-  AntialiasingChoice{ .key = "off", .label = "Off", .samples = 1 },
-  AntialiasingChoice{ .key = "msaa2", .label = "MSAA 2x", .samples = 2 },
-  AntialiasingChoice{ .key = "msaa4", .label = "MSAA 4x", .samples = 4 },
-  AntialiasingChoice{ .key = "msaa8", .label = "MSAA 8x", .samples = 8 },
+  AntialiasingChoice{ .key = "off", .label = "Off", .samples = 1, .sdlCount = SDL_GPU_SAMPLECOUNT_1 },
+  AntialiasingChoice{ .key = "msaa2", .label = "MSAA 2x", .samples = 2, .sdlCount = SDL_GPU_SAMPLECOUNT_2 },
+  AntialiasingChoice{ .key = "msaa4", .label = "MSAA 4x", .samples = 4, .sdlCount = SDL_GPU_SAMPLECOUNT_4 },
+  AntialiasingChoice{ .key = "msaa8", .label = "MSAA 8x", .samples = 8, .sdlCount = SDL_GPU_SAMPLECOUNT_8 },
 };
 
 // ANTIALIASING's default samples per pixel, or the most below it the GPU can do.
 constexpr uint32_t DEFAULT_SAMPLES = 4;
+
+// The entry points of Mesh2D.hlsl's shaders, and how many uniform buffers each reads.
+constexpr const char * VERTEX_ENTRY_POINT       = "VSMain";
+constexpr const char * FRAGMENT_ENTRY_POINT     = "PSMain";
+constexpr uint32_t     VERTEX_UNIFORM_BUFFERS   = 1;
+constexpr uint32_t     FRAGMENT_UNIFORM_BUFFERS = 0;
+
+// The vertex attribute locations of Mesh2D.hlsl's inputs.
+constexpr uint32_t POSITION_LOCATION          = 0;
+constexpr uint32_t INSTANCE_POSITION_LOCATION = 1;
+constexpr uint32_t SCALE_LOCATION             = 2;
+constexpr uint32_t COLOUR_LOCATION            = 3;
+constexpr uint32_t ROTATION_LOCATION          = 4;
+constexpr uint32_t DEPTH_LOCATION             = 5;
+
+// Where a pipeline sits among a format's, as PipelineIndex() adds up: translucent ones follow the opaque ones, and a
+// mirrored one follows its unmirrored one.
+constexpr size_t TRANSLUCENT_PIPELINE_OFFSET = 2;
+constexpr size_t MIRRORED_PIPELINE_OFFSET    = 1;
+
+// Instances are drawn in buckets by mesh, unmirrored then mirrored.
+constexpr size_t BUCKETS_PER_MESH = 2;
+
+// Compact the geometry once its holes are more than this fraction (1 over it) of the stream.
+constexpr size_t COMPACTION_HOLE_DIVISOR = 2;
+
+// RenderToImage() returns RGBA, a byte a channel.
+constexpr size_t BYTES_PER_PIXEL = 4;
+
+// Normalised device coordinates run from -1 to 1.
+constexpr float NDC_SPAN = 2;
+
+// Returns the ANTIALIASING_CHOICES the GPU can do, judged by the sample count test, in their order.
+template <class Supported>
+[[nodiscard]] std::vector<AntialiasingChoice> OfferedAntialiasing( const Supported & supported ) {
+  auto offered = std::vector<AntialiasingChoice>{};
+  for ( const AntialiasingChoice & choice : ANTIALIASING_CHOICES )
+    if ( choice.samples == 1 || supported( choice.samples ) ) offered.push_back( choice );
+  return offered;
+}
+
+// Returns the last offered choice with no more than DEFAULT_SAMPLES samples. Off is always offered and has one.
+[[nodiscard]] OptionChoice DefaultAntialiasing( const std::vector<AntialiasingChoice> & offered ) {
+  auto index = uint32_t{ 0 };
+  for ( size_t i = 0; i < offered.size(); ++i )
+    if ( offered[i].samples <= DEFAULT_SAMPLES ) index = static_cast<uint32_t>( i );
+  return OptionChoice{ index };
+}
+
+// Returns ANTIALIASING's domain: the offered choices, by key and label.
+[[nodiscard]] ChoiceDomain AntialiasingDomain( const std::vector<AntialiasingChoice> & offered ) {
+  auto domain = ChoiceDomain{};
+  for ( const AntialiasingChoice & choice : offered )
+    domain.choices.push_back( MenuText{ .key = std::string{ choice.key }, .label = std::string{ choice.label } } );
+  return domain;
+}
+
+// Returns the samples per pixel of each offered choice, in the same order.
+[[nodiscard]] std::vector<uint32_t> SamplesOf( const std::vector<AntialiasingChoice> & offered ) {
+  auto samples = std::vector<uint32_t>{};
+  for ( const AntialiasingChoice & choice : offered )
+    samples.push_back( choice.samples );
+  return samples;
+}
 
 // Claim::presentMode starts as 0, which must be the mode SDL claims windows with.
 static_assert( SDL_GPU_PRESENTMODE_VSYNC == 0 );
@@ -111,21 +176,13 @@ struct FenceDeleter {
 // Returns the index in FormatPipeline::pipelines of the pipeline for translucent or opaque, mirrored or unmirrored
 // instances.
 [[nodiscard]] size_t PipelineIndex( bool translucent, bool mirrored ) noexcept {
-  return ( translucent ? 2 : 0 ) + ( mirrored ? 1 : 0 );
+  return ( translucent ? TRANSLUCENT_PIPELINE_OFFSET : 0 ) + ( mirrored ? MIRRORED_PIPELINE_OFFSET : 0 );
 }
 
 // Returns SDL's name for a sample count of 1, 2, 4 or 8.
 [[nodiscard]] SDL_GPUSampleCount SampleCountOf( uint32_t samples ) noexcept {
-  switch ( samples ) {
-    case 2:
-      return SDL_GPU_SAMPLECOUNT_2;
-    case 4:
-      return SDL_GPU_SAMPLECOUNT_4;
-    case 8:
-      return SDL_GPU_SAMPLECOUNT_8;
-    default:
-      return SDL_GPU_SAMPLECOUNT_1;
-  }
+  const auto found = std::ranges::find( ANTIALIASING_CHOICES, samples, &AntialiasingChoice::samples );
+  return found == ANTIALIASING_CHOICES.end() ? SDL_GPU_SAMPLECOUNT_1 : found->sdlCount;
 }
 
 }
@@ -151,7 +208,7 @@ void SDLGPURenderer2D::TransferBufferDeleter::operator()( SDL_GPUTransferBuffer 
 }
 
 void SDLGPURenderer2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept {
-  std::ignore = SDL_SubmitGPUCommandBuffer( commandBuffer );
+  SDL_SubmitGPUCommandBuffer( commandBuffer );
 }
 
 void SDLGPURenderer2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
@@ -192,18 +249,18 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigMa
   info.format              = spirv ? SDL_GPU_SHADERFORMAT_SPIRV : SDL_GPU_SHADERFORMAT_DXIL;
   info.code                = vertex.data();
   info.code_size           = vertex.size();
-  info.entrypoint          = "VSMain";
+  info.entrypoint          = VERTEX_ENTRY_POINT;
   info.stage               = SDL_GPU_SHADERSTAGE_VERTEX;
-  info.num_uniform_buffers = 1;
+  info.num_uniform_buffers = VERTEX_UNIFORM_BUFFERS;
   vertexShader_            = Shader{ SDL_CreateGPUShader( device_.get(), &info ), ShaderDeleter{ device_.get() } };
   if ( vertexShader_ == nullptr )
     util::Fail( "Could not create the mesh vertex shader: {}", SDL_GetError() );
 
   info.code                = fragment.data();
   info.code_size           = fragment.size();
-  info.entrypoint          = "PSMain";
+  info.entrypoint          = FRAGMENT_ENTRY_POINT;
   info.stage               = SDL_GPU_SHADERSTAGE_FRAGMENT;
-  info.num_uniform_buffers = 0;
+  info.num_uniform_buffers = FRAGMENT_UNIFORM_BUFFERS;
   fragmentShader_          = Shader{ SDL_CreateGPUShader( device_.get(), &info ), ShaderDeleter{ device_.get() } };
   if ( fragmentShader_ == nullptr )
     util::Fail( "Could not create the mesh fragment shader: {}", SDL_GetError() );
@@ -224,27 +281,23 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigMa
       return SDL_GPUTextureSupportsSampleCount( device_.get(), format, SampleCountOf( samples ) );
     } );
   };
-  auto antialiasing = ChoiceDomain{};
-  auto defaultIndex = uint32_t{ 0 };
-  for ( const AntialiasingChoice & choice : ANTIALIASING_CHOICES ) {
-    if ( choice.samples > 1 && !supported( choice.samples ) ) continue;
+  const std::vector<AntialiasingChoice> offered       = OfferedAntialiasing( supported );
+  const OptionChoice                    defaultChoice = DefaultAntialiasing( offered );
+  antialiasingSamples_                                = SamplesOf( offered );
+  sampleCount_                                        = antialiasingSamples_[defaultChoice.index];
 
-    if ( choice.samples <= DEFAULT_SAMPLES ) defaultIndex = static_cast<uint32_t>( antialiasing.choices.size() );
-    antialiasing.choices.push_back( MenuText{ .key = std::string{ choice.key }, .label = std::string{ choice.label } } );
-    antialiasingSamples_.push_back( choice.samples );
-  }
-  sampleCount_ = antialiasingSamples_[defaultIndex];
-
-  // Added in ID order.
-  std::ignore = options_.Add( OptionDescriptor{
-    .text         = { .key = "antialiasing", .label = "Display.Antialiasing" },
-    .domain       = std::move( antialiasing ),
-    .defaultValue = OptionChoice{ defaultIndex },
-  } );
-  std::ignore = options_.Add( OptionDescriptor{
-    .text         = { .key = "vsync", .label = "Display.Vertical Sync" },
-    .domain       = BoolDomain{},
-    .defaultValue = true,
+  // The descriptors are in ID order: ANTIALIASING, then VSYNC.
+  options_ = OptionSet( std::vector<OptionDescriptor>{
+    {
+      .text         = { .key = std::string{ ANTIALIASING_KEY }, .label = std::string{ ANTIALIASING_LABEL } },
+      .domain       = AntialiasingDomain( offered ),
+      .defaultValue = defaultChoice,
+    },
+    {
+      .text         = { .key = std::string{ VSYNC_KEY }, .label = std::string{ VSYNC_LABEL } },
+      .domain       = BoolDomain{},
+      .defaultValue = true,
+    },
   } );
 
   // Outside a frame and with no window claimed, so each saved choice is simply put into use.
@@ -255,7 +308,7 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigMa
 
 SDLGPURenderer2D::~SDLGPURenderer2D() {
   commandBuffer_.reset();
-  std::ignore = SDL_WaitForGPUIdle( device_.get() );
+  SDL_WaitForGPUIdle( device_.get() );
   for ( const Claim & claim : claims_ )
     SDL_ReleaseWindowFromGPUDevice( device_.get(), claim.native );
   windows_.RemoveObserver( *this );
@@ -348,7 +401,7 @@ void SDLGPURenderer2D::DestroyMesh( MeshID mesh ) {
   meshes_[MeshIDAllocator::IndexOf( mesh )] = MeshRange{};
 
   // Compacting only once the holes outweigh the live geometry keeps its cost amortised over the destroys that made them.
-  if ( deadVertices_ * 2 > positions_.data.size() || deadIndices_ * 2 > indices_.data.size() ) Compact();
+  if ( deadVertices_ * COMPACTION_HOLE_DIVISOR > positions_.data.size() || deadIndices_ * COMPACTION_HOLE_DIVISOR > indices_.data.size() ) Compact();
 }
 
 void SDLGPURenderer2D::BeginFrame() {
@@ -427,7 +480,7 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
 
   const auto width     = static_cast<uint32_t>( size[0] );
   const auto height    = static_cast<uint32_t>( size[1] );
-  const auto byteCount = static_cast<size_t>( width ) * height * 4;
+  const auto byteCount = static_cast<size_t>( width ) * height * BYTES_PER_PIXEL;
   if ( byteCount > std::numeric_limits<uint32_t>::max() )
     util::Fail( "Image size ( {}, {} ) is too large.", size[0], size[1] );
 
@@ -624,12 +677,12 @@ size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
     { .slot = INSTANCE_SLOT, .pitch = sizeof( GPUInstance ), .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE, .instance_step_rate = 0 },
   };
   const SDL_GPUVertexAttribute attributes[] = {
-    { .location = 0, .buffer_slot = POSITION_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = 0 },
-    { .location = 1, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, position ) },
-    { .location = 2, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, scale ) },
-    { .location = 3, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, .offset = offsetof( GPUInstance, colour ) },
-    { .location = 4, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, rotation ) },
-    { .location = 5, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, depth ) },
+    { .location = POSITION_LOCATION, .buffer_slot = POSITION_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = 0 },
+    { .location = INSTANCE_POSITION_LOCATION, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, position ) },
+    { .location = SCALE_LOCATION, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, scale ) },
+    { .location = COLOUR_LOCATION, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, .offset = offsetof( GPUInstance, colour ) },
+    { .location = ROTATION_LOCATION, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, rotation ) },
+    { .location = DEPTH_LOCATION, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, depth ) },
   };
 
   auto info                                          = SDL_GPUGraphicsPipelineCreateInfo{};
@@ -705,12 +758,15 @@ void SDLGPURenderer2D::ReserveTargets( RenderTargets & targets, uint32_t format,
   targets = RenderTargets{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
 }
 
-const SDLGPURenderer2D::MeshRange & SDLGPURenderer2D::RangeOf( MeshID mesh ) const {
+void SDLGPURenderer2D::CheckMesh( MeshID mesh ) const {
   const size_t index = MeshIDAllocator::IndexOf( mesh );
   if ( mesh == 0 || index >= meshes_.size() || meshes_[index].id != mesh )
     util::Fail( "Mesh {} does not exist.", mesh );
+}
 
-  return meshes_[index];
+const SDLGPURenderer2D::MeshRange & SDLGPURenderer2D::RangeOf( MeshID mesh ) const {
+  CheckMesh( mesh );
+  return meshes_[MeshIDAllocator::IndexOf( mesh )];
 }
 
 void SDLGPURenderer2D::Compact() {
@@ -766,10 +822,10 @@ void SDLGPURenderer2D::BuildCommands( std::span<const MeshInstance> instances ) 
 
   // A counting sort: count the opaque instances in each bucket, then turn the counts into where each bucket starts.
   // Buckets go unmirrored then mirrored, so each mirroring's commands are consecutive and draw as one batch.
-  bucketStarts_.assign( 2 * meshes_.size(), 0 );
+  bucketStarts_.assign( BUCKETS_PER_MESH * meshes_.size(), 0 );
   opaqueCount_ = 0;
   for ( const MeshInstance & instance : instances ) {
-    std::ignore = RangeOf( instance.mesh ); // Fails for a mesh that does not exist, before anything is drawn.
+    CheckMesh( instance.mesh ); // Fails for a mesh that does not exist, before anything is drawn.
     if ( !IsOpaque( instance ) ) continue;
 
     ++bucketStarts_[BucketOf( instance )];
@@ -856,8 +912,8 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     // A replaced geometry buffer starts empty, so its whole stream is uploaded again.
     if ( Reserve( positions_.buffer, positions_.capacity, positions_.data.size(), sizeof( positions_.data[0] ), SDL_GPU_BUFFERUSAGE_VERTEX ) ) positions_.uploaded = 0;
     if ( Reserve( indices_.buffer, indices_.capacity, indices_.data.size(), sizeof( indices_.data[0] ), SDL_GPU_BUFFERUSAGE_INDEX ) ) indices_.uploaded = 0;
-    std::ignore = Reserve( instanceBuffer_, instanceCapacity_, instances.size(), sizeof( GPUInstance ), SDL_GPU_BUFFERUSAGE_VERTEX );
-    std::ignore = Reserve( indirectBuffer_, indirectCapacity_, commands_.size(), sizeof( DrawCommand ), SDL_GPU_BUFFERUSAGE_INDIRECT );
+    Reserve( instanceBuffer_, instanceCapacity_, instances.size(), sizeof( GPUInstance ), SDL_GPU_BUFFERUSAGE_VERTEX );
+    Reserve( indirectBuffer_, indirectCapacity_, commands_.size(), sizeof( DrawCommand ), SDL_GPU_BUFFERUSAGE_INDIRECT );
 
     // One transfer buffer carries, in order: new positions, new indices, the instances and the draw commands. Every
     // element size is a multiple of 4 bytes, so each part stays aligned.
@@ -927,10 +983,10 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     util::Fail( "Could not begin a render pass: {}", SDL_GetError() );
 
   if ( !batches_.empty() ) {
-    // 2 * zoom / size maps target coordinates (zoom per world unit) onto normalised device coordinates' span of 2.
+    // NDC_SPAN * zoom / size maps target coordinates (zoom per world unit) onto normalised device coordinates' span.
     const auto uniforms = ViewUniforms{
       .cameraPosition = view.position,
-      .ndcPerUnit     = { 2 * view.zoom / target.size[0], 2 * view.zoom / target.size[1] },
+      .ndcPerUnit     = { NDC_SPAN * view.zoom / target.size[0], NDC_SPAN * view.zoom / target.size[1] },
     };
     const SDL_GPUBufferBinding vertexBuffers[] = {
       { .buffer = positions_.buffer.get(), .offset = 0 },

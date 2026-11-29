@@ -1,12 +1,12 @@
 #include "skye/Config.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockStorage.hpp"
 
 #include <gtest/gtest.h>
 
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -33,7 +33,7 @@ static_assert( !std::is_move_constructible_v<ConfigManager> );
 TEST( ConfigManagerTest, NamesMapToPathsUnderTheRoot ) {
   auto storage = MockStorage{};
   auto config  = ConfigManager{ storage };
-  EXPECT_EQ( config.Root(), "config" );
+  EXPECT_EQ( config.Root(), ConfigManager::DEFAULT_ROOT );
   EXPECT_EQ( config.PathFor( "controls" ), "config/controls.ini" );
   EXPECT_EQ( config.PathFor( "graphics.sdl_gpu" ), "config/graphics/sdl_gpu.ini" );
   EXPECT_EQ( config.PathFor( "a.b.c-d" ), "config/a/b/c-d.ini" );
@@ -46,8 +46,8 @@ TEST( ConfigManagerTest, InvalidNamesAndRootsFail ) {
   auto storage = MockStorage{};
   auto config  = ConfigManager{ storage };
   for ( const std::string_view name : { "", "..", "a..b", ".a", "a.", "a/b", "a\\b", "../a", "a b", "a:b" } ) {
-    EXPECT_THROW( std::ignore = config.HandlerFor( name ), Failure ) << name;
-    EXPECT_THROW( std::ignore = config.PathFor( name ), Failure ) << name;
+    EXPECT_FAILURE( config.HandlerFor( name ) ) << name;
+    EXPECT_FAILURE( config.PathFor( name ) ) << name;
   }
 
   for ( const std::string_view root : { "", "/config", "config/", "a//b", "..", "../config", "a/../b", "c:/config" } )
@@ -61,8 +61,8 @@ TEST( ConfigManagerTest, ANameCanBeTakenOnlyOnceAtATime ) {
     const ConfigHandler controls = config.HandlerFor( "controls" );
     EXPECT_EQ( controls.Name(), "controls" );
     EXPECT_TRUE( config.IsTaken( "controls" ) );
-    EXPECT_THROW( std::ignore = config.HandlerFor( "controls" ), Failure );
-    EXPECT_THROW( std::ignore = config.HandlerFor( "Controls" ), Failure ); // Some file systems ignore case.
+    EXPECT_FAILURE( config.HandlerFor( "controls" ) );
+    EXPECT_FAILURE( config.HandlerFor( "Controls" ) ); // Some file systems ignore case.
 
     // Different names, including nested ones, are fine.
     const ConfigHandler graphics = config.HandlerFor( "graphics" );
@@ -71,7 +71,7 @@ TEST( ConfigManagerTest, ANameCanBeTakenOnlyOnceAtATime ) {
 
   // Destroying a handler frees its name.
   EXPECT_FALSE( config.IsTaken( "controls" ) );
-  EXPECT_NO_THROW( std::ignore = config.HandlerFor( "controls" ) );
+  EXPECT_NO_FAILURE( config.HandlerFor( "controls" ) );
 }
 
 TEST( ConfigManagerTest, MovingAHandlerKeepsItsName ) {
@@ -81,7 +81,7 @@ TEST( ConfigManagerTest, MovingAHandlerKeepsItsName ) {
   auto moved   = std::move( first );
   EXPECT_EQ( moved.Name(), "controls" );
   EXPECT_TRUE( config.IsTaken( "controls" ) );
-  EXPECT_THROW( std::ignore = first.Write( {} ), Failure ); // Moved from on purpose.
+  EXPECT_FAILURE( first.Write( {} ) ); // Moved from on purpose.
 
   // Assigning gives up the old name and takes the new one.
   auto other = config.HandlerFor( "other" );
@@ -167,8 +167,8 @@ TEST( ConfigHandlerTest, PairsThatCannotBeReadBackFailWithoutWriting ) {
   auto handler = config.HandlerFor( "controls" );
 
   for ( const auto & bad : { ConfigPair{ "", "x" }, ConfigPair{ "a=b", "x" }, ConfigPair{ "#a", "x" }, ConfigPair{ "a", "x\ny" }, ConfigPair{ "a", " x" } } )
-    EXPECT_THROW( std::ignore = handler.Write( std::vector<ConfigPair>{ { "fine", "1" }, bad } ), Failure ) << bad.key << bad.value;
-  EXPECT_THROW( std::ignore = handler.Write( std::vector<ConfigPair>{ { "a", "1" }, { "a", "2" } } ), Failure );
+    EXPECT_FAILURE( handler.Write( std::vector<ConfigPair>{ { "fine", "1" }, bad } ) ) << bad.key << bad.value;
+  EXPECT_FAILURE( handler.Write( std::vector<ConfigPair>{ { "a", "1" }, { "a", "2" } } ) );
 
   EXPECT_EQ( storage.FileContents( "config/controls.ini" ), "a = 1\n" );
   EXPECT_EQ( storage.WriteCount(), 0u );

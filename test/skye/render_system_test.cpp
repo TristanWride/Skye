@@ -7,6 +7,7 @@
 #include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/gfx/Renderer2D.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockRenderer2D.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -19,7 +20,6 @@
 #include <limits>
 #include <optional>
 #include <span>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -150,10 +150,10 @@ TEST_F( RenderSystemTest, RejectsInvalidGeometry ) {
   const auto partial  = std::vector<uint32_t>{ 0, 1, 2, 0 };
   const auto outRange = std::vector<uint32_t>{ 0, 1, 3 };
 
-  EXPECT_THROW( std::ignore = render.CreateMesh( none, TRIANGLE_INDICES ), Failure );
-  EXPECT_THROW( std::ignore = render.CreateMesh( TRIANGLE_POSITIONS, noIndex ), Failure );
-  EXPECT_THROW( std::ignore = render.CreateMesh( TRIANGLE_POSITIONS, partial ), Failure );
-  EXPECT_THROW( std::ignore = render.CreateMesh( TRIANGLE_POSITIONS, outRange ), Failure );
+  EXPECT_FAILURE( render.CreateMesh( none, TRIANGLE_INDICES ) );
+  EXPECT_FAILURE( render.CreateMesh( TRIANGLE_POSITIONS, noIndex ) );
+  EXPECT_FAILURE( render.CreateMesh( TRIANGLE_POSITIONS, partial ) );
+  EXPECT_FAILURE( render.CreateMesh( TRIANGLE_POSITIONS, outRange ) );
 
   // Nothing reached the renderer, and no ID was used up.
   EXPECT_EQ( renderer.MeshCount(), 1u );
@@ -351,7 +351,8 @@ TEST_F( RenderSystemTest, RendersEachCameraIntoItsWindow ) {
 }
 
 TEST_F( RenderSystemTest, RendersNothingIntoWindowsWithoutACamera ) {
-  std::ignore = windows.OpenWindow( WindowDesc{ .title = "No camera" } );
+  const WindowID noCamera = windows.OpenWindow( WindowDesc{ .title = "No camera" } );
+  EXPECT_EQ( windows.Title( noCamera ), "No camera" );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square } );
 
   render.Render();

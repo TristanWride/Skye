@@ -2,13 +2,13 @@
 #include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <gtest/gtest.h>
 
 #include <array>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -52,7 +52,7 @@ TEST_F( MockWindowManagerTest, DescriptionDefaults ) {
   const WindowID id = windows.OpenWindow( WindowDesc{} );
 
   EXPECT_EQ( windows.Title( id ), "" );
-  EXPECT_EQ( windows.Size( id ), ( std::array<int32_t, 2>{ 1280, 720 } ) );
+  EXPECT_EQ( windows.Size( id ), skye::window::DEFAULT_WINDOW_SIZE );
   EXPECT_EQ( windows.Mode( id ), WindowMode::Windowed );
   EXPECT_TRUE( windows.IsResizable( id ) );
   EXPECT_FALSE( windows.IsHidden( id ) );
@@ -95,7 +95,7 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
 
   EXPECT_FALSE( windows.IsOpen( 0 ) );
   EXPECT_FALSE( windows.IsOpen( 12345 ) );
-  EXPECT_THROW( std::ignore = windows.Title( 0 ), Failure );
+  EXPECT_FAILURE( windows.Title( 0 ) );
   EXPECT_THROW( windows.CloseWindow( 12345 ), Failure );
 
   const WindowID stale = windows.OpenWindow( WindowDesc{} );
@@ -106,19 +106,19 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
   // Every function taking a WindowID fails for the stale ID, even though its slot is in use again.
   WindowManager & manager = windows;
   EXPECT_THROW( manager.CloseWindow( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.Title( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.Size( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.PixelSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.DisplayScale( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.Position( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.MinimumSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.MaximumSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.Mode( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.IsMinimised( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.IsMaximised( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.IsFocused( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.IsHidden( stale ), Failure );
-  EXPECT_THROW( std::ignore = manager.IsResizable( stale ), Failure );
+  EXPECT_FAILURE( manager.Title( stale ) );
+  EXPECT_FAILURE( manager.Size( stale ) );
+  EXPECT_FAILURE( manager.PixelSize( stale ) );
+  EXPECT_FAILURE( manager.DisplayScale( stale ) );
+  EXPECT_FAILURE( manager.Position( stale ) );
+  EXPECT_FAILURE( manager.MinimumSize( stale ) );
+  EXPECT_FAILURE( manager.MaximumSize( stale ) );
+  EXPECT_FAILURE( manager.Mode( stale ) );
+  EXPECT_FAILURE( manager.IsMinimised( stale ) );
+  EXPECT_FAILURE( manager.IsMaximised( stale ) );
+  EXPECT_FAILURE( manager.IsFocused( stale ) );
+  EXPECT_FAILURE( manager.IsHidden( stale ) );
+  EXPECT_FAILURE( manager.IsResizable( stale ) );
   EXPECT_THROW( manager.SetTitle( stale, "x" ), Failure );
   EXPECT_THROW( manager.SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ), Failure );
   EXPECT_THROW( manager.SetPosition( stale, std::array<int32_t, 2>{} ), Failure );
@@ -139,9 +139,9 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
 }
 
 TEST_F( MockWindowManagerTest, InvalidArgumentsFail ) {
-  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 0, 100 } } ), Failure );
-  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 100, -1 } } ), Failure );
-  EXPECT_THROW( std::ignore = windows.OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ), Failure );
+  EXPECT_FAILURE( windows.OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 0, 100 } } ) );
+  EXPECT_FAILURE( windows.OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 100, -1 } } ) );
+  EXPECT_FAILURE( windows.OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ) );
   EXPECT_EQ( windows.WindowCount(), 0u );
 
   const WindowID id = windows.OpenWindow( WindowDesc{} );

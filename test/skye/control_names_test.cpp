@@ -1,6 +1,8 @@
+#include "skye/Text.hpp"
 #include "skye/Util.hpp"
 #include "skye/input/ControlNames.hpp"
 #include "skye/input/InputCodes.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -39,7 +41,7 @@ std::vector<Control> NamedControls() {
 
 // Returns whether the name has only the characters stable names may have.
 bool IsStableName( std::string_view name ) {
-  return !name.empty() && std::ranges::all_of( name, []( char c ) { return ( c >= 'a' && c <= 'z' ) || ( c >= '0' && c <= '9' ) || c == '_'; } );
+  return !name.empty() && std::ranges::all_of( name, []( char c ) { return skye::text::IsLower( c ) || skye::text::IsDigit( c ) || c == '_'; } );
 }
 
 }
@@ -104,9 +106,9 @@ TEST( ControlNamesTest, UnknownNamesFindNothing ) {
 }
 
 TEST( ControlNamesTest, ControlsWithoutNamesFail ) {
-  EXPECT_THROW( std::ignore = ControlName( Key::Unknown ), Failure );
-  EXPECT_THROW( std::ignore = ControlName( Key::Count ), Failure );
-  EXPECT_THROW( std::ignore = ControlDisplayName( Key::Unknown ), Failure );
-  EXPECT_THROW( std::ignore = ControlName( static_cast<MouseButton>( MOUSE_BUTTON_COUNT ) ), Failure );
-  EXPECT_THROW( std::ignore = ControlDisplayName( static_cast<MouseButton>( 9 ) ), Failure );
+  EXPECT_FAILURE( ControlName( Key::Unknown ) );
+  EXPECT_FAILURE( ControlName( Key::Count ) );
+  EXPECT_FAILURE( ControlDisplayName( Key::Unknown ) );
+  EXPECT_FAILURE( ControlName( static_cast<MouseButton>( MOUSE_BUTTON_COUNT ) ) );
+  EXPECT_FAILURE( ControlDisplayName( static_cast<MouseButton>( 9 ) ) );
 }

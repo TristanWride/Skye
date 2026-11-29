@@ -9,6 +9,7 @@
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/InputDriver.hpp"
 #include "skye/testing/MockInputService.hpp"
 #include "skye/testing/MockStorage.hpp"
@@ -343,7 +344,7 @@ TEST_F( InputSystemTest, OneKeyCanFireSeveralActionsAndOneActionHaveSeveralKeys 
 
 TEST_F( InputSystemTest, UnmappedKeysSendNothing ) {
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
-  std::ignore        = Spawn( input.CreateLayer(), { jump } );
+  Spawn( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   Tap( Key::A );
   EXPECT_TRUE( log.empty() );
@@ -385,9 +386,9 @@ TEST_F( InputSystemTest, MousePositionAndFocusComeFromTheService ) {
 
 TEST_F( InputSystemTest, IsDownNeedsRegistration ) {
   EXPECT_FALSE( input.IsTracked( Key::W ) );
-  EXPECT_THROW( std::ignore = input.IsDown( Key::W ), Failure );
-  EXPECT_THROW( std::ignore = input.IsDown( MouseButton::Left ), Failure );
-  EXPECT_THROW( std::ignore = input.IsDown( Key::Unknown ), Failure );
+  EXPECT_FAILURE( input.IsDown( Key::W ) );
+  EXPECT_FAILURE( input.IsDown( MouseButton::Left ) );
+  EXPECT_FAILURE( input.IsDown( Key::Unknown ) );
   EXPECT_THROW( input.TrackForPolling( Key::Unknown ), Failure );
   EXPECT_THROW( input.TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
 
@@ -413,8 +414,8 @@ TEST_F( InputSystemTest, IsDownDuringDispatchAsksTheService ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
   input.TrackForPolling( Key::Space );
-  auto seen   = std::vector<bool>{};
-  std::ignore = Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  auto seen = std::vector<bool>{};
+  Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     seen.push_back( system.IsDown( Key::Space ) );
     return CONTINUE;
   } );
@@ -579,8 +580,8 @@ TEST_F( InputSystemTest, StateHandlersSeeEarlierStatesNewValuesAndLaterOnesOldVa
   const InputID second = input.NewState( "test.second", "Test.Second" );
   input.MapState( Key::A, first, 1.0f );
   input.MapState( Key::B, second, 1.0f );
-  auto seen   = std::vector<std::tuple<InputID, float, float>>{};
-  std::ignore = Spawn( input.CreateLayer(), { first, second }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  auto seen = std::vector<std::tuple<InputID, float, float>>{};
+  Spawn( input.CreateLayer(), { first, second }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
     seen.emplace_back( event.input, system.State( first ), system.State( second ) );
     return CONTINUE;
   } );
@@ -648,8 +649,8 @@ TEST_F( InputSystemTest, ActionHandlersSeeStatesFromTheLatestPollStates ) {
   input.MapState( Key::W, move, 1.0f );
   input.MapAction( Key::W, Trigger::Pressed, step );
   input.MapAction( Key::W, Trigger::Released, step );
-  auto seen   = std::vector<float>{};
-  std::ignore = Spawn( input.CreateLayer(), { step }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  auto seen = std::vector<float>{};
+  Spawn( input.CreateLayer(), { step }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     seen.push_back( system.State( move ) );
     return CONTINUE;
   } );
@@ -674,9 +675,9 @@ TEST_F( InputSystemTest, MisuseFails ) {
   EXPECT_THROW( input.MapAction( static_cast<MouseButton>( 9 ), Trigger::Pressed, action ), Failure );
   EXPECT_THROW( input.MapState( Key::A, action, 1.0f ), Failure );
   EXPECT_THROW( input.MapState( MouseButton::Left, 999, 1.0f ), Failure );
-  EXPECT_THROW( std::ignore = input.State( action ), Failure );
-  EXPECT_THROW( std::ignore = input.State( 999 ), Failure );
-  EXPECT_THROW( std::ignore = input.NewState( "test.inverted", "Test.Inverted", 0.0f, 1.0f, -1.0f ), Failure );
+  EXPECT_FAILURE( input.State( action ) );
+  EXPECT_FAILURE( input.State( 999 ) );
+  EXPECT_FAILURE( input.NewState( "test.inverted", "Test.Inverted", 0.0f, 1.0f, -1.0f ) );
 }
 
 // Names
@@ -696,8 +697,8 @@ TEST_F( InputSystemTest, InputsKeepTheirNamesAndDescriptions ) {
   EXPECT_FALSE( input.IsState( fire ) );
   EXPECT_TRUE( input.IsState( move ) );
   EXPECT_FALSE( input.IsAction( move ) );
-  EXPECT_THROW( std::ignore = input.Text( 999 ), Failure );
-  EXPECT_THROW( std::ignore = input.IsAction( 999 ), Failure );
+  EXPECT_FAILURE( input.Text( 999 ) );
+  EXPECT_FAILURE( input.IsAction( 999 ) );
 }
 
 TEST_F( InputSystemTest, DescriptionsMayHaveSeveralSubsections ) {
@@ -718,11 +719,11 @@ TEST_F( InputSystemTest, RebindableInputsListActionsAndStatesInCreationOrder ) {
 
 TEST_F( InputSystemTest, DuplicateNamesFail ) {
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
-  EXPECT_THROW( std::ignore = input.NewAction( "test.jump", "Test.Another Jump" ), Failure );
-  EXPECT_THROW( std::ignore = input.NewState( "test.jump", "Test.Jump" ), Failure );
+  EXPECT_FAILURE( input.NewAction( "test.jump", "Test.Another Jump" ) );
+  EXPECT_FAILURE( input.NewState( "test.jump", "Test.Jump" ) );
 
   // Built-in inputs' names are taken too.
-  EXPECT_THROW( std::ignore = input.NewAction( "skye.quit", "Quit" ), Failure );
+  EXPECT_FAILURE( input.NewAction( InputSystem::QUIT_KEY, "Quit" ) );
 
   // A failed creation leaves nothing behind.
   EXPECT_TRUE( std::ranges::equal( input.RebindableInputs(), std::vector<InputID>{ jump } ) );
@@ -730,31 +731,31 @@ TEST_F( InputSystemTest, DuplicateNamesFail ) {
   EXPECT_FALSE( input.IsState( jump ) );
 
   // Names differ by case.
-  EXPECT_NO_THROW( std::ignore = input.NewAction( "test.Jump", "Test.Jump" ) );
+  EXPECT_NO_FAILURE( input.NewAction( "test.Jump", "Test.Jump" ) );
 }
 
 TEST_F( InputSystemTest, InvalidNamesFail ) {
   for ( const std::string_view name : { "", "fire weapon", "character..fire", ".fire", "fire.", "fire=weapon", "fire,weapon", "fire:weapon" } ) {
-    EXPECT_THROW( std::ignore = input.NewAction( name, "Character.Fire" ), Failure ) << name;
-    EXPECT_THROW( std::ignore = input.NewState( name, "Character.Fire" ), Failure ) << name;
+    EXPECT_FAILURE( input.NewAction( name, "Character.Fire" ) ) << name;
+    EXPECT_FAILURE( input.NewState( name, "Character.Fire" ) ) << name;
   }
 
   for ( const std::string_view description : { "", "Character..Fire", ".Fire", "Character." } ) {
-    EXPECT_THROW( std::ignore = input.NewAction( "character.fire", description ), Failure ) << description;
-    EXPECT_THROW( std::ignore = input.NewState( "character.fire", description ), Failure ) << description;
+    EXPECT_FAILURE( input.NewAction( "character.fire", description ) ) << description;
+    EXPECT_FAILURE( input.NewState( "character.fire", description ) ) << description;
   }
   EXPECT_TRUE( input.RebindableInputs().empty() );
 }
 
 TEST_F( InputSystemTest, BuiltInInputsHaveFixedNamesAndAreNotRebindable ) {
-  EXPECT_EQ( input.Text( input.MouseMotion() ).key, "skye.mouse_motion" );
-  EXPECT_EQ( input.Text( input.MouseWheel() ).key, "skye.mouse_wheel" );
-  EXPECT_EQ( input.Text( input.TextInput() ).key, "skye.text_input" );
-  EXPECT_EQ( input.Text( input.Quit() ).key, "skye.quit" );
-  EXPECT_EQ( input.Text( input.WindowCloseRequested() ).key, "skye.window_close_requested" );
-  EXPECT_EQ( input.Text( input.WindowResized() ).key, "skye.window_resized" );
-  EXPECT_EQ( input.Text( input.WindowFocus() ).key, "skye.window_focus" );
-  EXPECT_EQ( input.FindInput( "skye.quit" ), input.Quit() );
+  EXPECT_EQ( input.Text( input.MouseMotion() ).key, InputSystem::MOUSE_MOTION_KEY );
+  EXPECT_EQ( input.Text( input.MouseWheel() ).key, InputSystem::MOUSE_WHEEL_KEY );
+  EXPECT_EQ( input.Text( input.TextInput() ).key, InputSystem::TEXT_INPUT_KEY );
+  EXPECT_EQ( input.Text( input.Quit() ).key, InputSystem::QUIT_KEY );
+  EXPECT_EQ( input.Text( input.WindowCloseRequested() ).key, InputSystem::WINDOW_CLOSE_REQUESTED_KEY );
+  EXPECT_EQ( input.Text( input.WindowResized() ).key, InputSystem::WINDOW_RESIZED_KEY );
+  EXPECT_EQ( input.Text( input.WindowFocus() ).key, InputSystem::WINDOW_FOCUS_KEY );
+  EXPECT_EQ( input.FindInput( InputSystem::QUIT_KEY ), input.Quit() );
 
   EXPECT_TRUE( input.RebindableInputs().empty() );
   EXPECT_FALSE( input.IsAction( input.Quit() ) );
@@ -1018,11 +1019,11 @@ TEST_F( InputSystemTest, RebindingMisuseFails ) {
   EXPECT_THROW( input.Bind( action, ActionBinding{ .control = Key::Unknown } ), Failure );
   EXPECT_THROW( input.Bind( state, StateBinding{ .control = static_cast<MouseButton>( 9 ), .value = 1.0f } ), Failure );
   EXPECT_THROW( input.Unbind( action, Key::Count ), Failure );
-  EXPECT_THROW( std::ignore = input.InputsBoundTo( Key::Unknown ), Failure );
-  EXPECT_THROW( std::ignore = input.ActionBindings( state ), Failure );
-  EXPECT_THROW( std::ignore = input.StateBindings( action ), Failure );
-  EXPECT_THROW( std::ignore = input.DefaultActionBindings( state ), Failure );
-  EXPECT_THROW( std::ignore = input.DefaultStateBindings( action ), Failure );
+  EXPECT_FAILURE( input.InputsBoundTo( Key::Unknown ) );
+  EXPECT_FAILURE( input.ActionBindings( state ) );
+  EXPECT_FAILURE( input.StateBindings( action ) );
+  EXPECT_FAILURE( input.DefaultActionBindings( state ) );
+  EXPECT_FAILURE( input.DefaultStateBindings( action ) );
 
   // Built-in inputs have no bindings.
   for ( const InputID builtIn : { input.Quit(), input.MouseMotion() } ) {
@@ -1030,8 +1031,8 @@ TEST_F( InputSystemTest, RebindingMisuseFails ) {
     EXPECT_THROW( input.Unbind( builtIn, Key::A ), Failure );
     EXPECT_THROW( input.ClearBindings( builtIn ), Failure );
     EXPECT_THROW( input.ResetBindings( builtIn ), Failure );
-    EXPECT_THROW( std::ignore = input.HasDefaultBindings( builtIn ), Failure );
-    EXPECT_THROW( std::ignore = input.FollowsDefaults( builtIn ), Failure );
+    EXPECT_FAILURE( input.HasDefaultBindings( builtIn ) );
+    EXPECT_FAILURE( input.FollowsDefaults( builtIn ) );
   }
   EXPECT_THROW( input.ClearBindings( 999 ), Failure );
   EXPECT_TRUE( input.ActionBindings( action ).empty() );
@@ -1112,7 +1113,7 @@ TEST_F( InputSystemTest, ComponentMisuseFails ) {
   EXPECT_THROW( input.Subscribe( bare, jump ), Failure );
   EXPECT_THROW( input.Unsubscribe( bare, jump ), Failure );
   EXPECT_THROW( input.Subscribe( entity, 999 ), Failure );
-  EXPECT_THROW( std::ignore = input.IsSubscribed( entity, 999 ), Failure );
+  EXPECT_FAILURE( input.IsSubscribed( entity, 999 ) );
   EXPECT_FALSE( input.IsSubscribed( bare, jump ) );
   EXPECT_EQ( input.FindComponent( bare ), nullptr );
 }
@@ -1245,7 +1246,7 @@ TEST_F( InputSystemTest, ConsumingOnlyAffectsTheConsumedEvent ) {
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::C, Trigger::Pressed, duck );
-  std::ignore          = Spawn( top, { jump }, CONSUME );
+  Spawn( top, { jump }, CONSUME );
   const EntityID below = Spawn( bottom, { jump, duck } );
 
   Tap( Key::Space );
@@ -1258,7 +1259,7 @@ TEST_F( InputSystemTest, LayersWithoutSubscribersDoNotConsume ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  std::ignore          = Spawn( top, {}, CONSUME );
+  Spawn( top, {}, CONSUME );
   const EntityID below = Spawn( bottom, { jump } );
 
   Tap( Key::Space );
@@ -1273,7 +1274,7 @@ TEST_F( InputSystemTest, SubscribeDuringDispatchAppliesAfterTheEvent ) {
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID late = Spawn( bottom, {} );
-  std::ignore         = Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     if ( system.IsSubscribed( late, jump ) ) return CONTINUE;
 
     system.Subscribe( late, jump );
@@ -1295,7 +1296,7 @@ TEST_F( InputSystemTest, UnsubscribeDuringDispatchAppliesAfterTheEvent ) {
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID leaving = Spawn( bottom, { jump } );
-  std::ignore            = Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     system.Unsubscribe( leaving, jump );
     return CONTINUE;
   } );
@@ -1315,8 +1316,8 @@ TEST_F( InputSystemTest, AddAndRemoveComponentDuringDispatchApplyAfterTheEvent )
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID removed = Spawn( bottom, { jump }, {}, &deleted );
 
-  auto calls  = 0;
-  std::ignore = Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  auto calls = 0;
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     if ( calls++ > 0 ) return CONTINUE;
 
     system.AddComponent( bottom, added, MakeRecorder(), { jump } );
@@ -1440,7 +1441,7 @@ TEST_F( InputSystemTest, LayerChangesDuringDispatchApplyAfterTheEvent ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID popup  = registry.CreateEntity();
   auto           opened = false;
-  std::ignore           = Spawn( base, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  Spawn( base, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     if ( opened ) return CONTINUE;
 
     opened                   = true;
@@ -1468,7 +1469,7 @@ TEST_F( InputSystemTest, DeferredCallsForAnEntityDestroyedFirstAreDropped ) {
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID doomed = Spawn( bottom, {} );
   const EntityID fresh  = registry.CreateEntity();
-  std::ignore           = Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
     if ( !registry.IsAlive( doomed ) ) return CONTINUE;
 
     system.Subscribe( doomed, jump );
@@ -1585,7 +1586,7 @@ TEST_F( InputSystemTest, DestroyingALowerLayerEntityDuringDispatchStopsItsEvents
   auto               deleted = false;
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   const EntityID victim = Spawn( bottom, { jump }, {}, &deleted );
-  std::ignore           = Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & ) {
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & ) {
     registry.DestroyEntity( victim );
     EXPECT_FALSE( deleted ); // Deleted only once the dispatch ends.
     return CONTINUE;
@@ -1594,6 +1595,78 @@ TEST_F( InputSystemTest, DestroyingALowerLayerEntityDuringDispatchStopsItsEvents
   Tap( Key::Space );
   EXPECT_TRUE( EventsOf( victim ).empty() );
   EXPECT_TRUE( deleted );
+}
+
+// Without generations (Release builds), a destroyed entity's ID is handed out again, so these tests must pass there:
+// the system cannot ask whether an ID is still the entity it meant.
+
+TEST_F( InputSystemTest, ANewEntityInADestroyedEntitysSlotDoesNotReceiveItsEvent ) {
+  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID layer = input.CreateLayer();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+
+  // Runs first, destroying the entity that would run second and putting a new one in its slot.
+  auto replacement = EntityID{ 0 };
+  auto replaced    = EntityID{ 0 };
+  auto done        = false;
+  Spawn( layer, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+    if ( done ) return CONTINUE;
+
+    done = true;
+    registry.DestroyEntity( replaced );
+    replacement = registry.CreateEntity();
+    system.AddComponent( layer, replacement, MakeRecorder(), { jump } );
+    return CONTINUE;
+  } );
+  replaced = Spawn( layer, { jump } );
+
+  Tap( Key::Space );
+  EXPECT_EQ( log.size(), 1 );
+  EXPECT_TRUE( EventsOf( replacement ).empty() );
+
+  // The new entity's own component takes part from the next event.
+  Tap( Key::Space );
+  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
+}
+
+TEST_F( InputSystemTest, DeferredCallsAboutADestroyedEntityDoNotReachANewEntityInItsSlot ) {
+  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID      duck   = input.NewAction( "test.duck", "Test.Duck" );
+  const InputLayerID top    = input.CreateLayer();
+  const InputLayerID bottom = input.CreateLayer();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::C, Trigger::Pressed, duck );
+  const EntityID doomed = Spawn( bottom, {} );
+
+  // Queues calls about the entity, destroys it, and gives a new entity, in the same slot without generations, a
+  // component. The queued calls must not run against the new entity, whether or not they could be told apart.
+  auto replacement = EntityID{ 0 };
+  auto done        = false;
+  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+    if ( done ) return CONTINUE;
+
+    done = true;
+    system.Subscribe( doomed, duck );
+    system.Unsubscribe( doomed, jump );
+    system.RemoveComponent( doomed );
+    registry.DestroyEntity( doomed );
+    replacement = registry.CreateEntity();
+    system.AddComponent( bottom, replacement, MakeRecorder(), { jump } );
+    return CONTINUE;
+  } );
+
+  EXPECT_NO_THROW( Press( Key::Space ) );
+  ASSERT_TRUE( done );
+  EXPECT_TRUE( input.HasComponent( replacement ) );
+  EXPECT_TRUE( input.IsSubscribed( replacement, jump ) );
+  EXPECT_FALSE( input.IsSubscribed( replacement, duck ) );
+
+  // Still subscribed to jump, and the system carries on working with it.
+  Release( Key::Space );
+  Press( Key::Space );
+  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
+  Tap( Key::C );
+  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
 }
 
 // Destroys its own entity, then keeps using its own members: ASan flags this if the object is deleted too early.
@@ -1657,7 +1730,7 @@ TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
 
     EXPECT_THROW( input.MapAction( Key::A, Trigger::Pressed, builtIns[i] ), Failure );
     EXPECT_THROW( input.MapState( Key::A, builtIns[i], 1.0f ), Failure );
-    EXPECT_THROW( std::ignore = input.State( builtIns[i] ), Failure );
+    EXPECT_FAILURE( input.State( builtIns[i] ) );
   }
 
   // Actions and states never reuse their IDs.
@@ -1753,8 +1826,8 @@ TEST_F( InputSystemTest, WindowCloseRequestsAreNotQuits ) {
 }
 
 TEST_F( InputSystemTest, TextIsAViewValidDuringTheCallback ) {
-  auto seen   = std::vector<std::string>{};
-  std::ignore = Spawn( input.CreateLayer(), { input.TextInput() }, [&]( EntityID, const InputEvent & event, InputSystem & ) {
+  auto seen = std::vector<std::string>{};
+  Spawn( input.CreateLayer(), { input.TextInput() }, [&]( EntityID, const InputEvent & event, InputSystem & ) {
     seen.emplace_back( event.text );
     return CONTINUE;
   } );
@@ -1821,9 +1894,9 @@ TEST_F( InputSystemTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen ) {
   windows.CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed } ) {
     EXPECT_THROW( input.SetCursorMode( window, CursorMode::Hidden ), Failure );
-    EXPECT_THROW( std::ignore = input.CurrentCursorMode( window ), Failure );
+    EXPECT_FAILURE( input.CurrentCursorMode( window ) );
     EXPECT_THROW( input.StartTextInput( window ), Failure );
     EXPECT_THROW( input.StopTextInput( window ), Failure );
-    EXPECT_THROW( std::ignore = input.IsTextInputActive( window ), Failure );
+    EXPECT_FAILURE( input.IsTextInputActive( window ) );
   }
 }

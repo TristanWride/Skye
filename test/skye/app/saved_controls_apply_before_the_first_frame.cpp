@@ -13,7 +13,6 @@
 #include <span>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 // A config/controls.ini written before the runner starts is read by the input system itself: the bindings it saves are in
@@ -28,6 +27,8 @@ using skye::AppResult;
 using skye::SDLStorage;
 using skye::app_test::APP_IDENTITY;
 using skye::app_test::Fail;
+using skye::app_test::ReportCleanup;
+using skye::app_test::ReportFailure;
 using skye::input::ActionBinding;
 using skye::input::InputID;
 using skye::input::InputSystem;
@@ -68,13 +69,14 @@ private:
   InputSystem & input_;
   InputID       jump_;
   InputID       move_;
+  InputID       fire_;
 
 public:
   explicit ControlsApp( InputSystem & input )
     : input_{ input }
     , jump_{ input.NewAction( "test.jump", "Test.Jump" ) }
-    , move_{ input.NewState( "test.move_x", "Test.Move Horizontally" ) } {
-    std::ignore = input.NewAction( "test.fire", "Test.Fire" );
+    , move_{ input.NewState( "test.move_x", "Test.Move Horizontally" ) }
+    , fire_{ input.NewAction( "test.fire", "Test.Fire" ) } {
     input.MapAction( Key::Space, Trigger::Pressed, jump_ );
     input.MapState( Key::D, move_, 1.0f );
     input.MapState( Key::A, move_, -1.0f );
@@ -82,13 +84,14 @@ public:
 
   // Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
   ~ControlsApp() override {
-    std::ignore = input_.RestoreDefaults();
-    std::ignore = TestStorage().RemoveFile( "config" );
+    ReportCleanup( input_.RestoreDefaults() );
+    ReportCleanup( TestStorage().RemoveFile( "config" ) );
   }
 
   // Returns whether the saved bindings are in place.
   [[nodiscard]] bool HasSavedBindings() const {
-    return std::ranges::equal( input_.ActionBindings( jump_ ), std::vector<ActionBinding>{ { Key::W, Trigger::Pressed } } ) && std::ranges::equal( input_.StateBindings( move_ ), std::vector<StateBinding>{ { Key::A, 1.0f }, { Key::D, -1.0f } } );
+    // The saved value for fire is not a binding, so fire keeps no bindings.
+    return input_.ActionBindings( fire_ ).empty() && std::ranges::equal( input_.ActionBindings( jump_ ), std::vector<ActionBinding>{ { Key::W, Trigger::Pressed } } ) && std::ranges::equal( input_.StateBindings( move_ ), std::vector<StateBinding>{ { Key::A, 1.0f }, { Key::D, -1.0f } } );
   }
 
   AppResult Iterate() override {
@@ -111,7 +114,7 @@ std::unique_ptr<App> skye::CreateApp( AppContext & context, std::span<char * con
   if ( !app_test::UsesOffscreenDriver() ) return nullptr;
 
   const auto fail = []( std::string_view why ) {
-    std::ignore = Fail( why );
+    ReportFailure( why );
     return nullptr;
   };
   if ( !WRITER.written ) return fail( "Could not write the saved controls" );

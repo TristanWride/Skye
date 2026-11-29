@@ -5,7 +5,6 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <tuple>
 #include <type_traits>
 #include <utility>
 
@@ -118,14 +117,14 @@ std::string SDLWindowManager::Title( WindowID window ) const {
 }
 
 std::array<int32_t, 2> SDLWindowManager::Size( WindowID window ) const {
-  auto size   = std::array<int32_t, 2>{};
-  std::ignore = SDL_GetWindowSize( Get( window ), &size[0], &size[1] );
+  auto size = std::array<int32_t, 2>{};
+  SDL_GetWindowSize( Get( window ), &size[0], &size[1] );
   return size;
 }
 
 std::array<int32_t, 2> SDLWindowManager::PixelSize( WindowID window ) const {
-  auto size   = std::array<int32_t, 2>{};
-  std::ignore = SDL_GetWindowSizeInPixels( Get( window ), &size[0], &size[1] );
+  auto size = std::array<int32_t, 2>{};
+  SDL_GetWindowSizeInPixels( Get( window ), &size[0], &size[1] );
   return size;
 }
 
@@ -135,19 +134,19 @@ float SDLWindowManager::DisplayScale( WindowID window ) const {
 
 std::array<int32_t, 2> SDLWindowManager::Position( WindowID window ) const {
   auto position = std::array<int32_t, 2>{};
-  std::ignore   = SDL_GetWindowPosition( Get( window ), &position[0], &position[1] );
+  SDL_GetWindowPosition( Get( window ), &position[0], &position[1] );
   return position;
 }
 
 std::array<int32_t, 2> SDLWindowManager::MinimumSize( WindowID window ) const {
-  auto size   = std::array<int32_t, 2>{};
-  std::ignore = SDL_GetWindowMinimumSize( Get( window ), &size[0], &size[1] );
+  auto size = std::array<int32_t, 2>{};
+  SDL_GetWindowMinimumSize( Get( window ), &size[0], &size[1] );
   return size;
 }
 
 std::array<int32_t, 2> SDLWindowManager::MaximumSize( WindowID window ) const {
-  auto size   = std::array<int32_t, 2>{};
-  std::ignore = SDL_GetWindowMaximumSize( Get( window ), &size[0], &size[1] );
+  auto size = std::array<int32_t, 2>{};
+  SDL_GetWindowMaximumSize( Get( window ), &size[0], &size[1] );
   return size;
 }
 
@@ -179,65 +178,65 @@ bool SDLWindowManager::IsResizable( WindowID window ) const {
 
 void SDLWindowManager::SetTitle( WindowID window, std::string_view title ) {
   // SDL needs a terminated string.
-  std::ignore = SDL_SetWindowTitle( Get( window ), std::string{ title }.c_str() );
+  SDL_SetWindowTitle( Get( window ), std::string{ title }.c_str() );
 }
 
 void SDLWindowManager::SetSize( WindowID window, std::array<int32_t, 2> size ) {
   SDL_Window * native = Get( window );
   CheckSize( size );
-  std::ignore = SDL_SetWindowSize( native, size[0], size[1] );
+  SDL_SetWindowSize( native, size[0], size[1] );
 }
 
 void SDLWindowManager::SetPosition( WindowID window, std::array<int32_t, 2> position ) {
-  std::ignore = SDL_SetWindowPosition( Get( window ), position[0], position[1] );
+  SDL_SetWindowPosition( Get( window ), position[0], position[1] );
 }
 
 void SDLWindowManager::SetMode( WindowID window, WindowMode mode ) {
   SDL_Window * native = Get( window );
   CheckMode( mode );
   if ( mode == WindowMode::Fullscreen )
-    std::ignore = SDL_SetWindowFullscreenMode( native, nullptr );
-  std::ignore = SDL_SetWindowFullscreen( native, mode == WindowMode::Fullscreen );
+    SDL_SetWindowFullscreenMode( native, nullptr );
+  SDL_SetWindowFullscreen( native, mode == WindowMode::Fullscreen );
 }
 
 void SDLWindowManager::SetResizable( WindowID window, bool resizable ) {
-  std::ignore = SDL_SetWindowResizable( Get( window ), resizable );
+  SDL_SetWindowResizable( Get( window ), resizable );
 }
 
 void SDLWindowManager::SetMinimumSize( WindowID window, std::array<int32_t, 2> size ) {
   SDL_Window * native = Get( window );
   CheckSizeLimit( size );
-  std::ignore = SDL_SetWindowMinimumSize( native, size[0], size[1] );
+  SDL_SetWindowMinimumSize( native, size[0], size[1] );
 }
 
 void SDLWindowManager::SetMaximumSize( WindowID window, std::array<int32_t, 2> size ) {
   SDL_Window * native = Get( window );
   CheckSizeLimit( size );
-  std::ignore = SDL_SetWindowMaximumSize( native, size[0], size[1] );
+  SDL_SetWindowMaximumSize( native, size[0], size[1] );
 }
 
 void SDLWindowManager::Minimise( WindowID window ) {
-  std::ignore = SDL_MinimizeWindow( Get( window ) );
+  SDL_MinimizeWindow( Get( window ) );
 }
 
 void SDLWindowManager::Maximise( WindowID window ) {
-  std::ignore = SDL_MaximizeWindow( Get( window ) );
+  SDL_MaximizeWindow( Get( window ) );
 }
 
 void SDLWindowManager::Restore( WindowID window ) {
-  std::ignore = SDL_RestoreWindow( Get( window ) );
+  SDL_RestoreWindow( Get( window ) );
 }
 
 void SDLWindowManager::Show( WindowID window ) {
-  std::ignore = SDL_ShowWindow( Get( window ) );
+  SDL_ShowWindow( Get( window ) );
 }
 
 void SDLWindowManager::Hide( WindowID window ) {
-  std::ignore = SDL_HideWindow( Get( window ) );
+  SDL_HideWindow( Get( window ) );
 }
 
 void SDLWindowManager::Raise( WindowID window ) {
-  std::ignore = SDL_RaiseWindow( Get( window ) );
+  SDL_RaiseWindow( Get( window ) );
 }
 
 SDL_Window * SDLWindowManager::Get( WindowID window ) const {

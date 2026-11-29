@@ -1,5 +1,6 @@
 #include "skye/Ini.hpp"
 
+#include "skye/Text.hpp"
 #include "skye/Util.hpp"
 
 #include <algorithm>
@@ -9,25 +10,28 @@ namespace skye {
 
 namespace {
 
-constexpr std::string_view WHITESPACE = " \t";
-constexpr std::string_view BOM        = "\xEF\xBB\xBF";
+constexpr std::string_view BOM = "\xEF\xBB\xBF";
 
-// Returns the text without its leading and trailing spaces and tabs.
-[[nodiscard]] std::string_view Trim( std::string_view text ) noexcept {
-  const size_t first = text.find_first_not_of( WHITESPACE );
-  if ( first == std::string_view::npos ) return {};
-
-  return text.substr( first, text.find_last_not_of( WHITESPACE ) - first + 1 );
-}
-
-// Returns whether the text has a leading or trailing space or tab.
-[[nodiscard]] bool HasOuterWhitespace( std::string_view text ) noexcept {
-  return !text.empty() && ( WHITESPACE.contains( text.front() ) || WHITESPACE.contains( text.back() ) );
-}
+constexpr char             LINE_FEED                = '\n';
+constexpr char             CARRIAGE_RETURN          = '\r';
+constexpr std::string_view LINE_BREAKS              = "\r\n";
+constexpr char             SECTION_OPEN             = '[';
+constexpr char             SECTION_CLOSE            = ']';
+constexpr std::string_view BRACKETS                 = "[]";
+constexpr std::string_view BRACKETS_AND_LINE_BREAKS = "[]\r\n";
+constexpr char             ASSIGNMENT               = '=';
+constexpr std::string_view ENTRY_SEPARATOR          = " = "; // As written: padded for reading.
+constexpr char             HASH_COMMENT             = '#';
+constexpr char             SEMICOLON_COMMENT        = ';';
 
 // Returns whether the text has a line break in it.
 [[nodiscard]] bool HasLineBreak( std::string_view text ) noexcept {
-  return text.find_first_of( "\r\n" ) != std::string_view::npos;
+  return text.find_first_of( LINE_BREAKS ) != std::string_view::npos;
+}
+
+// Returns whether the text starts a comment line.
+[[nodiscard]] bool StartsComment( std::string_view text ) noexcept {
+  return text.front() == HASH_COMMENT || text.front() == SEMICOLON_COMMENT;
 }
 
 // Returns the section with the name, as a const pointer in a const vector, or null.
@@ -101,57 +105,59 @@ IniParseResult ParseIni( std::string_view text ) {
   auto line    = size_t{ 0 };
   while ( !text.empty() ) {
     ++line;
-    const size_t     end     = text.find( '\n' );
+    const size_t     end     = text.find( LINE_FEED );
     std::string_view current = text.substr( 0, end );
     text.remove_prefix( end == std::string_view::npos ? text.size() : end + 1 );
-    if ( current.ends_with( '\r' ) ) current.remove_suffix( 1 );
+    if ( current.ends_with( CARRIAGE_RETURN ) ) current.remove_suffix( 1 );
 
-    current = Trim( current );
-    if ( current.empty() || current.front() == '#' || current.front() == ';' ) continue;
+    current = text::Trim( current );
+    if ( current.empty() || StartsComment( current ) ) continue;
 
     const auto problem = [&]( std::string message ) {
       result.problems.push_back( IniProblem{ .line = line, .message = std::move( message ) } );
     };
 
     // A lone carriage return could not be written back, so it never gets into the document.
-    if ( current.find( '' ) != std::string_view::npos ) {
+    if ( current.find( CARRIAGE_RETURN ) != std::string_view::npos ) {
       problem( "Line has a carriage return in it." );
       continue;
-  }
+    }
 
-  if ( current.front() == '[' ) {
-    if ( current.back() != ']' ) {
-      problem( std::format( "Section header '{}' has no closing ']'.", current ) );
+    if ( current.front() == SECTION_OPEN ) {
+      if ( current.back() != SECTION_CLOSE ) {
+        problem( std::format( "Section header '{}' has no closing '{}'.", current, SECTION_CLOSE ) );
+        continue;
+      }
+      current.remove_prefix( 1 );
+      current.remove_suffix( 1 );
+      const std::string_view name = text::Trim( current );
+      if ( name.empty() || name.find_first_of( BRACKETS ) != std::string_view::npos ) {
+        problem( std::format( "Section header '{}{}{}' has an invalid name.", SECTION_OPEN, current, SECTION_CLOSE ) );
+        continue;
+      }
+      section = name;
+      if ( result.document.FindSection( section ) == nullptr ) result.document.ReplaceSection( IniDocument::Section{ .name = section, .entries = {} } );
       continue;
     }
-    const std::string_view name = Trim( current.substr( 1, current.size() - 2 ) );
-    if ( name.empty() || name.find_first_of( "[]" ) != std::string_view::npos ) {
-      problem( std::format( "Section header '{}' has an invalid name.", current ) );
+
+    const size_t equals = current.find( ASSIGNMENT );
+    if ( equals == std::string_view::npos ) {
+      problem( std::format( "Line '{}' is neither a section header nor a key = value entry.", current ) );
       continue;
     }
-    section = name;
-    if ( result.document.FindSection( section ) == nullptr ) result.document.ReplaceSection( IniDocument::Section{ .name = section, .entries = {} } );
-    continue;
+    const std::string_view key   = text::Trim( current.substr( 0, equals ) );
+    const std::string_view value = text::Trim( current.substr( equals + 1 ) );
+    if ( key.empty() ) {
+      problem( std::format( "Entry '{}' has no key.", current ) );
+      continue;
+    }
+
+    if ( result.document.Find( section, key ) )
+      problem( std::format( "Key '{}' repeats in section '{}'; the later value is kept.", key, section ) );
+    result.document.Set( section, key, value );
   }
 
-  const size_t equals = current.find( '=' );
-  if ( equals == std::string_view::npos ) {
-    problem( std::format( "Line '{}' is neither a section header nor a key = value entry.", current ) );
-    continue;
-  }
-  const std::string_view key   = Trim( current.substr( 0, equals ) );
-  const std::string_view value = Trim( current.substr( equals + 1 ) );
-  if ( key.empty() ) {
-    problem( std::format( "Entry '{}' has no key.", current ) );
-    continue;
-  }
-
-  if ( result.document.Find( section, key ) )
-    problem( std::format( "Key '{}' repeats in section '{}'; the later value is kept.", key, section ) );
-  result.document.Set( section, key, value );
-}
-
-return result;
+  return result;
 }
 
 std::string WriteIni( const IniDocument & document ) {
@@ -159,35 +165,35 @@ std::string WriteIni( const IniDocument & document ) {
 
   const auto writeEntries = [&]( const IniDocument::Section & section ) {
     for ( const IniDocument::Entry & entry : section.entries )
-      text += std::format( "{} = {}\n", entry.key, entry.value );
+      text += std::format( "{}{}{}{}", entry.key, ENTRY_SEPARATOR, entry.value, LINE_FEED );
   };
 
   // The unnamed section has no header, so it must come first to be read back into itself.
-  const IniDocument::Section * unnamed = document.FindSection( "" );
+  const IniDocument::Section * unnamed = document.FindSection( INI_UNNAMED_SECTION );
   if ( unnamed != nullptr ) writeEntries( *unnamed );
 
   for ( const IniDocument::Section & section : document.Sections() ) {
     if ( section.name.empty() ) continue;
 
-    if ( !text.empty() ) text += '\n';
-    text += std::format( "[{}]\n", section.name );
+    if ( !text.empty() ) text += LINE_FEED;
+    text += std::format( "{}{}{}{}", SECTION_OPEN, section.name, SECTION_CLOSE, LINE_FEED );
     writeEntries( section );
   }
   return text;
 }
 
 void ValidateIniSection( std::string_view name ) {
-  if ( name.find_first_of( "[]\r\n" ) != std::string_view::npos || HasOuterWhitespace( name ) )
+  if ( name.find_first_of( BRACKETS_AND_LINE_BREAKS ) != std::string_view::npos || text::HasOuterSpace( name ) )
     util::Fail( "'{}' cannot be an INI section name.", name );
 }
 
 void ValidateIniKey( std::string_view key ) {
-  if ( key.empty() || key.find( '=' ) != std::string_view::npos || HasLineBreak( key ) || HasOuterWhitespace( key ) || key.front() == '#' || key.front() == ';' || key.front() == '[' )
+  if ( key.empty() || key.find( ASSIGNMENT ) != std::string_view::npos || HasLineBreak( key ) || text::HasOuterSpace( key ) || StartsComment( key ) || key.front() == SECTION_OPEN )
     util::Fail( "'{}' cannot be an INI key.", key );
 }
 
 void ValidateIniValue( std::string_view value ) {
-  if ( HasLineBreak( value ) || HasOuterWhitespace( value ) )
+  if ( HasLineBreak( value ) || text::HasOuterSpace( value ) )
     util::Fail( "'{}' cannot be an INI value.", value );
 }
 }

@@ -4,6 +4,7 @@
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputService.hpp"
 #include "skye/input/PlatformEventHandler.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockInputService.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/testing/PlatformInput.hpp"
@@ -17,7 +18,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -254,10 +254,10 @@ TEST_F( MockInputServiceTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen
   windows.CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed, WindowID{ 12345 } } ) {
     EXPECT_THROW( mock.SetCursorMode( window, CursorMode::Hidden ), Failure );
-    EXPECT_THROW( std::ignore = mock.CurrentCursorMode( window ), Failure );
+    EXPECT_FAILURE( mock.CurrentCursorMode( window ) );
     EXPECT_THROW( mock.StartTextInput( window ), Failure );
     EXPECT_THROW( mock.StopTextInput( window ), Failure );
-    EXPECT_THROW( std::ignore = mock.IsTextInputActive( window ), Failure );
+    EXPECT_FAILURE( mock.IsTextInputActive( window ) );
   }
 
   const WindowID open = windows.OpenWindow( WindowDesc{} );
@@ -266,8 +266,8 @@ TEST_F( MockInputServiceTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen
 
 TEST_F( MockInputServiceTest, PollsOnlyTrackedInputs ) {
   EXPECT_FALSE( mock.IsTracked( Key::W ) );
-  EXPECT_THROW( std::ignore = mock.IsDown( Key::W ), Failure );
-  EXPECT_THROW( std::ignore = mock.IsDown( MouseButton::Left ), Failure );
+  EXPECT_FAILURE( mock.IsDown( Key::W ) );
+  EXPECT_FAILURE( mock.IsDown( MouseButton::Left ) );
 
   mock.TrackForPolling( Key::W );
   mock.TrackForPolling( Key::W ); // Registering twice does nothing.
@@ -277,7 +277,7 @@ TEST_F( MockInputServiceTest, PollsOnlyTrackedInputs ) {
   EXPECT_FALSE( mock.IsTracked( Key::S ) );
   EXPECT_FALSE( mock.IsDown( Key::W ) );
   EXPECT_FALSE( mock.IsDown( MouseButton::Left ) );
-  EXPECT_THROW( std::ignore = mock.IsDown( Key::S ), Failure );
+  EXPECT_FAILURE( mock.IsDown( Key::S ) );
 }
 
 TEST_F( MockInputServiceTest, UntrackedPressesStillProduceEvents ) {

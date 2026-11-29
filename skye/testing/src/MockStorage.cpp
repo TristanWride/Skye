@@ -8,7 +8,7 @@ namespace {
 
 // Returns the directory holding the path, or "" for the storage's root.
 [[nodiscard]] std::string_view ParentOf( std::string_view path ) noexcept {
-  const size_t slash = path.rfind( '/' );
+  const size_t slash = path.rfind( skye::STORAGE_PATH_SEPARATOR );
   return slash == std::string_view::npos ? std::string_view{} : path.substr( 0, slash );
 }
 
@@ -53,7 +53,7 @@ std::vector<std::string> MockStorage::ListFiles( std::string_view directory ) {
   auto files = std::vector<std::string>{};
   if ( !HasDirectory( directory ) ) return files;
 
-  const auto prefix = std::string{ directory } + "/";
+  const auto prefix = std::string{ directory } + STORAGE_PATH_SEPARATOR;
   for ( const auto & [path, contents] : files_ )
     if ( directory.empty() || path.starts_with( prefix ) )
       files.push_back( path );

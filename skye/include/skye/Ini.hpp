@@ -9,6 +9,9 @@
 
 namespace skye {
 
+// The name of the section before the first header, which has no header of its own.
+inline constexpr std::string_view INI_UNNAMED_SECTION = "";
+
 // An INI-style text document: sections of key = value entries, in file order. Skye's config files use it; it has
 // no knowledge of what the values mean.
 //

@@ -5,12 +5,14 @@
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdint>
 #include <string_view>
-#include <tuple>
+#include <vector>
 
 TEST( IDAllocatorTest, StartsAtFirstID ) {
   auto ids = skye::IDAllocator<uint32_t>{ 1 };
@@ -27,7 +29,8 @@ TEST( IDAllocatorTest, ReusesMostRecentlyDestroyedFirst ) {
   auto           ids = skye::IDAllocator<uint32_t>{};
   const uint32_t a   = ids.CreateID();
   const uint32_t b   = ids.CreateID();
-  std::ignore        = ids.CreateID();
+  const uint32_t c   = ids.CreateID();
+  EXPECT_EQ( c, 2u );
 
   ids.DestroyID( a );
   ids.DestroyID( b );
@@ -37,17 +40,19 @@ TEST( IDAllocatorTest, ReusesMostRecentlyDestroyedFirst ) {
 }
 
 TEST( IDAllocatorTest, UnallocatedIDCannotBeDestroyed ) {
-  auto ids    = skye::IDAllocator<uint32_t>{};
-  std::ignore = ids.CreateID();
+  auto           ids     = skye::IDAllocator<uint32_t>{};
+  const uint32_t created = ids.CreateID();
+  ASSERT_NE( created, 5u );
   EXPECT_THROW( ids.DestroyID( 5 ), skye::util::Failure );
 }
 
 TEST( IDAllocatorTest, FailsWhenFull ) {
-  auto ids = skye::IDAllocator<uint8_t>{};
-  for ( int i = 0; i < 255; ++i )
-    std::ignore = ids.CreateID();
+  auto ids     = skye::IDAllocator<uint8_t>{};
+  auto created = std::vector<uint8_t>( 255 );
+  std::ranges::generate( created, [&] { return ids.CreateID(); } );
+  EXPECT_EQ( created.size(), 255u );
 
-  EXPECT_THROW( std::ignore = ids.CreateID(), skye::util::Failure );
+  EXPECT_FAILURE( ids.CreateID() );
 }
 
 TEST( IDAllocatorTest, ErrorsPrintSmallIDsAsNumbers ) {
@@ -148,11 +153,12 @@ TEST( IDAllocatorTest, GenerationalErrorsPrintIndexAndGeneration ) {
 }
 
 TEST( IDAllocatorTest, GenerationalAllocatorUsesEveryIndex ) {
-  auto ids = skye::IDAllocator<uint8_t, 2>{};
-  for ( int i = 0; i < 64; ++i )
-    std::ignore = ids.CreateID();
+  auto ids     = skye::IDAllocator<uint8_t, 2>{};
+  auto created = std::vector<uint8_t>( 64 );
+  std::ranges::generate( created, [&] { return ids.CreateID(); } );
+  EXPECT_EQ( created.size(), 64u );
 
-  EXPECT_THROW( std::ignore = ids.CreateID(), skye::util::Failure );
+  EXPECT_FAILURE( ids.CreateID() );
   EXPECT_THROW( ( skye::IDAllocator<uint8_t, 2>{ 0, 65 } ), skye::util::Failure );
 }
 

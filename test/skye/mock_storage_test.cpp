@@ -1,4 +1,5 @@
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockStorage.hpp"
 
 #include <gtest/gtest.h>
@@ -6,7 +7,6 @@
 #include <algorithm>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -35,7 +35,7 @@ TEST( MockStorageTest, WritesReadsAndRemovesFiles ) {
   EXPECT_TRUE( storage.RemoveFile( "a.ini" ) );
   EXPECT_TRUE( storage.RemoveFile( "a.ini" ) ); // Already gone: still a success.
   EXPECT_FALSE( storage.HasFile( "a.ini" ) );
-  EXPECT_THROW( std::ignore = storage.FileContents( "a.ini" ), Failure );
+  EXPECT_FAILURE( storage.FileContents( "a.ini" ) );
 }
 
 TEST( MockStorageTest, FailsWritesAndRemovesOnRequest ) {

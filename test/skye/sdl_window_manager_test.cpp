@@ -3,6 +3,7 @@
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <SDL3/SDL.h>
@@ -11,7 +12,6 @@
 #include <array>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <vector>
 
 namespace {
@@ -68,7 +68,7 @@ TEST_F( SDLWindowManagerTest, OpensWindowsWithTheirDescription ) {
   const WindowID resizable = windows->OpenWindow( WindowDesc{ .title = "Tools", .hidden = true } );
   EXPECT_TRUE( windows->IsResizable( resizable ) );
   EXPECT_TRUE( windows->IsHidden( resizable ) );
-  EXPECT_EQ( windows->Size( resizable ), ( std::array<int32_t, 2>{ 1280, 720 } ) );
+  EXPECT_EQ( windows->Size( resizable ), skye::window::DEFAULT_WINDOW_SIZE );
 }
 
 TEST_F( SDLWindowManagerTest, OpensAndClosesSeveralWindows ) {
@@ -94,8 +94,9 @@ TEST_F( SDLWindowManagerTest, OpensAndClosesSeveralWindows ) {
 }
 
 TEST_F( SDLWindowManagerTest, DestructionClosesEveryWindow ) {
-  std::ignore = windows->OpenWindow( WindowDesc{} );
-  std::ignore = windows->OpenWindow( WindowDesc{} );
+  const WindowID first  = windows->OpenWindow( WindowDesc{} );
+  const WindowID second = windows->OpenWindow( WindowDesc{} );
+  EXPECT_NE( first, second );
 
   // Another initialisation keeps video running, so SDL can be asked about windows after the manager is gone.
   ASSERT_TRUE( SDL_InitSubSystem( SDL_INIT_VIDEO ) );
@@ -133,8 +134,8 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
   EXPECT_FALSE( windows->IsOpen( 0 ) );
-  EXPECT_THROW( std::ignore = windows->NativeWindow( 0 ), Failure );
-  EXPECT_THROW( std::ignore = windows->Title( 12345 ), Failure );
+  EXPECT_FAILURE( windows->NativeWindow( 0 ) );
+  EXPECT_FAILURE( windows->Title( 12345 ) );
 
   const WindowID stale = windows->OpenWindow( WindowDesc{} );
   windows->CloseWindow( stale );
@@ -144,20 +145,20 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
 
   EXPECT_FALSE( windows->IsOpen( stale ) );
   EXPECT_THROW( windows->CloseWindow( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->NativeWindow( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->Title( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->Size( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->PixelSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->DisplayScale( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->Position( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->MinimumSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->MaximumSize( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->Mode( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->IsMinimised( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->IsMaximised( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->IsFocused( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->IsHidden( stale ), Failure );
-  EXPECT_THROW( std::ignore = windows->IsResizable( stale ), Failure );
+  EXPECT_FAILURE( windows->NativeWindow( stale ) );
+  EXPECT_FAILURE( windows->Title( stale ) );
+  EXPECT_FAILURE( windows->Size( stale ) );
+  EXPECT_FAILURE( windows->PixelSize( stale ) );
+  EXPECT_FAILURE( windows->DisplayScale( stale ) );
+  EXPECT_FAILURE( windows->Position( stale ) );
+  EXPECT_FAILURE( windows->MinimumSize( stale ) );
+  EXPECT_FAILURE( windows->MaximumSize( stale ) );
+  EXPECT_FAILURE( windows->Mode( stale ) );
+  EXPECT_FAILURE( windows->IsMinimised( stale ) );
+  EXPECT_FAILURE( windows->IsMaximised( stale ) );
+  EXPECT_FAILURE( windows->IsFocused( stale ) );
+  EXPECT_FAILURE( windows->IsHidden( stale ) );
+  EXPECT_FAILURE( windows->IsResizable( stale ) );
   EXPECT_THROW( windows->SetTitle( stale, "x" ), Failure );
   EXPECT_THROW( windows->SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ), Failure );
   EXPECT_THROW( windows->SetPosition( stale, std::array<int32_t, 2>{} ), Failure );
@@ -176,8 +177,8 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
 }
 
 TEST_F( SDLWindowManagerTest, InvalidArgumentsFail ) {
-  EXPECT_THROW( std::ignore = windows->OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 0, 100 } } ), Failure );
-  EXPECT_THROW( std::ignore = windows->OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ), Failure );
+  EXPECT_FAILURE( windows->OpenWindow( WindowDesc{ .size = std::array<int32_t, 2>{ 0, 100 } } ) );
+  EXPECT_FAILURE( windows->OpenWindow( WindowDesc{ .mode = static_cast<WindowMode>( 7 ) } ) );
   EXPECT_EQ( windows->WindowCount(), 0u );
 
   const WindowID id = windows->OpenWindow( WindowDesc{} );
@@ -257,8 +258,8 @@ TEST_F( SDLWindowManagerTest, UnsupportedRequestsDoNotFail ) {
   EXPECT_NO_THROW( windows->Maximise( id ) );
   EXPECT_NO_THROW( windows->Restore( id ) );
   EXPECT_NO_THROW( windows->Raise( id ) );
-  EXPECT_NO_THROW( std::ignore = windows->Position( id ) );
-  EXPECT_NO_THROW( std::ignore = windows->IsFocused( id ) );
+  EXPECT_NO_FAILURE( windows->Position( id ) );
+  EXPECT_NO_FAILURE( windows->IsFocused( id ) );
   EXPECT_TRUE( windows->IsOpen( id ) );
 }
 

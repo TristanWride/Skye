@@ -1,5 +1,6 @@
 #include "skye/input/SavedBindings.hpp"
 
+#include "skye/Text.hpp"
 #include "skye/input/ControlNames.hpp"
 #include "skye/input/InputEvent.hpp"
 
@@ -15,13 +16,14 @@ namespace skye::input {
 
 namespace {
 
-// Returns the text without spaces and tabs at either end.
-[[nodiscard]] std::string_view Trim( std::string_view text ) noexcept {
-  const size_t first = text.find_first_not_of( " \t" );
-  if ( first == std::string_view::npos ) return {};
+constexpr char             BINDING_SEPARATOR = ',';
+constexpr std::string_view BINDING_JOINER    = ", "; // As written: padded for reading.
+constexpr char             TRIGGER_SEPARATOR = ':';
+constexpr std::string_view PRESSED_SUFFIX    = "pressed";
+constexpr std::string_view RELEASED_SUFFIX   = "released";
 
-  return text.substr( first, text.find_last_not_of( " \t" ) - first + 1 );
-}
+// Room for the longest text a float takes in the shortest round-trip form.
+constexpr size_t FLOAT_TEXT_CAPACITY = 32;
 
 // Reads a whole finite float, or returns nothing.
 [[nodiscard]] std::optional<float> ParseValue( std::string_view text ) noexcept {
@@ -34,14 +36,14 @@ namespace {
 
 // Writes a float in the shortest form that reads back exactly.
 [[nodiscard]] std::string FormatValue( float value ) {
-  auto       buffer = std::array<char, 32>{};
+  auto       buffer = std::array<char, FLOAT_TEXT_CAPACITY>{};
   const auto result = std::to_chars( buffer.data(), buffer.data() + buffer.size(), value );
   return std::string{ buffer.data(), result.ptr };
 }
 
 // Reads one binding, or returns why it is not one.
 [[nodiscard]] std::expected<SavedBinding, std::string> ParseBinding( std::string_view token ) {
-  const size_t           colon = token.find( ':' );
+  const size_t           colon = token.find( TRIGGER_SEPARATOR );
   const std::string_view name  = token.substr( 0, colon );
   if ( name.empty() ) return std::unexpected( "a binding is empty" );
 
@@ -51,8 +53,8 @@ namespace {
   if ( colon == std::string_view::npos ) return SavedBinding{ .control = *control };
 
   const std::string_view suffix = token.substr( colon + 1 );
-  if ( suffix == "pressed" ) return SavedBinding{ .control = *control, .kind = SavedBindingKind::Press };
-  if ( suffix == "released" ) return SavedBinding{ .control = *control, .kind = SavedBindingKind::Release };
+  if ( suffix == PRESSED_SUFFIX ) return SavedBinding{ .control = *control, .kind = SavedBindingKind::Press };
+  if ( suffix == RELEASED_SUFFIX ) return SavedBinding{ .control = *control, .kind = SavedBindingKind::Release };
   if ( const std::optional<float> value = ParseValue( suffix ) ) return SavedBinding{ .control = *control, .kind = SavedBindingKind::Value, .value = *value };
 
   return std::unexpected( std::format( "'{}' is not a trigger or a value", suffix ) );
@@ -62,11 +64,11 @@ namespace {
 
 std::expected<std::vector<SavedBinding>, std::string> ParseSavedBindings( std::string_view text ) {
   auto bindings = std::vector<SavedBinding>{};
-  if ( Trim( text ).empty() ) return bindings;
+  if ( text::Trim( text ).empty() ) return bindings;
 
   while ( true ) {
-    const size_t                                   comma   = text.find( ',' );
-    const std::expected<SavedBinding, std::string> binding = ParseBinding( Trim( text.substr( 0, comma ) ) );
+    const size_t                                   comma   = text.find( BINDING_SEPARATOR );
+    const std::expected<SavedBinding, std::string> binding = ParseBinding( text::Trim( text.substr( 0, comma ) ) );
     if ( !binding ) return std::unexpected( binding.error() );
     bindings.push_back( *binding );
 
@@ -78,12 +80,12 @@ std::expected<std::vector<SavedBinding>, std::string> ParseSavedBindings( std::s
 std::string FormatSavedBindings( std::span<const SavedBinding> bindings ) {
   auto text = std::string{};
   for ( const SavedBinding & binding : bindings ) {
-    if ( !text.empty() ) text += ", ";
+    if ( !text.empty() ) text += BINDING_JOINER;
     text += ControlName( binding.control );
     if ( binding.kind == SavedBindingKind::Release )
-      text += ":released";
+      text += std::string{ TRIGGER_SEPARATOR } + std::string{ RELEASED_SUFFIX };
     else if ( binding.kind == SavedBindingKind::Value )
-      text += ":" + FormatValue( binding.value );
+      text += TRIGGER_SEPARATOR + FormatValue( binding.value );
   }
   return text;
 }

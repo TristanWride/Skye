@@ -78,10 +78,14 @@ public:
   // reuse. Fails if the ID is stale or not alive.
   void DestroyEntity( EntityID entityID );
 
-  // Returns whether the entity ID refers to a live entity (false for stale IDs whose index was reused).
+  // Returns whether the entity ID refers to a live entity (false for stale IDs whose index was reused, in debug builds
+  // only: without generations, a reused index looks alive). For validating a caller's argument or answering a direct
+  // question; never to decide whether to keep acting on an ID held from earlier, which a release callback must tell
+  // the holder about instead.
   [[nodiscard]] bool IsAlive( EntityID entityID ) const noexcept;
 
-  // Fails if the entity ID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS).
+  // Fails if the entity ID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS). A debug
+  // check only: never branch on it or rely on it for behaviour.
   constexpr void CheckID( EntityID entityID ) const {
     entityIDs_.CheckID( entityID );
   }
@@ -129,7 +133,9 @@ public:
     return SetOf( ComponentTypeOf<T>() ).Find( entityID );
   }
 
-  // Returns whether the entity has a T component. Fails if T is not registered or the entity ID is stale.
+  // Returns whether the entity has a T component. Fails if T is not registered or the entity ID is stale (in debug
+  // builds). In release builds a stale ID of a reused slot answers for the new entity, so only ask about an entity known
+  // to be the right one.
   template <class T>
   [[nodiscard]] bool HasComponent( EntityID entityID ) const {
     CheckID( entityID );

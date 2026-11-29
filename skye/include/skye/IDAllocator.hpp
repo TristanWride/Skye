@@ -132,6 +132,8 @@ public:
 
   // Fails if the ID is dead or stale, so using one is caught as the bug it is. Does nothing without generations
   // (GenerationBits == 0), where a dead ID cannot be told from a reused one.
+  // A debug check only: never branch on it, catch its failure or rely on it for behaviour. Release builds have no
+  // generations, so code that works only because a stale ID is caught here is broken there.
   constexpr void CheckID( [[maybe_unused]] IntType id ) const {
     if constexpr ( GENERATION_BITS != 0 ) {
       if ( !IsAlive( id ) )
@@ -139,7 +141,10 @@ public:
     }
   }
 
-  // Returns whether the ID is currently allocated and, with generations, not stale.
+  // Returns whether the ID is currently allocated and, with generations, not stale. Without generations (release
+  // builds) that is only whether its index is in range and in use, so it cannot tell a reused slot from the original:
+  // answering a direct question with it is fine, but never decide behaviour with it. Code that holds IDs must learn of
+  // their destruction (a release callback) rather than ask.
   [[nodiscard]] constexpr bool IsAlive( IntType id ) const noexcept {
     const IntType index = IndexOf( id );
     if ( index >= entries_.size() ) return false;

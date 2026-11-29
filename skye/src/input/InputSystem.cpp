@@ -6,7 +6,6 @@
 #include <format>
 #include <optional>
 #include <string>
-#include <tuple>
 #include <utility>
 #include <variant>
 
@@ -16,6 +15,7 @@ InputSystem::InputSystem( EntityRegistry & registry, InputService & service, Con
   : registry_{ registry }
   , service_{ service }
   , entries_{ registry, [this]( EntityID entity, Entry & entry ) { OnEntryReleased( entity, entry ); } }
+  , pending_{ registry, [this]( EntityID entity, PendingMark & ) { CancelCalls( entity ); } }
   , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
   , texts_( 1 )
   , layers_( 1 )
@@ -24,13 +24,13 @@ InputSystem::InputSystem( EntityRegistry & registry, InputService & service, Con
     return NewInput( Input{ .kind = InputKind::BuiltIn }, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
   };
   builtIns_ = BuiltIns{
-    .mouseMotion          = builtIn( "skye.mouse_motion", "Built-in.Mouse Motion" ),
-    .mouseWheel           = builtIn( "skye.mouse_wheel", "Built-in.Mouse Wheel" ),
-    .textInput            = builtIn( "skye.text_input", "Built-in.Text Input" ),
-    .quit                 = builtIn( "skye.quit", "Built-in.Quit" ),
-    .windowCloseRequested = builtIn( "skye.window_close_requested", "Built-in.Window Close Requested" ),
-    .windowResized        = builtIn( "skye.window_resized", "Built-in.Window Resized" ),
-    .windowFocus          = builtIn( "skye.window_focus", "Built-in.Window Focus" ),
+    .mouseMotion          = builtIn( MOUSE_MOTION_KEY, MOUSE_MOTION_LABEL ),
+    .mouseWheel           = builtIn( MOUSE_WHEEL_KEY, MOUSE_WHEEL_LABEL ),
+    .textInput            = builtIn( TEXT_INPUT_KEY, TEXT_INPUT_LABEL ),
+    .quit                 = builtIn( QUIT_KEY, QUIT_LABEL ),
+    .windowCloseRequested = builtIn( WINDOW_CLOSE_REQUESTED_KEY, WINDOW_CLOSE_REQUESTED_LABEL ),
+    .windowResized        = builtIn( WINDOW_RESIZED_KEY, WINDOW_RESIZED_LABEL ),
+    .windowFocus          = builtIn( WINDOW_FOCUS_KEY, WINDOW_FOCUS_LABEL ),
   };
 
   // After the built-in inputs, so entries naming them can be recognised and skipped.
@@ -177,7 +177,7 @@ void InputSystem::Bind( InputID state, StateBinding binding ) {
 
 void InputSystem::Unbind( InputID input, Control control ) {
   CheckRebindable( input );
-  std::ignore = SourceOf( control );
+  CheckControl( control );
   RunOrDefer( [this, input, control] {
     followsDefaults_[input] = false;
     ApplyUnbind( input, control );
@@ -205,22 +205,22 @@ void InputSystem::ResetAllBindings() {
 }
 
 std::span<const ActionBinding> InputSystem::ActionBindings( InputID action ) const {
-  std::ignore = InputOf( action, InputKind::Action );
+  CheckInputKind( action, InputKind::Action );
   return current_[action].actions;
 }
 
 std::span<const StateBinding> InputSystem::StateBindings( InputID state ) const {
-  std::ignore = InputOf( state, InputKind::State );
+  CheckInputKind( state, InputKind::State );
   return current_[state].states;
 }
 
 std::span<const ActionBinding> InputSystem::DefaultActionBindings( InputID action ) const {
-  std::ignore = InputOf( action, InputKind::Action );
+  CheckInputKind( action, InputKind::Action );
   return defaults_[action].actions;
 }
 
 std::span<const StateBinding> InputSystem::DefaultStateBindings( InputID state ) const {
-  std::ignore = InputOf( state, InputKind::State );
+  CheckInputKind( state, InputKind::State );
   return defaults_[state].states;
 }
 
@@ -240,7 +240,7 @@ bool InputSystem::HasDefaultBindings( InputID input ) const {
 }
 
 std::vector<InputID> InputSystem::InputsBoundTo( Control control ) const {
-  std::ignore = SourceOf( control );
+  CheckControl( control );
 
   auto inputs = std::vector<InputID>{};
   for ( const InputID input : rebindable_ ) {
@@ -304,7 +304,8 @@ void InputSystem::AddComponent( InputLayerID layer, EntityID entity, std::unique
 
   RunOrDefer( [this, layer, entity, component = std::move( component ), inputs = std::vector<InputID>( subscribed.begin(), subscribed.end() )]() mutable {
     ApplyAddComponent( layer, entity, std::move( component ), std::move( inputs ) );
-  } );
+  },
+              entity );
 }
 
 void InputSystem::AddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::initializer_list<InputID> subscribed ) {
@@ -316,12 +317,13 @@ void InputSystem::RemoveComponent( EntityID entity ) {
     util::Fail( "Entity {:d} has no input component to remove.", entity );
 
   RunOrDefer( [this, entity] {
-    // A deferred removal is dropped if the entity was destroyed first.
-    if ( !registry_.IsAlive( entity ) || !HasComponent( entity ) ) return;
+    // Already gone if an earlier call removed it. An entity destroyed first has its calls cancelled instead.
+    if ( !HasComponent( entity ) ) return;
 
     Unlink( entity, entries_.GetForEntity( entity ) );
     entries_.Destroy( entity );
-  } );
+  },
+              entity );
 }
 
 bool InputSystem::HasComponent( EntityID entity ) const {
@@ -343,7 +345,7 @@ void InputSystem::Subscribe( EntityID entity, InputID input ) {
   if ( !dispatching_ && !HasComponent( entity ) )
     util::Fail( "Entity {:d} has no input component to subscribe to input {:d}.", entity, input );
 
-  RunOrDefer( [this, entity, input] { ApplySubscribe( entity, input ); } );
+  RunOrDefer( [this, entity, input] { ApplySubscribe( entity, input ); }, entity );
 }
 
 void InputSystem::Unsubscribe( EntityID entity, InputID input ) {
@@ -354,7 +356,7 @@ void InputSystem::Unsubscribe( EntityID entity, InputID input ) {
   if ( !dispatching_ && !HasComponent( entity ) )
     util::Fail( "Entity {:d} has no input component to unsubscribe from input {:d}.", entity, input );
 
-  RunOrDefer( [this, entity, input] { ApplyUnsubscribe( entity, input ); } );
+  RunOrDefer( [this, entity, input] { ApplyUnsubscribe( entity, input ); }, entity );
 }
 
 bool InputSystem::IsSubscribed( EntityID entity, InputID input ) const {
@@ -439,20 +441,30 @@ bool InputSystem::IsTextInputActive( WindowID window ) const {
   return service_.IsTextInputActive( window );
 }
 
-size_t InputSystem::SourceOf( Key key ) {
+void InputSystem::CheckControl( Key key ) {
   const auto index = static_cast<size_t>( key );
   if ( key == Key::Unknown || index >= KEY_COUNT )
     util::Fail( "Key {} is not a valid key.", index );
-
-  return index;
 }
 
-size_t InputSystem::SourceOf( MouseButton button ) {
+void InputSystem::CheckControl( MouseButton button ) {
   const auto index = static_cast<size_t>( button );
   if ( index >= MOUSE_BUTTON_COUNT )
     util::Fail( "Mouse button {} is not a valid button.", index );
+}
 
-  return KEY_COUNT + index;
+void InputSystem::CheckControl( Control control ) {
+  std::visit( []( auto code ) { CheckControl( code ); }, control );
+}
+
+size_t InputSystem::SourceOf( Key key ) {
+  CheckControl( key );
+  return static_cast<size_t>( key );
+}
+
+size_t InputSystem::SourceOf( MouseButton button ) {
+  CheckControl( button );
+  return KEY_COUNT + static_cast<size_t>( button );
 }
 
 size_t InputSystem::SourceOf( Control control ) {
@@ -480,15 +492,17 @@ InputID InputSystem::NewInput( Input data, MenuText text ) {
 }
 
 const InputSystem::Input & InputSystem::InputOf( InputID input, InputKind kind ) const {
+  CheckInputKind( input, kind );
+  return inputs_[input];
+}
+
+void InputSystem::CheckInputKind( InputID input, InputKind kind ) const {
   CheckInput( input );
-  const Input & data = inputs_[input];
-  if ( data.kind != kind ) {
+  if ( inputs_[input].kind != kind ) {
     const std::string_view name = kind == InputKind::Action ? "an action" : kind == InputKind::State ? "a state"
                                                                                                      : "a built-in input";
     util::Fail( "Input {:d} is not {}.", input, name );
   }
-
-  return data;
 }
 
 void InputSystem::CheckInput( InputID input ) const {
@@ -564,11 +578,17 @@ void InputSystem::BeginPlatformEvent() {
   ApplyDeferred();
 }
 
-void InputSystem::RunOrDefer( DeferredCall call ) {
-  if ( dispatching_ )
-    deferred_.push_back( std::move( call ) );
-  else
+void InputSystem::RunOrDefer( std::move_only_function<void()> call, std::optional<EntityID> entity ) {
+  if ( !dispatching_ ) {
     call();
+    return;
+  }
+
+  // The entity is validated by the caller, so it is alive now. Its mark is released with it, cancelling the call.
+  if ( entity && !registry_.HasComponent<PendingMark>( *entity ) )
+    pending_.Create( *entity, PendingMark{} );
+
+  deferred_.push_back( DeferredCall{ .entity = entity, .run = std::move( call ) } );
 }
 
 void InputSystem::ApplyDeferred() {
@@ -577,21 +597,51 @@ void InputSystem::ApplyDeferred() {
   // Moved out first so a call that fails cannot leave the rest to run again later.
   auto calls = std::move( deferred_ );
   deferred_.clear();
+
+  // Whatever happens, the entities' marks go once their calls are done, and the calls are no longer applying.
+  struct Finish {
+    InputSystem &               system;
+    std::vector<DeferredCall> & calls;
+
+    ~Finish() {
+      system.applying_ = nullptr;
+      for ( const DeferredCall & call : calls ) {
+        if ( call.entity && system.registry_.HasComponent<PendingMark>( *call.entity ) )
+          system.pending_.Destroy( *call.entity );
+      }
+    }
+  };
+  applying_         = &calls;
+  const auto finish = Finish{ *this, calls };
+
   for ( DeferredCall & call : calls )
-    call();
+    if ( call.run ) call.run();
+}
+
+void InputSystem::CancelCalls( EntityID entity ) {
+  // Cancelled rather than erased, as a call may be running in the list being applied.
+  const auto cancel = [&]( std::vector<DeferredCall> & calls ) {
+    for ( DeferredCall & call : calls )
+      if ( call.entity == entity ) {
+        call.entity.reset();
+        call.run = nullptr;
+      }
+  };
+  cancel( deferred_ );
+  if ( applying_ != nullptr ) cancel( *applying_ );
 }
 
 void InputSystem::CheckBinding( InputID action, const ActionBinding & binding ) const {
-  std::ignore = SourceOf( binding.control );
+  CheckControl( binding.control );
   if ( binding.trigger != Trigger::Pressed && binding.trigger != Trigger::Released )
     util::Fail( "Actions can only be bound to Pressed or Released." );
 
-  std::ignore = InputOf( action, InputKind::Action );
+  CheckInputKind( action, InputKind::Action );
 }
 
 void InputSystem::CheckBinding( InputID state, const StateBinding & binding ) const {
-  std::ignore = SourceOf( binding.control );
-  std::ignore = InputOf( state, InputKind::State );
+  CheckControl( binding.control );
+  CheckInputKind( state, InputKind::State );
 }
 
 void InputSystem::MapActionTo( InputID action, ActionBinding binding ) {
@@ -716,9 +766,6 @@ float InputSystem::RecomputeState( InputID state ) {
 }
 
 void InputSystem::ApplyAddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::vector<InputID> subscribed ) {
-  // A deferred addition is dropped if the entity was destroyed first.
-  if ( !registry_.IsAlive( entity ) ) return;
-
   if ( HasComponent( entity ) )
     util::Fail( "Entity {:d} already has an input component.", entity );
 
@@ -732,9 +779,6 @@ void InputSystem::ApplyAddComponent( InputLayerID layer, EntityID entity, std::u
 }
 
 void InputSystem::ApplySubscribe( EntityID entity, InputID input ) {
-  // A deferred subscription is dropped if the entity was destroyed first.
-  if ( !registry_.IsAlive( entity ) ) return;
-
   if ( !HasComponent( entity ) )
     util::Fail( "Entity {:d} has no input component to subscribe to input {:d}.", entity, input );
 
@@ -746,9 +790,6 @@ void InputSystem::ApplySubscribe( EntityID entity, InputID input ) {
 }
 
 void InputSystem::ApplyUnsubscribe( EntityID entity, InputID input ) {
-  // A deferred unsubscription is dropped if the entity was destroyed first.
-  if ( !registry_.IsAlive( entity ) ) return;
-
   if ( !HasComponent( entity ) )
     util::Fail( "Entity {:d} has no input component to unsubscribe from input {:d}.", entity, input );
 
@@ -765,6 +806,10 @@ void InputSystem::Unlink( EntityID entity, const Entry & entry ) {
 
 void InputSystem::OnEntryReleased( EntityID entity, Entry & entry ) {
   Unlink( entity, entry );
+
+  // The current event's recipients are a snapshot, so the entity must be taken out of it: asking whether the entity is
+  // alive could not tell it from a new one in the same slot.
+  std::ranges::replace( recipients_, std::optional<EntityID>{ entity }, std::optional<EntityID>{} );
 
   // The component may be the one whose OnInputEvent is running (it destroyed its own entity), so it must outlive
   // the dispatch.
@@ -829,10 +874,11 @@ void InputSystem::Dispatch( const InputEvent & event ) {
 
       recipients_.assign( subscribers[event.input].begin(), subscribers[event.input].end() );
       auto consumed = false;
-      for ( const EntityID entity : recipients_ ) {
-        // The copy is a snapshot, so an earlier handler may have destroyed the entity during this dispatch.
-        if ( !registry_.IsAlive( entity ) ) continue;
+      for ( const std::optional<EntityID> & recipient : recipients_ ) {
+        // Emptied by OnEntryReleased() if an earlier handler destroyed the entity during this dispatch.
+        if ( !recipient ) continue;
 
+        const EntityID   entity    = *recipient;
         InputComponent * component = FindComponent( entity );
         if ( component == nullptr ) continue;
 

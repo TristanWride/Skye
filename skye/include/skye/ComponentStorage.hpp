@@ -146,7 +146,7 @@ public:
 
   // Stores value as the entity's T component and returns its new ComponentID. Fails if the entity is not alive or
   // already has a T, leaving the storage unchanged.
-  [[nodiscard]] ComponentID Create( EntityID entity, T value ) {
+  ComponentID Create( EntityID entity, T value ) {
     const ComponentID componentID = componentIDs_.CreateID();
     try {
       const size_t index = ComponentIDAllocator::IndexOf( componentID );
@@ -178,12 +178,14 @@ public:
     Release( *componentID );
   }
 
-  // Fails if the ComponentID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS).
+  // Fails if the ComponentID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS). A debug
+  // check only: never branch on it or rely on it for behaviour.
   constexpr void CheckID( ComponentID componentID ) const {
     componentIDs_.CheckID( componentID );
   }
 
-  // Returns whether the ComponentID refers to a live component of this storage (false for stale IDs).
+  // Returns whether the ComponentID refers to a live component of this storage (false for stale IDs, in debug builds
+  // only: without generations a reused slot looks alive). Never decide behaviour with it.
   [[nodiscard]] bool IsAlive( ComponentID componentID ) const noexcept {
     return componentIDs_.IsAlive( componentID );
   }

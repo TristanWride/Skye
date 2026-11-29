@@ -20,7 +20,10 @@ std::vector<std::string> LoadOptions( Options & options, const ConfigHandler & c
 
     const std::optional<OptionValue> value = ParseOptionValue( descriptors[*option], pair.value );
     if ( !value ) {
-      messages.push_back( std::format( "Saved options '{}': ignoring '{}' for option '{}', which is not a value it takes here; keeping the default.", config.Name(), pair.value, pair.key ) );
+      messages.push_back( std::format( "Saved options '{}': ignoring '{}' for option '{}', which is not a value it takes here; using the default.", config.Name(), pair.value, pair.key ) );
+
+      // A choice saved by key can name one this device does not offer, or a later version dropped.
+      options.Set( *option, descriptors[*option].defaultValue );
       continue;
     }
     options.Set( *option, *value );
