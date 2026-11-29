@@ -1,7 +1,9 @@
 #include "skye/gfx/RenderSystem.hpp"
 
+#include "skye/Util.hpp"
+
 #include <algorithm>
-#include <span>
+#include <cstddef>
 
 namespace skye::gfx {
 
@@ -10,41 +12,80 @@ RenderSystem::RenderSystem( EntityRegistry & registry, Renderer2D & renderer, co
   , renderer_{ renderer }
   , windows_{ windows }
   , transforms_{ registry }
-  , rects_{ registry }
+  , meshComponents_{ registry }
   , cameras_{ registry } {}
 
+RenderSystem::~RenderSystem() {
+  // The renderer outlives the system, so its meshes are given back rather than left behind under IDs nothing owns.
+  for ( const MeshID mesh : liveMeshes_ )
+    if ( mesh != 0 ) renderer_.DestroyMesh( mesh );
+}
+
+MeshID RenderSystem::CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
+  ValidateMeshGeometry( positions, indices );
+
+  const MeshID mesh = meshIDs_.CreateID();
+  try {
+    renderer_.CreateMesh( mesh, positions, indices );
+  } catch ( ... ) {
+    meshIDs_.DestroyID( mesh );
+    throw;
+  }
+
+  const size_t index = MeshIDAllocator::IndexOf( mesh );
+  if ( index >= liveMeshes_.size() ) liveMeshes_.resize( index + 1, 0 );
+  liveMeshes_[index] = mesh;
+  return mesh;
+}
+
+void RenderSystem::DestroyMesh( MeshID mesh ) {
+  if ( !meshIDs_.IsAlive( mesh ) )
+    util::Fail( "Mesh {} is not alive: it was never created, was destroyed, or the ID is stale.", mesh );
+
+  renderer_.DestroyMesh( mesh );
+  meshIDs_.DestroyID( mesh );
+  liveMeshes_[MeshIDAllocator::IndexOf( mesh )] = 0;
+}
+
+bool RenderSystem::IsMeshAlive( MeshID mesh ) const noexcept {
+  return meshIDs_.IsAlive( mesh );
+}
+
 void RenderSystem::Render() {
-  GatherQuads();
+  GatherInstances();
   GatherCameras();
 
   renderer_.BeginFrame();
   for ( const SortedCamera & entry : frameCameras_ ) {
     const Camera2D & camera = entry.camera;
-    renderer_.Render( camera.window, View2D{ .position = camera.position, .zoom = camera.zoom, .clearColour = camera.clearColour }, std::span<const QuadInstance>{ quads_ } );
+    renderer_.Render( camera.window, View2D{ .position = camera.position, .zoom = camera.zoom, .clearColour = camera.clearColour }, std::span<const MeshInstance>{ instances_ } );
   }
   renderer_.EndFrame();
 }
 
-void RenderSystem::GatherQuads() {
+void RenderSystem::GatherInstances() {
   sorted_.clear();
-  for ( const auto & [entity, transformID, rectID] : registry_.View<Transform2D, ColourRect>() ) {
+  for ( const auto & [entity, transformID, meshComponentID] : registry_.View<Transform2D, Mesh2D>() ) {
+    const Mesh2D & component = meshComponents_.Get( meshComponentID );
+    // A destroyed mesh's entities are skipped rather than failing, so a game may destroy a mesh before its users.
+    if ( !meshIDs_.IsAlive( component.mesh ) ) continue;
+
     const Transform2D & transform = transforms_.Get( transformID );
-    const ColourRect &  rect      = rects_.Get( rectID );
-    sorted_.push_back( SortedQuad{
-      .layer = rect.layer,
-      .index = EntityRegistry::IndexOf( entity ),
-      .quad  = QuadInstance{ .position = transform.position, .size = rect.size, .colour = rect.colour, .rotation = transform.rotation },
+    sorted_.push_back( SortedInstance{
+      .layer    = component.layer,
+      .index    = EntityRegistry::IndexOf( entity ),
+      .instance = MeshInstance{ .position = transform.position, .scale = transform.scale, .colour = component.colour, .rotation = transform.rotation, .mesh = component.mesh },
     } );
   }
 
   // Indices are unique among live entities, so the order is total and the same every frame.
-  std::ranges::sort( sorted_, []( const SortedQuad & a, const SortedQuad & b ) {
+  std::ranges::sort( sorted_, []( const SortedInstance & a, const SortedInstance & b ) {
     return a.layer != b.layer ? a.layer < b.layer : a.index < b.index;
   } );
 
-  quads_.clear();
-  for ( const SortedQuad & entry : sorted_ )
-    quads_.push_back( entry.quad );
+  instances_.clear();
+  for ( const SortedInstance & entry : sorted_ )
+    instances_.push_back( entry.instance );
 }
 
 void RenderSystem::GatherCameras() {

@@ -1,27 +1,30 @@
 #pragma once
 
 #include "skye/WindowID.hpp"
+#include "skye/gfx/MeshID.hpp"
 
 #include <array>
+#include <cstdint>
 #include <span>
 
 namespace skye::gfx {
 
-// One rectangle to draw, in world space: the plain data RenderSystem gathers from the ECS each frame and backends
-// upload as is. Tightly packed, 36 bytes, with no padding, so backends can copy an array of them byte for byte.
-struct QuadInstance {
-  std::array<float, 2> position{};   // Centre, in world units (y-up).
-  std::array<float, 2> size{};       // World units.
+// One mesh to draw, in world space: the plain data RenderSystem gathers from the ECS each frame and backends upload as
+// is. Tightly packed, 40 bytes, with no padding, so backends can copy an array of them byte for byte.
+struct MeshInstance {
+  std::array<float, 2> position{};   // World units (y-up), where the mesh's local origin goes.
+  std::array<float, 2> scale{};      // Applied to the local vertices before rotating.
   std::array<float, 4> colour{};     // RGBA, straight alpha.
-  float                rotation = 0; // Radians, counter-clockwise about the centre.
+  float                rotation = 0; // Radians, counter-clockwise about the local origin.
+  MeshID               mesh     = 0;
 
   // Compares every field.
-  friend bool operator==( const QuadInstance &, const QuadInstance & ) = default;
+  friend bool operator==( const MeshInstance &, const MeshInstance & ) = default;
 };
 
-static_assert( sizeof( QuadInstance ) == 36, "Backends rely on QuadInstance being tightly packed." );
+static_assert( sizeof( MeshInstance ) == 40, "Backends rely on MeshInstance being tightly packed." );
 
-// How a frame's quads map onto a render target: the world position at its centre, the scale, and what it is cleared to.
+// How a frame's meshes map onto a render target: the world position at its centre, the scale, and what it is cleared to.
 struct View2D {
   std::array<float, 2> position{};
   float                zoom = 1; // Target coordinates per world unit (window coordinates for a window).
@@ -31,26 +34,45 @@ struct View2D {
   friend bool operator==( const View2D &, const View2D & ) = default;
 };
 
-// Draws 2D quads into windows: the interface every graphics backend (SDL_GPU, and later others) implements. Game code
-// does not call it; RenderSystem does, once per frame:
+// Fails unless the vertices and triangle indices make a valid mesh: at least one vertex, a non-zero multiple of 3
+// indices, and every index less than the vertex count.
+void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices );
+
+// Draws 2D meshes into windows: the interface every graphics backend (SDL_GPU, and later others) implements. Game code
+// does not call it; RenderSystem does. Meshes are created once and drawn by ID; each frame is:
 //
 //   renderer.BeginFrame();
-//   renderer.Render( window, view, quads ); // Any number of times, for any open windows.
-//   renderer.EndFrame();                    // Presents every window rendered since BeginFrame().
+//   renderer.Render( window, view, instances ); // Any number of times, for any open windows.
+//   renderer.EndFrame();                        // Presents every window rendered since BeginFrame().
 //
-// The first Render() of a window in a frame clears it to the view's clear colour; later ones draw over it. Quads are
-// drawn in span order, each over the ones before it, alpha-blended.
+// The first Render() of a window in a frame clears it to the view's clear colour; later ones draw over it. Instances
+// are drawn in span order, each over the ones before it, alpha-blended. Triangles that wind counter-clockwise in world
+// space (y-up) are front faces; back faces are culled. An instance whose scale has exactly one negative component is
+// mirrored, which reverses its winding, so for it the triangles that were counter-clockwise in the mesh are kept.
+// Each vertex attribute is its own stream (today only positions), so later attributes such as texture coordinates
+// can be added beside them.
+// Mesh IDs are chosen by the caller (RenderSystem), which validates the geometry and passes only IDs of live meshes.
+// Meshes can be created and destroyed at any time, including during a frame; a Render() already made keeps drawing
+// the meshes as they were.
 // Not thread-safe.
 class Renderer2D {
 public:
   virtual ~Renderer2D() = default;
 
+  // Stores a mesh under an ID, for Render() to draw: its vertices' positions in local space, and counter-clockwise
+  // triangles as indices into them. The spans need only stay valid during the call. Fails if the ID is 0 or in use, or
+  // the geometry is invalid (see ValidateMeshGeometry()).
+  virtual void CreateMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) = 0;
+
+  // Forgets a mesh, so its ID may be reused. Fails if no mesh has the ID.
+  virtual void DestroyMesh( MeshID mesh ) = 0;
+
   // Starts a frame. Fails if a frame is already started.
   virtual void BeginFrame() = 0;
 
-  // Draws the quads into the open window through the view. The span need only stay valid during the call. Fails if no
-  // frame is started or the window is not open.
-  virtual void Render( WindowID window, const View2D & view, std::span<const QuadInstance> quads ) = 0;
+  // Draws the instances into the open window through the view. The span need only stay valid during the call. Fails if
+  // no frame is started, the window is not open or an instance's mesh does not exist.
+  virtual void Render( WindowID window, const View2D & view, std::span<const MeshInstance> instances ) = 0;
 
   // Ends the frame and presents every window rendered in it. Fails if no frame is started.
   virtual void EndFrame() = 0;

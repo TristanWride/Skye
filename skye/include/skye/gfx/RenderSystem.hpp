@@ -4,11 +4,14 @@
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
 #include "skye/gfx/Components2D.hpp"
+#include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/Renderer2D.hpp"
 #include "skye/window/WindowManager.hpp"
 
+#include <array>
 #include <concepts>
 #include <cstdint>
+#include <span>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -17,28 +20,33 @@ namespace skye::gfx {
 
 // The component types RenderSystem stores.
 template <class T>
-concept RenderComponent = std::same_as<T, Transform2D> || std::same_as<T, ColourRect> || std::same_as<T, Camera2D>;
+concept RenderComponent = std::same_as<T, Transform2D> || std::same_as<T, Mesh2D> || std::same_as<T, Camera2D>;
 
-// Draws the 2D world: owns every Transform2D, ColourRect and Camera2D component, and once per frame turns them into
-// quads for a Renderer2D. Games draw only by giving entities these components; there are no immediate draw calls.
+// Draws the 2D world: owns every mesh and every Transform2D, Mesh2D and Camera2D component, and once per frame turns
+// them into mesh instances for a Renderer2D. Games draw only by giving entities these components; there are no
+// immediate draw calls.
+//
+// Meshes are made once with CreateMesh(), which hands the geometry to the renderer, and referenced from Mesh2D
+// components by MeshID. Destroying a mesh while entities still reference it is allowed: those entities are skipped
+// until they are given a live mesh, and since IDs are generational, a later mesh reusing the slot does not revive them.
 //
 // Each Render():
-// 1. Gathers every entity with both a Transform2D and a ColourRect into one contiguous array of QuadInstance values,
-//    sorted by layer (lowest first) and, within a layer, by entity index, so the order is deterministic. The array's
-//    capacity is kept from frame to frame.
-// 2. For each Camera2D whose window is open, in entity index order, hands the camera's window, view and every quad to
-//    the renderer, which draws them in one go. Cameras of windows that are closed (or 0) are skipped, and windows with
-//    no camera are not rendered.
+// 1. Gathers every entity with both a Transform2D and a Mesh2D of a live mesh into one contiguous array of
+//    MeshInstance values, sorted by layer (lowest first) and, within a layer, by entity index, so the order is
+//    deterministic. The array's capacity is kept from frame to frame.
+// 2. For each Camera2D whose window is open, in entity index order, hands the camera's window, view and every instance
+//    to the renderer, which draws them in one go. Cameras of windows that are closed (or 0) are skipped, and windows
+//    with no camera are not rendered.
 // The components are stored in ComponentStorages registered with the registry, so EntityRegistry::DestroyEntity()
 // removes them. The registry, renderer and window manager must outlive the system.
 // Not thread-safe.
 class RenderSystem {
 private:
-  // A quad with what it is sorted by.
-  struct SortedQuad {
+  // An instance with what it is sorted by.
+  struct SortedInstance {
     int32_t      layer = 0;
     EntityID     index = 0;
-    QuadInstance quad;
+    MeshInstance instance;
   };
 
   struct SortedCamera {
@@ -51,10 +59,12 @@ private:
   Renderer2D &                  renderer_;
   const window::WindowManager & windows_;
   ComponentStorage<Transform2D> transforms_;
-  ComponentStorage<ColourRect>  rects_;
+  ComponentStorage<Mesh2D>      meshComponents_;
   ComponentStorage<Camera2D>    cameras_;
-  std::vector<SortedQuad>       sorted_; // Kept between frames for its capacity.
-  std::vector<QuadInstance>     quads_;  // Kept between frames for its capacity.
+  MeshIDAllocator               meshIDs_{ 1 }; // 0 is reserved as never valid.
+  std::vector<MeshID>           liveMeshes_;   // By MeshID index: the live ID in that slot, or 0.
+  std::vector<SortedInstance>   sorted_;       // Kept between frames for its capacity.
+  std::vector<MeshInstance>     instances_;    // Kept between frames for its capacity.
   std::vector<SortedCamera>     frameCameras_;
 
 public:
@@ -66,6 +76,24 @@ public:
   RenderSystem & operator=( const RenderSystem & ) = delete;
   RenderSystem( RenderSystem && )                  = delete;
   RenderSystem & operator=( RenderSystem && )      = delete;
+
+  // Destroys every mesh still alive in the renderer.
+  ~RenderSystem();
+
+  // Creates a mesh from its vertices' positions (in the mesh's local space, y-up) and triangles (each three indices into
+  // the vertices), and hands it to the renderer. Triangles must wind counter-clockwise: back faces (clockwise ones)
+  // are culled. An instance mirrored by its Transform2D's scale (one negative component) still shows its front faces.
+  // A unit rectangle is positions ( -0.5, -0.5 ), ( 0.5, -0.5 ), ( -0.5, 0.5 ), ( 0.5, 0.5 ) with indices 0, 1, 2, 2, 1,
+  // 3. The spans need only stay valid during the call. Fails if there are no vertices, the index count is 0 or not a
+  // multiple of 3, or an index is out of range.
+  [[nodiscard]] MeshID CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices );
+
+  // Destroys a mesh. Entities still referencing it stop being drawn. Fails if the mesh is not alive (never created,
+  // already destroyed, or a stale ID).
+  void DestroyMesh( MeshID mesh );
+
+  // Returns whether the mesh is alive: created and not yet destroyed.
+  [[nodiscard]] bool IsMeshAlive( MeshID mesh ) const noexcept;
 
   // Gives the entity a T component. Fails if the entity is not alive or already has a T.
   template <RenderComponent T>
@@ -100,14 +128,14 @@ private:
   [[nodiscard]] static auto & StorageOf( Self & self ) noexcept {
     if constexpr ( std::same_as<T, Transform2D> )
       return self.transforms_;
-    else if constexpr ( std::same_as<T, ColourRect> )
-      return self.rects_;
+    else if constexpr ( std::same_as<T, Mesh2D> )
+      return self.meshComponents_;
     else
       return self.cameras_;
   }
 
-  // Fills quads_ with every drawable entity's quad, in draw order.
-  void GatherQuads();
+  // Fills instances_ with every drawable entity's instance, in draw order.
+  void GatherInstances();
 
   // Fills frameCameras_ with every camera whose window is open, in entity index order.
   void GatherCameras();

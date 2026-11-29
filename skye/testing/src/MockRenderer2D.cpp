@@ -4,6 +4,18 @@
 
 namespace skye::testing {
 
+void MockRenderer2D::CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
+  if ( mesh == 0 ) util::Fail( "Mesh ID 0 is never valid." );
+  if ( meshes_.contains( mesh ) ) util::Fail( "Mesh {} already exists.", mesh );
+  gfx::ValidateMeshGeometry( positions, indices );
+
+  meshes_.emplace( mesh, Mesh{ .positions = { positions.begin(), positions.end() }, .indices = { indices.begin(), indices.end() } } );
+}
+
+void MockRenderer2D::DestroyMesh( gfx::MeshID mesh ) {
+  if ( meshes_.erase( mesh ) == 0 ) util::Fail( "Mesh {} does not exist.", mesh );
+}
+
 void MockRenderer2D::BeginFrame() {
   if ( inFrame_ ) util::Fail( "BeginFrame() was called during a frame." );
 
@@ -11,16 +23,33 @@ void MockRenderer2D::BeginFrame() {
   inFrame_ = true;
 }
 
-void MockRenderer2D::Render( WindowID window, const gfx::View2D & view, std::span<const gfx::QuadInstance> quads ) {
+void MockRenderer2D::Render( WindowID window, const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) {
   if ( !inFrame_ ) util::Fail( "Render() was called outside a frame." );
+  for ( const gfx::MeshInstance & instance : instances )
+    if ( !meshes_.contains( instance.mesh ) ) util::Fail( "Render() was given an instance of mesh {}, which does not exist.", instance.mesh );
 
-  frames_.back().push_back( RenderCall{ .window = window, .view = view, .quads = { quads.begin(), quads.end() }, .data = quads.data() } );
+  frames_.back().push_back( RenderCall{ .window = window, .view = view, .instances = { instances.begin(), instances.end() }, .data = instances.data() } );
 }
 
 void MockRenderer2D::EndFrame() {
   if ( !inFrame_ ) util::Fail( "EndFrame() was called outside a frame." );
 
   inFrame_ = false;
+}
+
+size_t MockRenderer2D::MeshCount() const noexcept {
+  return meshes_.size();
+}
+
+bool MockRenderer2D::HasMesh( gfx::MeshID mesh ) const {
+  return meshes_.contains( mesh );
+}
+
+const MockRenderer2D::Mesh & MockRenderer2D::MeshOf( gfx::MeshID mesh ) const {
+  const auto found = meshes_.find( mesh );
+  if ( found == meshes_.end() ) util::Fail( "Mesh {} does not exist.", mesh );
+
+  return found->second;
 }
 
 bool MockRenderer2D::InFrame() const noexcept {

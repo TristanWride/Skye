@@ -5,6 +5,7 @@ add_library(skye STATIC
   src/SparseSet.cpp
   src/Util.cpp
   src/gfx/RenderSystem.cpp
+  src/gfx/Renderer2D.cpp
   src/input/InputSystem.cpp
   src/window/WindowManager.cpp
 )
@@ -52,9 +53,9 @@ if (NOT SKYE_DXC)
     "(https://vulkan.lunarg.com), set VULKAN_SDK to it, or set SKYE_DXC to the path of dxc.")
 endif ()
 
-set (SKYE_SHADER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/sdl/shaders/Quad2D.hlsl")
+set (SKYE_SHADER_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/sdl/shaders/Mesh2D.hlsl")
 set (SKYE_SHADER_BINARY_DIR "${CMAKE_CURRENT_BINARY_DIR}/shaders")
-set (SKYE_SHADER_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/skye/sdl/Quad2DShaders.hpp")
+set (SKYE_SHADER_HEADER "${CMAKE_CURRENT_BINARY_DIR}/generated/skye/sdl/Mesh2DShaders.hpp")
 set (SKYE_SHADER_BINARIES)
 set (SKYE_SHADER_EMBEDS)
 # Each entry: the stage (naming the embedded arrays), then dxc's target profile and entry point.
@@ -64,7 +65,7 @@ foreach (shader IN ITEMS "VERTEX;vs_6_0;VSMain" "FRAGMENT;ps_6_0;PSMain")
   list (GET shader 2 entry)
   foreach (format IN ITEMS SPIRV DXIL)
     string (TOLOWER "${stage}.${format}" binary_name)
-    set (binary "${SKYE_SHADER_BINARY_DIR}/quad2d.${binary_name}")
+    set (binary "${SKYE_SHADER_BINARY_DIR}/mesh2d.${binary_name}")
     if (format STREQUAL "SPIRV")
       set (format_flags -spirv)
     else ()
@@ -75,11 +76,11 @@ foreach (shader IN ITEMS "VERTEX;vs_6_0;VSMain" "FRAGMENT;ps_6_0;PSMain")
       COMMAND "${CMAKE_COMMAND}" -E make_directory "${SKYE_SHADER_BINARY_DIR}"
       COMMAND "${SKYE_DXC}" ${format_flags} -WX -T ${profile} -E ${entry} -Fo "${binary}" "${SKYE_SHADER_SOURCE}"
       DEPENDS "${SKYE_SHADER_SOURCE}"
-      COMMENT "Compiling Quad2D.hlsl ${entry} to ${format}"
+      COMMENT "Compiling Mesh2D.hlsl ${entry} to ${format}"
       VERBATIM
     )
     list (APPEND SKYE_SHADER_BINARIES "${binary}")
-    list (APPEND SKYE_SHADER_EMBEDS "QUAD2D_${stage}_${format}=${binary}")
+    list (APPEND SKYE_SHADER_EMBEDS "MESH2D_${stage}_${format}=${binary}")
   endforeach ()
 endforeach ()
 

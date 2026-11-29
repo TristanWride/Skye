@@ -1,33 +1,37 @@
 #pragma once
 
 #include "skye/WindowID.hpp"
+#include "skye/gfx/MeshID.hpp"
 
 #include <array>
 #include <cstdint>
 
 namespace skye::gfx {
 
-// Where an entity is in the 2D world. World space is y-up, in world units.
+// Where an entity is in the 2D world. World space is y-up, in world units. A mesh's local vertices are scaled, then
+// rotated, then moved to the position.
 struct Transform2D {
   std::array<float, 2> position{};
-  float                rotation = 0; // Radians, counter-clockwise.
+  std::array<float, 2> scale{ 1, 1 }; // Per local axis; negative values mirror.
+  float                rotation = 0;  // Radians, counter-clockwise.
 
   // Compares every field.
   friend bool operator==( const Transform2D &, const Transform2D & ) = default;
 };
 
-// A solid-colour rectangle centred on the entity's Transform2D, rotated with it. Drawn only for entities that also
-// have a Transform2D. Named ColourRect rather than Rectangle, which <windows.h> declares as a global function.
-struct ColourRect {
-  std::array<float, 2> size{ 1, 1 };         // World units.
+// Draws a mesh (made with RenderSystem::CreateMesh()) in one solid colour, placed by the entity's Transform2D. Drawn
+// only for entities that also have a Transform2D, and only while the mesh is alive: entities whose mesh is 0 or has
+// been destroyed are skipped.
+struct Mesh2D {
+  MeshID               mesh = 0;
   std::array<float, 4> colour{ 1, 1, 1, 1 }; // RGBA with straight (not premultiplied) alpha, alpha-blended.
   int32_t              layer = 0;            // Higher layers draw on top. Within a layer, lower entity indices draw first.
 
   // Compares every field.
-  friend bool operator==( const ColourRect &, const ColourRect & ) = default;
+  friend bool operator==( const Mesh2D &, const Mesh2D & ) = default;
 };
 
-// Renders every ColourRect into a window. Windows with no camera are not rendered.
+// Renders every Mesh2D into a window. Windows with no camera are not rendered.
 struct Camera2D {
   WindowID             window = 0;
   std::array<float, 2> position{};                // World position shown at the window's centre.
