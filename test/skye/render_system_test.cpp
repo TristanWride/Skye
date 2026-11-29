@@ -15,6 +15,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <optional>
 #include <span>
 #include <tuple>
@@ -26,6 +27,7 @@ using skye::EntityID;
 using skye::EntityRegistry;
 using skye::WindowID;
 using skye::gfx::Camera2D;
+using skye::gfx::IsOpaque;
 using skye::gfx::Mesh2D;
 using skye::gfx::MeshID;
 using skye::gfx::MeshIDAllocator;
@@ -40,11 +42,11 @@ using skye::window::WindowDesc;
 
 // A unit square centred on the origin, as two triangles.
 const auto SQUARE_POSITIONS = std::vector<std::array<float, 2>>{ { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } };
-const auto SQUARE_INDICES  = std::vector<uint32_t>{ 0, 1, 2, 2, 1, 3 };
+const auto SQUARE_INDICES   = std::vector<uint32_t>{ 0, 1, 2, 2, 1, 3 };
 
 // One triangle.
 const auto TRIANGLE_POSITIONS = std::vector<std::array<float, 2>>{ { 0, 1 }, { -1, -1 }, { 1, -1 } };
-const auto TRIANGLE_INDICES  = std::vector<uint32_t>{ 0, 1, 2 };
+const auto TRIANGLE_INDICES   = std::vector<uint32_t>{ 0, 1, 2 };
 
 class RenderSystemTest : public ::testing::Test {
 protected:
@@ -236,6 +238,49 @@ TEST_F( RenderSystemTest, SortsByLayerThenEntityIndex ) {
   render.AddComponent( a, Mesh2D{ .mesh = square, .colour = Colour( 1 ), .layer = 2 } );
   render.Render();
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ), Colour( 5 ), Colour( 4 ), Colour( 1 ), Colour( 3 ) } ) );
+}
+
+TEST_F( RenderSystemTest, ClassifiesInstancesAsOpaqueUnlessAlphaIsBelowOne ) {
+  const auto withAlpha = []( float alpha ) { return MeshInstance{ .colour = { 1, 1, 1, alpha } }; };
+
+  EXPECT_TRUE( IsOpaque( withAlpha( 1 ) ) );
+  EXPECT_TRUE( IsOpaque( withAlpha( 2 ) ) );
+  EXPECT_TRUE( IsOpaque( withAlpha( std::numeric_limits<float>::quiet_NaN() ) ) );
+  EXPECT_FALSE( IsOpaque( withAlpha( 0.999f ) ) );
+  EXPECT_FALSE( IsOpaque( withAlpha( 0.5f ) ) );
+  EXPECT_FALSE( IsOpaque( withAlpha( 0 ) ) );
+  EXPECT_FALSE( IsOpaque( withAlpha( -1 ) ) );
+  EXPECT_TRUE( IsOpaque( MeshInstance{ .colour = Mesh2D{}.colour } ) ); // Mesh2D's default colour.
+}
+
+TEST_F( RenderSystemTest, OrdersOpaqueAndTranslucentInstancesTogether ) {
+  // The renderer draws opaque instances out of order and derives depth from this order, so opacity must not move them.
+  AddCamera( Camera2D{ .window = window } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = { 1, 0, 0, 0.5f }, .layer = 1 } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = { 2, 0, 0, 1 }, .layer = 0 } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = { 3, 0, 0, 1 }, .layer = 1 } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = { 4, 0, 0, 0.5f }, .layer = 0 } );
+
+  render.Render();
+
+  EXPECT_EQ( LastColours(), ( std::vector<std::array<float, 4>>{ { 2, 0, 0, 1 }, { 4, 0, 0, 0.5f }, { 1, 0, 0, 0.5f }, { 3, 0, 0, 1 } } ) );
+}
+
+TEST_F( RenderSystemTest, RanksSparseLayersWithEntityIndexTieBreaks ) {
+  // Layers far apart, at the extremes of int32_t, sort just as close ones do, entity index breaking ties.
+  constexpr int32_t LOWEST  = std::numeric_limits<int32_t>::min();
+  constexpr int32_t HIGHEST = std::numeric_limits<int32_t>::max();
+  AddCamera( Camera2D{ .window = window } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ), .layer = HIGHEST } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 2 ), .layer = 1'000'000 } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 3 ), .layer = LOWEST } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 4 ), .layer = HIGHEST } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 5 ), .layer = LOWEST } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 6 ), .layer = -1'000'000 } );
+
+  render.Render();
+
+  EXPECT_EQ( LastColours(), ( std::vector{ Colour( 3 ), Colour( 5 ), Colour( 6 ), Colour( 2 ), Colour( 1 ), Colour( 4 ) } ) );
 }
 
 TEST_F( RenderSystemTest, SkipsEntitiesOfDestroyedMeshes ) {

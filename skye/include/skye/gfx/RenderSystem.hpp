@@ -33,7 +33,9 @@ concept RenderComponent = std::same_as<T, Transform2D> || std::same_as<T, Mesh2D
 // Each Render():
 // 1. Gathers every entity with both a Transform2D and a Mesh2D of a live mesh into one contiguous array of
 //    MeshInstance values, sorted by layer (lowest first) and, within a layer, by entity index, so the order is
-//    deterministic. The array's capacity is kept from frame to frame.
+//    deterministic. The array's capacity is kept from frame to frame. This order is the draw order for opaque and
+//    translucent instances alike: the renderer draws opaque ones out of order but keeps the later ones on top (see
+//    Renderer2D), so it is also the depth order, however sparse the layer values are.
 // 2. For each Camera2D whose window is open, in entity index order, hands the camera's window, view and every instance
 //    to the renderer, which draws them in one go. Cameras of windows that are closed (or 0) are skipped, and windows
 //    with no camera are not rendered.

@@ -24,7 +24,7 @@ struct Transform2D {
 // been destroyed are skipped.
 struct Mesh2D {
   MeshID               mesh = 0;
-  std::array<float, 4> colour{ 1, 1, 1, 1 }; // RGBA with straight (not premultiplied) alpha, alpha-blended.
+  std::array<float, 4> colour{ 1, 1, 1, 1 }; // RGBA, straight (not premultiplied) alpha. Below 1, blended; else opaque.
   int32_t              layer = 0;            // Higher layers draw on top. Within a layer, lower entity indices draw first.
 
   // Compares every field.

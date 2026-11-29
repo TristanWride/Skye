@@ -6,6 +6,11 @@
 
 namespace skye::gfx {
 
+bool IsOpaque( const MeshInstance & instance ) noexcept {
+  // Written as "not below 1" so that a NaN alpha, which would blend into garbage, counts as opaque.
+  return !( instance.colour[3] < 1 );
+}
+
 void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( positions.empty() ) util::Fail( "A mesh needs at least one vertex." );
   if ( indices.empty() || indices.size() % 3 != 0 )

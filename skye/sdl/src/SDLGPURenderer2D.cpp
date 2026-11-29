@@ -9,6 +9,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstring>
+#include <initializer_list>
 #include <iterator>
 #include <limits>
 #include <span>
@@ -23,12 +24,17 @@ namespace {
 static_assert( sizeof( SDL_GPUTextureFormat ) == sizeof( uint32_t ) );
 static_assert( std::is_same_v<SDL_GPUBufferUsageFlags, uint32_t> );
 
-// The instance layout Mesh2D.hlsl's instance-rate vertex attributes read. The mesh ID at the end is skipped.
-static_assert( offsetof( MeshInstance, position ) == 0 );
-static_assert( offsetof( MeshInstance, scale ) == 8 );
-static_assert( offsetof( MeshInstance, colour ) == 16 );
-static_assert( offsetof( MeshInstance, rotation ) == 32 );
-static_assert( std::is_trivially_copyable_v<MeshInstance> );
+// The instance layout Mesh2D.hlsl's instance-rate vertex attributes read: a MeshInstance with the instance's depth in
+// place of its mesh ID, which the GPU has no use for.
+struct GPUInstance {
+  std::array<float, 2> position{};
+  std::array<float, 2> scale{};
+  std::array<float, 4> colour{};
+  float                rotation = 0;
+  float                depth    = 0;
+};
+
+static_assert( sizeof( GPUInstance ) == 40 && std::is_trivially_copyable_v<GPUInstance> );
 
 // Mesh2D.hlsl's View constant buffer.
 struct ViewUniforms {
@@ -50,14 +56,17 @@ constexpr size_t MAX_BUFFER_BYTES = std::numeric_limits<uint32_t>::max();
 // The format RenderToImage() draws in and returns.
 constexpr SDL_GPUTextureFormat IMAGE_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
-// Releases a texture of the device it holds.
-struct TextureDeleter {
-  SDL_GPUDevice * device = nullptr;
+// The format SDL gives SDR swapchains on Direct3D 12 and, usually, Vulkan; checked with IMAGE_FORMAT when picking the
+// sample count, so windows can be drawn at the count RenderToImage() is.
+constexpr SDL_GPUTextureFormat SWAPCHAIN_FORMAT = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
-  void operator()( SDL_GPUTexture * texture ) const noexcept {
-    SDL_ReleaseGPUTexture( device, texture );
-  }
-};
+// The depth buffer is cleared to this, behind every instance.
+constexpr float CLEAR_DEPTH = 1;
+
+// The step between consecutive instances' depths, 2^-24: the spacing of floats in [0.5, 1), so every depth down to 0.5
+// is exact. In D24_UNORM, depth d is stored as d * ( 2^24 - 1 ) rounded, which keeps each of these depths 1 apart while
+// ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
+constexpr float DEPTH_STEP = 1.0f / 16777216.0f;
 
 // Releases a fence of the device it holds.
 struct FenceDeleter {
@@ -71,6 +80,26 @@ struct FenceDeleter {
 // Returns whether the instance is mirrored: an odd number of negative scale components reverses its winding.
 [[nodiscard]] bool IsMirrored( const MeshInstance & instance ) noexcept {
   return ( instance.scale[0] < 0 ) != ( instance.scale[1] < 0 );
+}
+
+// Returns the index in FormatPipeline::pipelines of the pipeline for translucent or opaque, mirrored or unmirrored
+// instances.
+[[nodiscard]] size_t PipelineIndex( bool translucent, bool mirrored ) noexcept {
+  return ( translucent ? 2 : 0 ) + ( mirrored ? 1 : 0 );
+}
+
+// Returns SDL's name for a sample count of 1, 2, 4 or 8.
+[[nodiscard]] SDL_GPUSampleCount SampleCountOf( uint32_t samples ) noexcept {
+  switch ( samples ) {
+    case 2:
+      return SDL_GPU_SAMPLECOUNT_2;
+    case 4:
+      return SDL_GPU_SAMPLECOUNT_4;
+    case 8:
+      return SDL_GPU_SAMPLECOUNT_8;
+    default:
+      return SDL_GPU_SAMPLECOUNT_1;
+  }
 }
 
 }
@@ -99,7 +128,11 @@ void SDLGPURenderer2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer 
   std::ignore = SDL_SubmitGPUCommandBuffer( commandBuffer );
 }
 
-SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
+void SDLGPURenderer2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
+  SDL_ReleaseGPUTexture( device, texture );
+}
+
+SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, const SDLGPURenderer2DSettings & settings )
   : windows_{ windows } {
   // The draw commands are uploaded byte for byte as SDL's.
   static_assert( sizeof( DrawCommand ) == sizeof( SDL_GPUIndexedIndirectDrawCommand ) );
@@ -108,6 +141,9 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
   static_assert( offsetof( DrawCommand, firstIndex ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, first_index ) );
   static_assert( offsetof( DrawCommand, vertexOffset ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, vertex_offset ) );
   static_assert( offsetof( DrawCommand, firstInstance ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, first_instance ) );
+
+  if ( settings.sampleCount != 1 && settings.sampleCount != 2 && settings.sampleCount != 4 && settings.sampleCount != 8 )
+    util::Fail( "The sample count must be 1, 2, 4 or 8, not {}.", settings.sampleCount );
 
 #ifdef NDEBUG
   constexpr bool DEBUG_MODE = false;
@@ -148,6 +184,26 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
   if ( fragmentShader_ == nullptr )
     util::Fail( "Could not create the mesh fragment shader: {}", SDL_GetError() );
 
+  // SDL guarantees one of the two. D32_FLOAT holds every instance depth exactly; D24_UNORM keeps them apart too.
+  for ( const SDL_GPUTextureFormat format : { SDL_GPU_TEXTUREFORMAT_D32_FLOAT, SDL_GPU_TEXTUREFORMAT_D24_UNORM } ) {
+    if ( SDL_GPUTextureSupportsFormat( device_.get(), format, SDL_GPU_TEXTURETYPE_2D, SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET ) ) {
+      depthFormat_ = format;
+      break;
+    }
+  }
+  if ( depthFormat_ == 0 ) util::Fail( "The GPU supports neither D32_FLOAT nor D24_UNORM depth targets." );
+
+  // Every format drawn at once must take the count, so it falls back to the most they all do.
+  const auto formats   = std::array{ IMAGE_FORMAT, SWAPCHAIN_FORMAT, static_cast<SDL_GPUTextureFormat>( depthFormat_ ) };
+  const auto supported = [&]( uint32_t samples ) {
+    return std::ranges::all_of( formats, [&]( SDL_GPUTextureFormat format ) {
+      return SDL_GPUTextureSupportsSampleCount( device_.get(), format, SampleCountOf( samples ) );
+    } );
+  };
+  sampleCount_ = settings.sampleCount;
+  while ( sampleCount_ > 1 && !supported( sampleCount_ ) )
+    sampleCount_ /= 2;
+
   windows_.AddObserver( *this );
 }
 
@@ -165,6 +221,21 @@ const char * SDLGPURenderer2D::DriverName() const {
 
 size_t SDLGPURenderer2D::ClaimedWindowCount() const noexcept {
   return claims_.size();
+}
+
+uint32_t SDLGPURenderer2D::SampleCount() const noexcept {
+  return sampleCount_;
+}
+
+std::optional<std::array<uint32_t, 2>> SDLGPURenderer2D::TargetSize( WindowID window ) const {
+  const auto found = std::ranges::find( claims_, window, &Claim::window );
+  if ( found == claims_.end() || found->targets.depth == nullptr ) return std::nullopt;
+
+  return found->targets.size;
+}
+
+float SDLGPURenderer2D::InstanceDepth( size_t index ) noexcept {
+  return 1.0f - static_cast<float>( index + 1 ) * DEPTH_STEP;
 }
 
 size_t SDLGPURenderer2D::StoredVertexCount() const noexcept {
@@ -223,10 +294,18 @@ void SDLGPURenderer2D::Render( WindowID window, const View2D & view, std::span<c
 
   Claim & claim = *found;
   if ( !claim.acquired ) {
-    // Blocks until the window can take a frame, which is what paces the loop to vsync.
-    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( commandBuffer_.get(), claim.native, &claim.texture, nullptr, nullptr ) )
+    // Blocks until the window can take a frame, which is what paces the loop to vsync. The texture's own size, not the
+    // window's, is what the targets must match: the swapchain may lag a resize.
+    auto textureWidth  = uint32_t{ 0 };
+    auto textureHeight = uint32_t{ 0 };
+    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( commandBuffer_.get(), claim.native, &claim.texture, &textureWidth, &textureHeight ) )
       util::Fail( "Could not acquire window {}'s swapchain texture: {}", window, SDL_GetError() );
     claim.acquired = true;
+
+    if ( claim.texture != nullptr ) {
+      if ( !claim.pipeline ) claim.pipeline = PipelineFor( SDL_GetGPUSwapchainTextureFormat( device_.get(), claim.native ) );
+      ReserveTargets( claim.targets, pipelines_[*claim.pipeline].format, { textureWidth, textureHeight } );
+    }
   }
 
   // SDL gives no texture while the window is minimised or has no area.
@@ -238,9 +317,17 @@ void SDLGPURenderer2D::Render( WindowID window, const View2D & view, std::span<c
     util::Fail( "Could not get window {}'s size: {}", window, SDL_GetError() );
   if ( width <= 0 || height <= 0 ) return;
 
-  if ( !claim.pipeline ) claim.pipeline = PipelineFor( SDL_GetGPUSwapchainTextureFormat( device_.get(), claim.native ) );
-
-  const auto target = Target{ .texture = claim.texture, .pipeline = *claim.pipeline, .size = { static_cast<float>( width ), static_cast<float>( height ) }, .clear = !claim.cleared };
+  // A later Render() of the window this frame loads the multisampled colour, so it is always kept.
+  const bool multisampled = claim.targets.colour != nullptr;
+  const auto target       = Target{
+    .colour      = multisampled ? claim.targets.colour.get() : claim.texture,
+    .resolve     = multisampled ? claim.texture : nullptr,
+    .depth       = claim.targets.depth.get(),
+    .pipeline    = *claim.pipeline,
+    .size        = { static_cast<float>( width ), static_cast<float>( height ) },
+    .clear       = !claim.cleared,
+    .keepSamples = true,
+  };
   Draw( commandBuffer_.get(), target, view, instances );
   claim.cleared = true;
 }
@@ -248,8 +335,11 @@ void SDLGPURenderer2D::Render( WindowID window, const View2D & view, std::span<c
 void SDLGPURenderer2D::EndFrame() {
   if ( commandBuffer_ == nullptr ) util::Fail( "EndFrame() was called outside a frame." );
 
-  for ( Claim & claim : claims_ )
-    claim = Claim{ .window = claim.window, .native = claim.native, .pipeline = claim.pipeline };
+  for ( Claim & claim : claims_ ) {
+    claim.texture  = nullptr;
+    claim.acquired = false;
+    claim.cleared  = false;
+  }
 
   if ( !SDL_SubmitGPUCommandBuffer( commandBuffer_.release() ) )
     util::Fail( "Could not submit the frame's GPU commands: {}", SDL_GetError() );
@@ -274,9 +364,13 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
   textureInfo.height               = height;
   textureInfo.layer_count_or_depth = 1;
   textureInfo.num_levels           = 1;
-  const auto texture               = std::unique_ptr<SDL_GPUTexture, TextureDeleter>{ SDL_CreateGPUTexture( device_.get(), &textureInfo ), TextureDeleter{ device_.get() } };
+  const auto texture               = Texture{ SDL_CreateGPUTexture( device_.get(), &textureInfo ), TextureDeleter{ device_.get() } };
   if ( texture == nullptr )
     util::Fail( "Could not create an offscreen texture: {}", SDL_GetError() );
+
+  const size_t pipeline = PipelineFor( IMAGE_FORMAT );
+  auto         targets  = RenderTargets{};
+  ReserveTargets( targets, IMAGE_FORMAT, { width, height } );
 
   const auto downloadInfo = SDL_GPUTransferBufferCreateInfo{ .usage = SDL_GPU_TRANSFERBUFFERUSAGE_DOWNLOAD, .size = static_cast<uint32_t>( byteCount ), .props = 0 };
   const auto download     = TransferBuffer{ SDL_CreateGPUTransferBuffer( device_.get(), &downloadInfo ), TransferBufferDeleter{ device_.get() } };
@@ -287,7 +381,17 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
   if ( commandBuffer == nullptr )
     util::Fail( "Could not acquire a GPU command buffer: {}", SDL_GetError() );
 
-  const auto target = Target{ .texture = texture.get(), .pipeline = PipelineFor( IMAGE_FORMAT ), .size = { static_cast<float>( width ), static_cast<float>( height ) }, .clear = true };
+  // Nothing draws into the image afterwards, so its samples can be dropped once resolved.
+  const bool multisampled = targets.colour != nullptr;
+  const auto target       = Target{
+    .colour      = multisampled ? targets.colour.get() : texture.get(),
+    .resolve     = multisampled ? texture.get() : nullptr,
+    .depth       = targets.depth.get(),
+    .pipeline    = pipeline,
+    .size        = { static_cast<float>( width ), static_cast<float>( height ) },
+    .clear       = true,
+    .keepSamples = false,
+  };
   Draw( commandBuffer.get(), target, view, instances );
 
   SDL_GPUCopyPass * copy      = SDL_BeginGPUCopyPass( commandBuffer.get() );
@@ -321,6 +425,10 @@ std::vector<uint8_t> SDLGPURenderer2D::RenderToImage( std::array<int32_t, 2> siz
 
 size_t SDLGPURenderer2D::LastDrawCount() const noexcept {
   return batches_.size();
+}
+
+size_t SDLGPURenderer2D::LastCommandCount() const noexcept {
+  return commands_.size();
 }
 
 void SDLGPURenderer2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
@@ -359,10 +467,14 @@ size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
   const auto found = std::ranges::find( pipelines_, format, &FormatPipeline::format );
   if ( found != pipelines_.end() ) return static_cast<size_t>( found - pipelines_.begin() );
 
-  // Straight alpha: colour = src * srcAlpha + dst * ( 1 - srcAlpha ), alpha = srcAlpha + dstAlpha * ( 1 - srcAlpha ).
+  const SDL_GPUSampleCount sampleCount = SampleCountOf( sampleCount_ );
+  if ( !SDL_GPUTextureSupportsSampleCount( device_.get(), static_cast<SDL_GPUTextureFormat>( format ), sampleCount ) )
+    util::Fail( "Texture format {} cannot be drawn with {} samples per pixel.", format, sampleCount_ );
+
+  // Straight alpha, for translucent instances: colour = src * srcAlpha + dst * ( 1 - srcAlpha ), alpha = srcAlpha +
+  // dstAlpha * ( 1 - srcAlpha ). Opaque ones would blend to their own colour, so they skip blending.
   auto colourTarget                              = SDL_GPUColorTargetDescription{};
   colourTarget.format                            = static_cast<SDL_GPUTextureFormat>( format );
-  colourTarget.blend_state.enable_blend          = true;
   colourTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
   colourTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
   colourTarget.blend_state.color_blend_op        = SDL_GPU_BLENDOP_ADD;
@@ -370,17 +482,18 @@ size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
   colourTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
   colourTarget.blend_state.alpha_blend_op        = SDL_GPU_BLENDOP_ADD;
 
-  // Positions come per vertex from the shared stream; everything else per instance, read straight from MeshInstance.
+  // Positions come per vertex from the shared stream; everything else per instance, from GPUInstance.
   const SDL_GPUVertexBufferDescription buffers[] = {
     { .slot = POSITION_SLOT, .pitch = sizeof( std::array<float, 2> ), .input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX, .instance_step_rate = 0 },
-    { .slot = INSTANCE_SLOT, .pitch = sizeof( MeshInstance ), .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE, .instance_step_rate = 0 },
+    { .slot = INSTANCE_SLOT, .pitch = sizeof( GPUInstance ), .input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE, .instance_step_rate = 0 },
   };
   const SDL_GPUVertexAttribute attributes[] = {
     { .location = 0, .buffer_slot = POSITION_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = 0 },
-    { .location = 1, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( MeshInstance, position ) },
-    { .location = 2, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( MeshInstance, scale ) },
-    { .location = 3, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, .offset = offsetof( MeshInstance, colour ) },
-    { .location = 4, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( MeshInstance, rotation ) },
+    { .location = 1, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, position ) },
+    { .location = 2, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, .offset = offsetof( GPUInstance, scale ) },
+    { .location = 3, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, .offset = offsetof( GPUInstance, colour ) },
+    { .location = 4, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, rotation ) },
+    { .location = 5, .buffer_slot = INSTANCE_SLOT, .format = SDL_GPU_VERTEXELEMENTFORMAT_FLOAT, .offset = offsetof( GPUInstance, depth ) },
   };
 
   auto info                                          = SDL_GPUGraphicsPipelineCreateInfo{};
@@ -395,21 +508,65 @@ size_t SDLGPURenderer2D::PipelineFor( uint32_t format ) {
   info.rasterizer_state.cull_mode                    = SDL_GPU_CULLMODE_BACK;
   info.target_info.color_target_descriptions         = &colourTarget;
   info.target_info.num_color_targets                 = 1;
+  info.target_info.depth_stencil_format              = static_cast<SDL_GPUTextureFormat>( depthFormat_ );
+  info.target_info.has_depth_stencil_target          = true;
+  info.multisample_state.sample_count                = sampleCount;
 
-  // SDL_GPU's clip space is y-up on every driver (its Vulkan driver flips the viewport), and the view transform only
-  // scales and moves, so a triangle counter-clockwise in world space is counter-clockwise on screen too.
-  info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
-  auto unmirrored                  = Pipeline{ SDL_CreateGPUGraphicsPipeline( device_.get(), &info ), PipelineDeleter{ device_.get() } };
-  if ( unmirrored == nullptr )
-    util::Fail( "Could not create the mesh pipeline: {}", SDL_GetError() );
+  // Nearer instances have smaller depths, and every instance's depth is distinct, so LESS keeps exactly the nearest.
+  info.depth_stencil_state.compare_op        = SDL_GPU_COMPAREOP_LESS;
+  info.depth_stencil_state.enable_depth_test = true;
 
-  info.rasterizer_state.front_face = SDL_GPU_FRONTFACE_CLOCKWISE;
-  auto mirrored                    = Pipeline{ SDL_CreateGPUGraphicsPipeline( device_.get(), &info ), PipelineDeleter{ device_.get() } };
-  if ( mirrored == nullptr )
-    util::Fail( "Could not create the mirrored mesh pipeline: {}", SDL_GetError() );
+  auto formatPipeline = FormatPipeline{ .format = format, .pipelines = {} };
+  for ( const bool translucent : { false, true } ) {
+    for ( const bool mirrored : { false, true } ) {
+      colourTarget.blend_state.enable_blend       = translucent;
+      info.depth_stencil_state.enable_depth_write = !translucent;
 
-  pipelines_.push_back( FormatPipeline{ .format = format, .unmirrored = std::move( unmirrored ), .mirrored = std::move( mirrored ) } );
+      // SDL_GPU's clip space is y-up on every driver (its Vulkan driver flips the viewport), and the view transform
+      // only scales and moves, so a triangle counter-clockwise in world space is counter-clockwise on screen too.
+      info.rasterizer_state.front_face = mirrored ? SDL_GPU_FRONTFACE_CLOCKWISE : SDL_GPU_FRONTFACE_COUNTER_CLOCKWISE;
+
+      Pipeline & pipeline = formatPipeline.pipelines[PipelineIndex( translucent, mirrored )];
+      pipeline            = Pipeline{ SDL_CreateGPUGraphicsPipeline( device_.get(), &info ), PipelineDeleter{ device_.get() } };
+      if ( pipeline == nullptr )
+        util::Fail( "Could not create a mesh pipeline: {}", SDL_GetError() );
+    }
+  }
+
+  pipelines_.push_back( std::move( formatPipeline ) );
   return pipelines_.size() - 1;
+}
+
+void SDLGPURenderer2D::ReserveTargets( RenderTargets & targets, uint32_t format, std::array<uint32_t, 2> size ) {
+  if ( targets.depth != nullptr && targets.size == size ) return;
+
+  // The old textures go first, so a resize never holds both sizes. SDL keeps them alive while earlier commands use them.
+  targets = RenderTargets{};
+
+  auto info                 = SDL_GPUTextureCreateInfo{};
+  info.type                 = SDL_GPU_TEXTURETYPE_2D;
+  info.width                = size[0];
+  info.height               = size[1];
+  info.layer_count_or_depth = 1;
+  info.num_levels           = 1;
+  info.sample_count         = SampleCountOf( sampleCount_ );
+
+  auto colour = Texture{ nullptr, TextureDeleter{ device_.get() } };
+  if ( sampleCount_ > 1 ) {
+    info.format = static_cast<SDL_GPUTextureFormat>( format );
+    info.usage  = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
+    colour      = Texture{ SDL_CreateGPUTexture( device_.get(), &info ), TextureDeleter{ device_.get() } };
+    if ( colour == nullptr )
+      util::Fail( "Could not create a {} x {} multisampled colour texture: {}", size[0], size[1], SDL_GetError() );
+  }
+
+  info.format = static_cast<SDL_GPUTextureFormat>( depthFormat_ );
+  info.usage  = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
+  auto depth  = Texture{ SDL_CreateGPUTexture( device_.get(), &info ), TextureDeleter{ device_.get() } };
+  if ( depth == nullptr )
+    util::Fail( "Could not create a {} x {} depth texture: {}", size[0], size[1], SDL_GetError() );
+
+  targets = RenderTargets{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
 }
 
 const SDLGPURenderer2D::MeshRange & SDLGPURenderer2D::RangeOf( MeshID mesh ) const {
@@ -446,32 +603,82 @@ void SDLGPURenderer2D::Compact() {
   deadIndices_        = 0;
 }
 
+size_t SDLGPURenderer2D::BucketOf( const MeshInstance & instance ) const noexcept {
+  return ( IsMirrored( instance ) ? meshes_.size() : 0 ) + MeshIDAllocator::IndexOf( instance.mesh );
+}
+
+void SDLGPURenderer2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
+  commands_.push_back( DrawCommand{
+    .indexCount    = range.indexCount,
+    .instanceCount = instanceCount,
+    .firstIndex    = range.firstIndex,
+    .vertexOffset  = static_cast<int32_t>( range.firstVertex ),
+    .firstInstance = firstInstance,
+  } );
+
+  // Each change of pipeline ends one indirect draw and starts another.
+  if ( batches_.empty() || batches_.back().translucent != translucent || batches_.back().mirrored != mirrored )
+    batches_.push_back( DrawBatch{ .firstCommand = static_cast<uint32_t>( commands_.size() - 1 ), .commandCount = 0, .translucent = translucent, .mirrored = mirrored } );
+  ++batches_.back().commandCount;
+}
+
 void SDLGPURenderer2D::BuildCommands( std::span<const MeshInstance> instances ) {
   commands_.clear();
   batches_.clear();
+  if ( instances.size() > MAX_INSTANCES_PER_RENDER )
+    util::Fail( "{} instances are more than one draw can keep apart in depth ({}).", instances.size(), MAX_INSTANCES_PER_RENDER );
 
-  for ( size_t i = 0; i < instances.size(); ++i ) {
-    const MeshInstance & instance = instances[i];
-    const bool           mirrored = IsMirrored( instance );
-    if ( i > 0 && instance.mesh == instances[i - 1].mesh && mirrored == IsMirrored( instances[i - 1] ) ) {
-      ++commands_.back().instanceCount;
-      continue;
-    }
+  // A counting sort: count the opaque instances in each bucket, then turn the counts into where each bucket starts.
+  // Buckets go unmirrored then mirrored, so each mirroring's commands are consecutive and draw as one batch.
+  bucketStarts_.assign( 2 * meshes_.size(), 0 );
+  opaqueCount_ = 0;
+  for ( const MeshInstance & instance : instances ) {
+    std::ignore = RangeOf( instance.mesh ); // Fails for a mesh that does not exist, before anything is drawn.
+    if ( !IsOpaque( instance ) ) continue;
 
-    const MeshRange & range = RangeOf( instance.mesh );
-    commands_.push_back( DrawCommand{
-      .indexCount    = range.indexCount,
-      .instanceCount = 1,
-      .firstIndex    = range.firstIndex,
-      .vertexOffset  = static_cast<int32_t>( range.firstVertex ),
-      .firstInstance = static_cast<uint32_t>( i ),
-    } );
-
-    // Each change of mirroring needs the other pipeline, so the commands so far are one draw and the next start another.
-    if ( batches_.empty() || batches_.back().mirrored != mirrored )
-      batches_.push_back( DrawBatch{ .firstCommand = static_cast<uint32_t>( commands_.size() - 1 ), .commandCount = 0, .mirrored = mirrored } );
-    ++batches_.back().commandCount;
+    ++bucketStarts_[BucketOf( instance )];
+    ++opaqueCount_;
   }
+
+  auto next = uint32_t{ 0 };
+  for ( size_t bucket = 0; bucket < bucketStarts_.size(); ++bucket ) {
+    const uint32_t count  = bucketStarts_[bucket];
+    bucketStarts_[bucket] = next;
+    if ( count == 0 ) continue;
+
+    AddCommand( meshes_[bucket % meshes_.size()], count, next, false, bucket >= meshes_.size() );
+    next += count;
+  }
+
+  // Translucent instances keep their order, after the opaque ones in the instance buffer.
+  const MeshInstance * previous = nullptr;
+  for ( const MeshInstance & instance : instances ) {
+    if ( IsOpaque( instance ) ) continue;
+
+    const bool mirrored = IsMirrored( instance );
+    if ( previous != nullptr && previous->mesh == instance.mesh && IsMirrored( *previous ) == mirrored )
+      ++commands_.back().instanceCount;
+    else
+      AddCommand( RangeOf( instance.mesh ), 1, next, true, mirrored );
+    previous = &instance;
+    ++next;
+  }
+}
+
+void SDLGPURenderer2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
+  const auto write = [&]( size_t slot, size_t index ) {
+    const MeshInstance & instance = instances[index];
+    const auto           gpu      = GPUInstance{ .position = instance.position, .scale = instance.scale, .colour = instance.colour, .rotation = instance.rotation, .depth = InstanceDepth( index ) };
+    std::memcpy( destination + slot * sizeof( GPUInstance ), &gpu, sizeof( gpu ) );
+  };
+
+  // Walking down from the top fills each bucket front to back.
+  for ( size_t index = instances.size(); index-- > 0; )
+    if ( IsOpaque( instances[index] ) ) write( bucketStarts_[BucketOf( instances[index] )]++, index );
+
+  size_t slot = opaqueCount_;
+  for ( size_t index = 0; index < instances.size(); ++index )
+    if ( !IsOpaque( instances[index] ) ) write( slot++, index );
 }
 
 bool SDLGPURenderer2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
@@ -513,7 +720,7 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     // A replaced geometry buffer starts empty, so its whole stream is uploaded again.
     if ( Reserve( positions_.buffer, positions_.capacity, positions_.data.size(), sizeof( positions_.data[0] ), SDL_GPU_BUFFERUSAGE_VERTEX ) ) positions_.uploaded = 0;
     if ( Reserve( indices_.buffer, indices_.capacity, indices_.data.size(), sizeof( indices_.data[0] ), SDL_GPU_BUFFERUSAGE_INDEX ) ) indices_.uploaded = 0;
-    std::ignore = Reserve( instanceBuffer_, instanceCapacity_, instances.size(), sizeof( MeshInstance ), SDL_GPU_BUFFERUSAGE_VERTEX );
+    std::ignore = Reserve( instanceBuffer_, instanceCapacity_, instances.size(), sizeof( GPUInstance ), SDL_GPU_BUFFERUSAGE_VERTEX );
     std::ignore = Reserve( indirectBuffer_, indirectCapacity_, commands_.size(), sizeof( DrawCommand ), SDL_GPU_BUFFERUSAGE_INDIRECT );
 
     // One transfer buffer carries, in order: new positions, new indices, the instances and the draw commands. Every
@@ -523,7 +730,7 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     const std::span<const DrawCommand>          commands      = commands_;
     const size_t                                indexStart    = newPositions.size_bytes();
     const size_t                                instanceStart = indexStart + newIndices.size_bytes();
-    const size_t                                commandStart  = instanceStart + instances.size_bytes();
+    const size_t                                commandStart  = instanceStart + instances.size() * sizeof( GPUInstance );
     const size_t                                bytes         = commandStart + commands.size_bytes();
     ReserveUpload( bytes );
 
@@ -533,7 +740,7 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
       util::Fail( "Could not map the upload buffer: {}", SDL_GetError() );
     std::memcpy( mapped, newPositions.data(), newPositions.size_bytes() );
     std::memcpy( mapped + indexStart, newIndices.data(), newIndices.size_bytes() );
-    std::memcpy( mapped + instanceStart, instances.data(), instances.size_bytes() );
+    WriteInstances( mapped + instanceStart, instances );
     std::memcpy( mapped + commandStart, commands.data(), commands.size_bytes() );
     SDL_UnmapGPUTransferBuffer( device_.get(), uploadBuffer_.get() );
 
@@ -548,7 +755,7 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     };
     upload( 0, positions_.buffer.get(), positions_.uploaded * sizeof( positions_.data[0] ), newPositions.size_bytes(), positions_.uploaded == 0 );
     upload( indexStart, indices_.buffer.get(), indices_.uploaded * sizeof( indices_.data[0] ), newIndices.size_bytes(), indices_.uploaded == 0 );
-    upload( instanceStart, instanceBuffer_.get(), 0, instances.size_bytes(), true );
+    upload( instanceStart, instanceBuffer_.get(), 0, instances.size() * sizeof( GPUInstance ), true );
     upload( commandStart, indirectBuffer_.get(), 0, commands.size_bytes(), true );
     SDL_EndGPUCopyPass( copy );
 
@@ -556,13 +763,30 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     indices_.uploaded   = indices_.data.size();
   }
 
-  auto colourTarget        = SDL_GPUColorTargetInfo{};
-  colourTarget.texture     = target.texture;
-  colourTarget.clear_color = SDL_FColor{ view.clearColour[0], view.clearColour[1], view.clearColour[2], view.clearColour[3] };
-  colourTarget.load_op     = target.clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
-  colourTarget.store_op    = SDL_GPU_STOREOP_STORE;
+  // Cycling the multisampled texture when it is cleared lets SDL hand out a fresh one rather than reuse one an earlier
+  // frame may still be drawing into. Swapchain and image textures are fresh already.
+  auto colourTarget            = SDL_GPUColorTargetInfo{};
+  colourTarget.texture         = target.colour;
+  colourTarget.clear_color     = SDL_FColor{ view.clearColour[0], view.clearColour[1], view.clearColour[2], view.clearColour[3] };
+  colourTarget.load_op         = target.clear ? SDL_GPU_LOADOP_CLEAR : SDL_GPU_LOADOP_LOAD;
+  colourTarget.cycle           = target.clear && target.resolve != nullptr;
+  colourTarget.resolve_texture = target.resolve;
+  if ( target.resolve == nullptr )
+    colourTarget.store_op = SDL_GPU_STOREOP_STORE;
+  else
+    colourTarget.store_op = target.keepSamples ? SDL_GPU_STOREOP_RESOLVE_AND_STORE : SDL_GPU_STOREOP_RESOLVE;
 
-  SDL_GPURenderPass * pass = SDL_BeginGPURenderPass( commandBuffer, &colourTarget, 1, nullptr );
+  // Each Draw() starts its depth afresh, so a later Render() into the same window draws over everything before it.
+  auto depthTarget             = SDL_GPUDepthStencilTargetInfo{};
+  depthTarget.texture          = target.depth;
+  depthTarget.clear_depth      = CLEAR_DEPTH;
+  depthTarget.load_op          = SDL_GPU_LOADOP_CLEAR;
+  depthTarget.store_op         = SDL_GPU_STOREOP_DONT_CARE;
+  depthTarget.stencil_load_op  = SDL_GPU_LOADOP_DONT_CARE;
+  depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+  depthTarget.cycle            = true;
+
+  SDL_GPURenderPass * pass = SDL_BeginGPURenderPass( commandBuffer, &colourTarget, 1, &depthTarget );
   if ( pass == nullptr )
     util::Fail( "Could not begin a render pass: {}", SDL_GetError() );
 
@@ -580,7 +804,7 @@ void SDLGPURenderer2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Target 
     const FormatPipeline & pipelines   = pipelines_[target.pipeline];
 
     for ( const DrawBatch & batch : batches_ ) {
-      SDL_BindGPUGraphicsPipeline( pass, batch.mirrored ? pipelines.mirrored.get() : pipelines.unmirrored.get() );
+      SDL_BindGPUGraphicsPipeline( pass, pipelines.pipelines[PipelineIndex( batch.translucent, batch.mirrored )].get() );
       SDL_BindGPUVertexBuffers( pass, POSITION_SLOT, vertexBuffers, static_cast<uint32_t>( std::size( vertexBuffers ) ) );
       SDL_BindGPUIndexBuffer( pass, &indexBuffer, SDL_GPU_INDEXELEMENTSIZE_32BIT );
       SDL_PushGPUVertexUniformData( commandBuffer, 0, &uniforms, sizeof( uniforms ) );

@@ -25,6 +25,16 @@ struct SDL_Window;
 
 namespace skye::gfx {
 
+// How an SDLGPURenderer2D renders.
+struct SDLGPURenderer2DSettings {
+  // Multisample antialiasing samples per pixel: 1 (off), 2, 4 or 8. If the GPU cannot do the count, the renderer uses
+  // the most it can below it.
+  uint32_t sampleCount = 4;
+
+  // Compares every field.
+  friend bool operator==( const SDLGPURenderer2DSettings &, const SDLGPURenderer2DSettings & ) = default;
+};
+
 // Renderer2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
 // DXIL shaders, so Direct3D 12 and Vulkan.
 //
@@ -34,12 +44,30 @@ namespace skye::gfx {
 // geometry, when the copy is compacted and uploaded whole, so memory stays within about twice the live geometry plus
 // the GPU buffers' power-of-two rounding. The buffers grow as needed and are kept.
 //
-// Each frame is one command buffer. Each Render() uploads its instances to a per-instance vertex buffer and one
-// indexed indirect draw command per run of consecutive instances sharing a mesh and mirroring to an indirect buffer,
-// then draws them with SDL_DrawGPUIndexedPrimitivesIndirect(): once if no instance is mirrored, otherwise once per run
-// of consecutive commands that share a mirroring, since mirrored instances need a pipeline with the opposite front
-// face. Instance data is read through the input assembler (instance-rate vertex attributes), which honours each
-// command's first instance on Direct3D 12 and Vulkan alike; SV_InstanceID would not, as Direct3D 12 does not add it.
+// Each frame is one command buffer. Each Render() is one render pass over a depth buffer it clears first, drawing:
+// - The opaque instances (see IsOpaque()), with depth testing and writing and no blending. A counting sort groups
+//   them by mirroring and mesh, so they make one draw command per (mesh, mirroring) pair in use however they
+//   interleave, and within a command they go front to back, so hidden fragments fail the depth test early.
+// - Then the translucent instances, in span order, alpha-blended and depth-tested against the opaque ones, without
+//   writing depth. Each run of consecutive ones sharing a mesh and mirroring is one draw command.
+// Each instance's depth comes from its place in the span (see InstanceDepth()): later instances are nearer, so the
+// result is exactly that of drawing the span in order. Since only the place counts, sparse layer values waste no
+// precision. The depth buffer is D32_FLOAT, or D24_UNORM where that is all the GPU has; both keep every such depth
+// distinct up to MAX_INSTANCES_PER_RENDER instances.
+// A Render() uploads its instances, reordered and with their depths, to a per-instance vertex buffer, and its draw
+// commands to an indirect buffer, then draws them with SDL_DrawGPUIndexedPrimitivesIndirect(): once per run of
+// consecutive commands sharing a pipeline. There are four pipelines, opaque or translucent and unmirrored or mirrored
+// (mirrored instances need the opposite front face), so with nothing mirrored a Render() is at most two indirect
+// draws, one per pass; the opaque pass is at most two whatever is mirrored, the translucent one one more per change of
+// mirroring between its runs. Instance data is read through the input assembler (instance-rate vertex attributes),
+// which honours each command's first instance on Direct3D 12 and Vulkan alike; SV_InstanceID would not, as Direct3D 12
+// does not add it.
+//
+// Rendering is multisampled (SDLGPURenderer2DSettings::sampleCount, 4 by default): each Render() draws into a
+// multisampled colour texture and resolves it into the window's swapchain texture; without multisampling it draws into
+// the swapchain texture directly. A window's colour and depth textures are made the first time it is drawn, sized to
+// its swapchain texture, remade when that size changes, and released with the window's claim. RenderToImage() makes
+// its own for each image, so it draws the same way.
 //
 // Windows are claimed for the GPU lazily, the first time they are rendered, with SDL's default present mode (vsync),
 // so rendering paces the app loop to the display. A window that is minimised or has no area gets no swapchain
@@ -82,19 +110,32 @@ private:
     void operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept;
   };
 
+  struct TextureDeleter {
+    SDL_GPUDevice * device = nullptr;
+    void            operator()( SDL_GPUTexture * texture ) const noexcept;
+  };
+
   using Device         = std::unique_ptr<SDL_GPUDevice, DeviceDeleter>;
   using Shader         = std::unique_ptr<SDL_GPUShader, ShaderDeleter>;
   using Pipeline       = std::unique_ptr<SDL_GPUGraphicsPipeline, PipelineDeleter>;
   using Buffer         = std::unique_ptr<SDL_GPUBuffer, BufferDeleter>;
   using TransferBuffer = std::unique_ptr<SDL_GPUTransferBuffer, TransferBufferDeleter>;
   using CommandBuffer  = std::unique_ptr<SDL_GPUCommandBuffer, CommandBufferSubmitter>;
+  using Texture        = std::unique_ptr<SDL_GPUTexture, TextureDeleter>;
 
-  // The pipelines for one target texture format (an SDL_GPUTextureFormat): one for unmirrored instances, whose front
-  // faces wind counter-clockwise, and one for mirrored ones, whose front faces wind clockwise.
+  // The pipelines for one target texture format (an SDL_GPUTextureFormat), by PipelineIndex(): opaque or translucent,
+  // and unmirrored (front faces wind counter-clockwise) or mirrored (front faces wind clockwise).
   struct FormatPipeline {
-    uint32_t format = 0;
-    Pipeline unmirrored;
-    Pipeline mirrored;
+    uint32_t                format = 0;
+    std::array<Pipeline, 4> pipelines;
+  };
+
+  // The textures a target is drawn through: a multisampled colour texture that is resolved into it (null without
+  // multisampling, when the target is drawn into directly) and a depth texture, both of one pixel size.
+  struct RenderTargets {
+    Texture                 colour;
+    Texture                 depth;
+    std::array<uint32_t, 2> size{};
   };
 
   // A window claimed for the GPU, and its swapchain texture for the current frame.
@@ -104,6 +145,7 @@ private:
     // Index into pipelines_ for the swapchain's format, found once SDL has made the swapchain: a window claimed while
     // minimised may have none yet.
     std::optional<size_t> pipeline;
+    RenderTargets         targets;            // Made the first time the window is drawn, then kept.
     SDL_GPUTexture *      texture  = nullptr; // Borrowed from SDL until the frame is submitted; null if none this frame.
     bool                  acquired = false;   // Whether the texture was asked for this frame (it may still be null).
     bool                  cleared  = false;   // Whether a Render() this frame has cleared it.
@@ -111,10 +153,13 @@ private:
 
   // Where Draw() draws.
   struct Target {
-    SDL_GPUTexture *     texture  = nullptr;
+    SDL_GPUTexture *     colour   = nullptr; // Drawn into: the multisampled texture, or the target itself without MSAA.
+    SDL_GPUTexture *     resolve  = nullptr; // The target colour is resolved into, or null without MSAA.
+    SDL_GPUTexture *     depth    = nullptr;
     size_t               pipeline = 0;
     std::array<float, 2> size{}; // In the coordinates View2D::zoom is measured in.
-    bool                 clear = true;
+    bool                 clear       = true;
+    bool                 keepSamples = true; // Whether to keep the multisampled colour for a later Draw() to load.
   };
 
   // Where a live mesh's geometry is in the shared streams. Every vertex stream holds a mesh's vertices at the same
@@ -149,8 +194,13 @@ private:
   struct DrawBatch {
     uint32_t firstCommand = 0;
     uint32_t commandCount = 0;
+    bool     translucent  = false;
     bool     mirrored     = false;
   };
+
+public:
+  // The most instances one Render() or RenderToImage() can draw: past it, D24_UNORM would not keep their depths apart.
+  static constexpr size_t MAX_INSTANCES_PER_RENDER = ( size_t{ 1 } << 23 ) - 1;
 
 private:
   window::SDLWindowManager & windows_;
@@ -158,6 +208,8 @@ private:
   Device                               device_;
   Shader                               vertexShader_;
   Shader                               fragmentShader_;
+  uint32_t                             depthFormat_{ 0 }; // An SDL_GPUTextureFormat.
+  uint32_t                             sampleCount_{ 1 }; // Samples per pixel: 1, 2, 4 or 8.
   std::vector<FormatPipeline>          pipelines_;
   std::vector<MeshRange>               meshes_; // By MeshID index.
   GeometryStream<std::array<float, 2>> positions_;
@@ -172,14 +224,17 @@ private:
   size_t                               uploadCapacity_{ 0 }; // Bytes.
   std::vector<DrawCommand>             commands_;            // The current Draw()'s; kept for their capacity.
   std::vector<DrawBatch>               batches_;
+  std::vector<uint32_t>                bucketStarts_;     // By BucketOf(): where the next opaque instance of each goes.
+  uint32_t                             opaqueCount_{ 0 }; // The current Draw()'s opaque instances.
   std::vector<Claim>                   claims_;
   CommandBuffer                        commandBuffer_; // The current frame's; null between frames.
 
 public:
   // Creates the GPU device, with whichever SDL_GPU driver SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER
-  // chooses one), and starts observing the window manager. The manager's video subsystem must be up, as it is while the
-  // manager lives. Fails with SDL's error if no device can be created.
-  explicit SDLGPURenderer2D( window::SDLWindowManager & windows );
+  // chooses one), picks the depth format and sample count, and starts observing the window manager. The manager's video
+  // subsystem must be up, as it is while the manager lives. Fails if the sample count is not 1, 2, 4 or 8, with SDL's
+  // error if no device can be created, or if the GPU has neither D32_FLOAT nor D24_UNORM depth.
+  explicit SDLGPURenderer2D( window::SDLWindowManager & windows, const SDLGPURenderer2DSettings & settings = {} );
 
   SDLGPURenderer2D( const SDLGPURenderer2D & )             = delete;
   SDLGPURenderer2D & operator=( const SDLGPURenderer2D & ) = delete;
@@ -192,6 +247,17 @@ public:
 
   // Returns how many windows are claimed for the GPU.
   [[nodiscard]] size_t ClaimedWindowCount() const noexcept;
+
+  // Returns the samples per pixel in use: the requested count, or the most below it the GPU supports.
+  [[nodiscard]] uint32_t SampleCount() const noexcept;
+
+  // Returns the pixel size of the window's colour and depth textures, or nothing if it has none (it has not been drawn,
+  // or it is not claimed).
+  [[nodiscard]] std::optional<std::array<uint32_t, 2>> TargetSize( WindowID window ) const;
+
+  // Returns the depth of a Render()'s instance at the index, as written to the depth buffer: 1 - ( index + 1 ) / 2^24.
+  // Exact in a float, below the clear depth of 1 and decreasing, so later instances are on top.
+  [[nodiscard]] static float InstanceDepth( size_t index ) noexcept;
 
   // Returns how many vertices the shared streams hold, destroyed meshes' not yet compacted away included.
   [[nodiscard]] size_t StoredVertexCount() const noexcept;
@@ -216,13 +282,18 @@ public:
   void EndFrame() override;
 
   // Draws the instances through the view into a new offscreen image of the given pixel size (the coordinates
-  // View2D::zoom is measured in), waits for the GPU and returns the image as RGBA8 rows, top row first. For tests and
-  // screenshots. Fails during a frame, if the size is not positive, an instance's mesh does not exist or SDL fails.
+  // View2D::zoom is measured in), the way Render() draws into a window, waits for the GPU and returns the image as RGBA8
+  // rows, top row first. For tests and screenshots. Fails during a frame, if the size is not positive, an instance's
+  // mesh does not exist, there are more than MAX_INSTANCES_PER_RENDER instances or SDL fails.
   [[nodiscard]] std::vector<uint8_t> RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances );
 
-  // Returns how many indirect draws the latest Render() or RenderToImage() issued, for tests: 0 with no instances, 1
-  // if none is mirrored.
+  // Returns how many indirect draws the latest Render() or RenderToImage() issued, for tests: 0 with no instances and,
+  // with none mirrored, 1 per pass (opaque, translucent) that has instances.
   [[nodiscard]] size_t LastDrawCount() const noexcept;
+
+  // Returns how many draw commands the latest Render() or RenderToImage() issued, for tests: one per (mesh, mirroring)
+  // pair among the opaque instances, plus one per run of translucent ones sharing a mesh and mirroring.
+  [[nodiscard]] size_t LastCommandCount() const noexcept;
 
 private:
   // Releases the window's claim before the window manager destroys it. Fails during a frame in which the window was
@@ -233,8 +304,19 @@ private:
   // (minimised or with no area). Fails if the window is not open or SDL fails.
   [[nodiscard]] Claim * ClaimOf( WindowID window );
 
-  // Returns the index in pipelines_ of the pipelines for a target format, creating them if new. Fails if SDL fails.
+  // Returns the index in pipelines_ of the pipelines for a target format, creating them if new. Fails if the format
+  // cannot be multisampled at the renderer's sample count, or SDL fails.
   [[nodiscard]] size_t PipelineFor( uint32_t format );
+
+  // Makes the targets' textures for a colour format (an SDL_GPUTextureFormat) and pixel size, unless they already have
+  // that size. Fails if SDL fails.
+  void ReserveTargets( RenderTargets & targets, uint32_t format, std::array<uint32_t, 2> size );
+
+  // Returns the opaque instance's slot in bucketStarts_: unmirrored instances by mesh slot, then mirrored ones.
+  [[nodiscard]] size_t BucketOf( const MeshInstance & instance ) const noexcept;
+
+  // Appends a draw command for instances of the mesh, starting a new batch unless the last one has the same pipeline.
+  void AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored );
 
   // Returns a live mesh's range. Fails if no mesh has the ID.
   [[nodiscard]] const MeshRange & RangeOf( MeshID mesh ) const;
@@ -242,8 +324,13 @@ private:
   // Packs every live mesh's geometry to the front of the streams, which are then uploaded whole before the next draw.
   void Compact();
 
-  // Fills commands_ and batches_ for the instances, in order. Fails if an instance's mesh does not exist.
+  // Fills commands_, batches_, bucketStarts_ and opaqueCount_ for the instances: the opaque ones' commands by mirroring
+  // and mesh, then the translucent ones' in order. Fails if an instance's mesh does not exist or there are too many.
   void BuildCommands( std::span<const MeshInstance> instances );
+
+  // Writes the instances in the GPU layout, with their depths, where BuildCommands() placed them: the opaque ones by
+  // bucket, front to back within each, then the translucent ones in order. Uses up bucketStarts_.
+  void WriteInstances( std::byte * destination, std::span<const MeshInstance> instances );
 
   // Makes the buffer hold at least count elements of elementSize bytes, replacing it (contents lost) if it is too
   // small. Returns whether it was replaced. Fails if SDL fails or the buffer would pass SDL's 4 GiB limit.
@@ -253,7 +340,7 @@ private:
   void ReserveUpload( size_t bytes );
 
   // Records the uploads of new geometry, the instances and their draw commands, and a render pass drawing them into
-  // the target. Fails if an instance's mesh does not exist or SDL fails.
+  // the target. Fails if an instance's mesh does not exist, there are too many instances or SDL fails.
   void Draw( SDL_GPUCommandBuffer * commandBuffer, const Target & target, const View2D & view, std::span<const MeshInstance> instances );
 };
 

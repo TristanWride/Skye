@@ -4,8 +4,9 @@
 // Everything comes through the input assembler, as vertex attributes:
 // - Per vertex, from vertex buffer slot 0: the mesh's local position. Each vertex attribute stream has its own buffer
 //   and slot, so later streams (such as texture coordinates) are added beside it.
-// - Per instance, from vertex buffer slot 1: the gfx::MeshInstance fields. Instance-rate attributes start at each draw
-//   command's first instance on every driver, unlike SV_InstanceID, which Direct3D 12 does not offset by it.
+// - Per instance, from vertex buffer slot 1: the gfx::MeshInstance fields, with the instance's depth (worked out by
+//   SDLGPURenderer2D from its place in the draw order) in place of the mesh ID. Instance-rate attributes start at each
+//   draw command's first instance on every driver, unlike SV_InstanceID, which Direct3D 12 does not offset by it.
 // SDL's Direct3D 12 driver names vertex attribute N's semantic TEXCOORDN; [[vk::location( N )]] gives SPIR-V the same
 // numbering. dxc warns about vk:: attributes when writing DXIL, so LOCATION() adds them only for SPIR-V.
 //
@@ -30,6 +31,7 @@ struct VertexInput {
   LOCATION( 2 ) float2 scale    : TEXCOORD2;
   LOCATION( 3 ) float4 colour   : TEXCOORD3;
   LOCATION( 4 ) float  rotation : TEXCOORD4;
+  LOCATION( 5 ) float  depth    : TEXCOORD5; // In [0, 1); smaller is on top.
 };
 
 // SDL's D3D12 backend names every non-system semantic TEXCOORD, in order.
@@ -46,7 +48,7 @@ VertexOutput VSMain( VertexInput input ) {
 
   VertexOutput output;
   output.colour   = input.colour;
-  output.position = float4( ( world - cameraPosition ) * ndcPerUnit, 0.0, 1.0 );
+  output.position = float4( ( world - cameraPosition ) * ndcPerUnit, input.depth, 1.0 );
   return output;
 }
 

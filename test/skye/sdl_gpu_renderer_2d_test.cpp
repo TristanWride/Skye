@@ -10,6 +10,7 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -24,6 +25,7 @@ using skye::gfx::MeshID;
 using skye::gfx::MeshIDAllocator;
 using skye::gfx::MeshInstance;
 using skye::gfx::SDLGPURenderer2D;
+using skye::gfx::SDLGPURenderer2DSettings;
 using skye::gfx::View2D;
 using skye::util::Failure;
 using skye::window::SDLWindowManager;
@@ -55,6 +57,7 @@ constexpr Pixel RED   = { 255, 0, 0, 255 };
 constexpr Pixel GREEN = { 0, 255, 0, 255 };
 constexpr Pixel BLUE  = { 0, 0, 255, 255 };
 constexpr Pixel BLACK = { 0, 0, 0, 255 };
+constexpr Pixel WHITE = { 255, 255, 255, 255 };
 
 // 100 x 100 pixels at 10 pixels per world unit shows x and y from -5 to 5, with y up, over black.
 constexpr auto IMAGE_VIEW = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColour = { 0, 0, 0, 1 } };
@@ -85,6 +88,13 @@ protected:
     SDL_Quit();
   }
 
+  // Replaces the renderer with one of the given settings, with the SQUARE and TRIANGLE meshes.
+  void Recreate( const SDLGPURenderer2DSettings & settings ) {
+    renderer.reset();
+    renderer.emplace( *windows, settings );
+    CreateMeshes();
+  }
+
   // Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each renderer.
   void CreateMeshes() {
     renderer->CreateMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES );
@@ -94,6 +104,27 @@ protected:
   // Opens a hidden window.
   WindowID OpenHidden( std::array<int32_t, 2> size = { 320, 240 } ) {
     return windows->OpenWindow( WindowDesc{ .title = "sdl_gpu_renderer_2d_test", .size = size, .hidden = true } );
+  }
+
+  // Opens a window and shows it: SDL's Vulkan driver gives hidden windows no swapchain texture, so tests of what is made
+  // for one show the window.
+  WindowID OpenShown( std::array<int32_t, 2> size = { 320, 240 } ) {
+    const WindowID window = OpenHidden( size );
+    windows->Show( window );
+    SDL_PumpEvents();
+    return window;
+  }
+
+  // Renders frames into the window until its targets have its pixel size, for up to 10 frames, since the swapchain may
+  // follow the window a frame or two late. Returns whether they got there.
+  bool RenderUntilTargetsFit( WindowID window ) {
+    for ( int frame = 0; frame < 10; ++frame ) {
+      SDL_PumpEvents();
+      RenderFrame( window, {} );
+      const std::array<int32_t, 2> pixels = windows->PixelSize( window );
+      if ( renderer->TargetSize( window ) == std::array{ static_cast<uint32_t>( pixels[0] ), static_cast<uint32_t>( pixels[1] ) } ) return true;
+    }
+    return false;
   }
 
   // Renders one frame of the instances into the window.
@@ -120,6 +151,18 @@ MeshInstance Instance( MeshID mesh, std::array<float, 2> position, std::array<fl
   };
 }
 
+// Returns a translucent instance of the mesh, unrotated, in RGB at the alpha.
+MeshInstance Translucent( MeshID mesh, std::array<float, 2> position, std::array<float, 2> scale, std::array<float, 3> colour, float alpha ) {
+  return MeshInstance{ .position = position, .scale = scale, .colour = { colour[0], colour[1], colour[2], alpha }, .rotation = 0, .mesh = mesh };
+}
+
+// Expects the pixel's colour channels to be within 2 of the expected ones (blending rounds either way), and opaque.
+void ExpectNear( Pixel actual, std::array<int, 3> expected ) {
+  for ( size_t channel = 0; channel < 3; ++channel )
+    EXPECT_NEAR( actual[channel], expected[channel], 2 ) << "channel " << channel;
+  EXPECT_EQ( actual[3], 255 );
+}
+
 // A few overlapping instances of both meshes, one rotated and one translucent.
 const auto SOME_INSTANCES = std::vector<MeshInstance>{
   Instance( SQUARE, { 0, 0 }, { 4, 4 }, RED ),
@@ -133,6 +176,15 @@ Pixel PixelAt( const std::vector<uint8_t> & image, int32_t width, int32_t x, int
   return Pixel{ image[offset], image[offset + 1], image[offset + 2], image[offset + 3] };
 }
 
+// Returns how many pixels of an RGBA8 image have a red channel strictly between 0 and 255: on a red shape over black,
+// the edge pixels that multisampling blends.
+size_t CountPartialReds( const std::vector<uint8_t> & image ) {
+  auto count = size_t{ 0 };
+  for ( size_t offset = 0; offset < image.size(); offset += 4 )
+    if ( image[offset] != 0 && image[offset] != 255 ) ++count;
+  return count;
+}
+
 // Returns the pixel of a RenderImage() image showing world position ( x, y ).
 Pixel WorldPixel( const std::vector<uint8_t> & image, float x, float y ) {
   return PixelAt( image, 100, static_cast<int32_t>( ( x + 5 ) * 10 ), static_cast<int32_t>( ( 5 - y ) * 10 ) );
@@ -141,6 +193,34 @@ Pixel WorldPixel( const std::vector<uint8_t> & image, float x, float y ) {
 }
 
 INSTANTIATE_TEST_SUITE_P( Drivers, SDLGPURenderer2DTest, ::testing::Values( "vulkan", "direct3d12" ), []( const auto & info ) { return info.param; } );
+
+TEST( SDLGPURenderer2DDepthTest, GivesEachInstanceAnExactDecreasingDepth ) {
+  constexpr double STEP = 1.0 / 16777216.0; // 2^-24.
+  for ( const size_t index : { size_t{ 0 }, size_t{ 1 }, size_t{ 99'999 }, size_t{ 1'000'000 }, SDLGPURenderer2D::MAX_INSTANCES_PER_RENDER - 1 } )
+    EXPECT_EQ( static_cast<double>( SDLGPURenderer2D::InstanceDepth( index ) ), 1.0 - static_cast<double>( index + 1 ) * STEP ) << index;
+
+  EXPECT_LT( SDLGPURenderer2D::InstanceDepth( 0 ), 1.0f ); // In front of the clear depth.
+  EXPECT_GE( SDLGPURenderer2D::InstanceDepth( SDLGPURenderer2D::MAX_INSTANCES_PER_RENDER - 1 ), 0.5f );
+  EXPECT_GE( SDLGPURenderer2D::MAX_INSTANCES_PER_RENDER, 100'000u );
+}
+
+TEST( SDLGPURenderer2DDepthTest, KeepsDepthsApartInD24Unorm ) {
+  // D24_UNORM stores depth d as d * ( 2^24 - 1 ), rounded to nearest (or, as Vulkan allows, towards zero): every pair of
+  // neighbouring instances, and the first instance and the clear depth, must still differ.
+  constexpr double MAX_UNORM = 16777215.0;
+  const auto       stored    = []( size_t index, bool nearest ) {
+    const double scaled = static_cast<double>( SDLGPURenderer2D::InstanceDepth( index ) ) * MAX_UNORM;
+    return nearest ? std::round( scaled ) : std::floor( scaled );
+  };
+
+  for ( const bool nearest : { true, false } ) {
+    EXPECT_LT( stored( 0, nearest ), MAX_UNORM );
+    for ( size_t index = 1; index < SDLGPURenderer2D::MAX_INSTANCES_PER_RENDER; index += index < 1000 ? 1 : 997 )
+      EXPECT_LT( stored( index, nearest ), stored( index - 1, nearest ) ) << index;
+    const size_t last = SDLGPURenderer2D::MAX_INSTANCES_PER_RENDER - 1;
+    EXPECT_LT( stored( last, nearest ), stored( last - 1, nearest ) );
+  }
+}
 
 TEST_P( SDLGPURenderer2DTest, CreatesADeviceOnTheRequestedDriver ) {
   EXPECT_EQ( std::string{ renderer->DriverName() }, GetParam() );
@@ -373,8 +453,10 @@ TEST_P( SDLGPURenderer2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances 
 
   const std::vector<uint8_t> image = RenderImage( instances );
 
-  // Unmirrored, mirrored (two commands), unmirrored: one indirect draw per change of pipeline.
-  EXPECT_EQ( renderer->LastDrawCount(), 3u );
+  // All opaque, so grouped: the unmirrored squares are one command, the mirrored square and triangle two more, and each
+  // mirroring is one indirect draw.
+  EXPECT_EQ( renderer->LastDrawCount(), 2u );
+  EXPECT_EQ( renderer->LastCommandCount(), 3u );
   EXPECT_EQ( WorldPixel( image, 4.5f, 4.5f ), RED );
   EXPECT_EQ( WorldPixel( image, 3, 3 ), GREEN );
   EXPECT_EQ( WorldPixel( image, 0, -0.75f ), BLUE );
@@ -382,6 +464,207 @@ TEST_P( SDLGPURenderer2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances 
 
   std::ignore = RenderImage( std::vector<MeshInstance>{} );
   EXPECT_EQ( renderer->LastDrawCount(), 0u );
+}
+
+TEST_P( SDLGPURenderer2DTest, GroupsInterleavedOpaqueMeshesIntoOneCommandEach ) {
+  // Squares and triangles alternate, each over the one before; grouped by mesh, they still stack in order.
+  const auto instances = std::vector<MeshInstance>{
+    Instance( SQUARE, { 0, 0 }, { 10, 10 }, RED ),
+    Instance( TRIANGLE, { 0, 0 }, { 4, 4 }, GREEN ),
+    Instance( SQUARE, { 0, 0 }, { 2, 2 }, BLUE ),
+    Instance( TRIANGLE, { 0, 0 }, { 0.5f, 0.5f }, WHITE ),
+    Instance( SQUARE, { 3, 3 }, { 1, 1 }, GREEN ),
+    Instance( TRIANGLE, { -3, 3 }, { 0.5f, 0.5f }, BLUE ),
+  };
+
+  const std::vector<uint8_t> image = RenderImage( instances );
+
+  EXPECT_EQ( renderer->LastCommandCount(), 2u );
+  EXPECT_EQ( renderer->LastDrawCount(), 1u );
+  EXPECT_EQ( WorldPixel( image, 4.5f, -4.5f ), RED );
+  EXPECT_EQ( WorldPixel( image, 0, -1.5f ), GREEN ); // In the big triangle, below the blue square.
+  EXPECT_EQ( WorldPixel( image, 0.75f, 0.75f ), BLUE );
+  EXPECT_EQ( WorldPixel( image, 0, 0 ), WHITE );
+  EXPECT_EQ( WorldPixel( image, 3, 3 ), GREEN );
+  EXPECT_EQ( WorldPixel( image, -3, 3 ), BLUE );
+}
+
+TEST_P( SDLGPURenderer2DTest, DrawsLaterOpaqueInstancesOnTop ) {
+  // Two squares of one mesh overlap in the middle; whichever comes later covers it, though the opaque pass draws them
+  // in the other order.
+  const MeshInstance left  = Instance( SQUARE, { -1, 0 }, { 4, 4 }, RED );
+  const MeshInstance right = Instance( SQUARE, { 1, 0 }, { 4, 4 }, GREEN );
+
+  const std::vector<uint8_t> greenOnTop = RenderImage( { left, right } );
+  EXPECT_EQ( renderer->LastCommandCount(), 1u );
+  EXPECT_EQ( WorldPixel( greenOnTop, -2.5f, 0 ), RED );
+  EXPECT_EQ( WorldPixel( greenOnTop, 0, 0 ), GREEN );
+  EXPECT_EQ( WorldPixel( greenOnTop, 2.5f, 0 ), GREEN );
+
+  const std::vector<uint8_t> redOnTop = RenderImage( { right, left } );
+  EXPECT_EQ( WorldPixel( redOnTop, 0, 0 ), RED );
+  EXPECT_EQ( WorldPixel( redOnTop, 2.5f, 0 ), GREEN );
+}
+
+TEST_P( SDLGPURenderer2DTest, BlendsTranslucentInstancesOverOpaqueOnes ) {
+  const std::vector<uint8_t> image = RenderImage( {
+    Instance( SQUARE, { 0, 0 }, { 4, 4 }, RED ),
+    Translucent( SQUARE, { 2, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f ),
+  } );
+
+  // One pass each.
+  EXPECT_EQ( renderer->LastCommandCount(), 2u );
+  EXPECT_EQ( renderer->LastDrawCount(), 2u );
+  EXPECT_EQ( WorldPixel( image, -1.5f, 0 ), RED );
+  ExpectNear( WorldPixel( image, 1, 0 ), { 128, 128, 0 } ); // Half green over red.
+  ExpectNear( WorldPixel( image, 3, 0 ), { 0, 128, 0 } );   // Half green over black.
+}
+
+TEST_P( SDLGPURenderer2DTest, CoversTranslucentInstancesWithLaterOpaqueOnes ) {
+  // The opaque square comes later, so it is on top though it is drawn first.
+  const std::vector<uint8_t> image = RenderImage( {
+    Translucent( SQUARE, { 2, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f ),
+    Instance( SQUARE, { 0, 0 }, { 4, 4 }, RED ),
+  } );
+
+  EXPECT_EQ( WorldPixel( image, 1, 0 ), RED );
+  ExpectNear( WorldPixel( image, 3, 0 ), { 0, 128, 0 } );
+}
+
+TEST_P( SDLGPURenderer2DTest, BlendsTranslucentInstancesInOrder ) {
+  // Half green then half red: red at half, green at a quarter. The other order swaps them.
+  const MeshInstance green = Translucent( SQUARE, { 0, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f );
+  const MeshInstance red   = Translucent( TRIANGLE, { 0, 0 }, { 2, 2 }, { 1, 0, 0 }, 0.5f );
+
+  const std::vector<uint8_t> redOnTop = RenderImage( { green, red } );
+  EXPECT_EQ( renderer->LastCommandCount(), 2u );
+  EXPECT_EQ( renderer->LastDrawCount(), 1u );
+  ExpectNear( WorldPixel( redOnTop, 0, 0 ), { 128, 64, 0 } );
+  ExpectNear( WorldPixel( redOnTop, -1.5f, 1.5f ), { 0, 128, 0 } );
+
+  const std::vector<uint8_t> greenOnTop = RenderImage( { red, green } );
+  ExpectNear( WorldPixel( greenOnTop, 0, 0 ), { 64, 128, 0 } );
+
+  // Translucent runs of one mesh merge into one command.
+  std::ignore = RenderImage( { green, green, red, red, green } );
+  EXPECT_EQ( renderer->LastCommandCount(), 3u );
+}
+
+TEST_P( SDLGPURenderer2DTest, DrawsMirroredInstancesInBothPasses ) {
+  renderer->CreateMesh( 3, CORNER_POSITIONS, TRIANGLE_INDICES );
+  renderer->CreateMesh( 4, CORNER_POSITIONS, CLOCKWISE_INDICES );
+
+  // Mirrored in x, the opaque corner covers x from -4 to 0 and y from 0 to 4; mirrored in y, the translucent one covers
+  // x from 0 to 4 and y from -4 to 0. The clockwise mesh is culled in both passes, though mirrored.
+  const std::vector<uint8_t> image = RenderImage( {
+    Instance( 3, { 0, 0 }, { -4, 4 }, GREEN ),
+    Translucent( 3, { 0, 0 }, { 4, -4 }, { 0, 0, 1 }, 0.5f ),
+    Instance( 4, { 0, 0 }, { 4, -4 }, RED ),
+    Translucent( 4, { 0, 0 }, { -4, 4 }, { 1, 0, 0 }, 0.5f ),
+  } );
+
+  EXPECT_EQ( WorldPixel( image, -1, 1 ), GREEN );
+  ExpectNear( WorldPixel( image, 1, -1 ), { 0, 0, 128 } );
+  EXPECT_EQ( WorldPixel( image, 1, 1 ), BLACK );
+  EXPECT_EQ( WorldPixel( image, -1, -1 ), BLACK );
+  EXPECT_EQ( renderer->LastDrawCount(), 2u ); // The mirrored pipeline of each pass.
+}
+
+TEST_P( SDLGPURenderer2DTest, MakesTargetsSizedToTheSwapchainAndRemakesThemOnResize ) {
+  const WindowID window = OpenShown( { 320, 240 } );
+  EXPECT_FALSE( renderer->TargetSize( window ) ); // Not drawn yet.
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+
+  windows->SetSize( window, { 200, 150 } );
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+  EXPECT_EQ( renderer->TargetSize( window ), ( std::array<uint32_t, 2>{ 200, 150 } ) );
+
+  windows->SetSize( window, { 400, 300 } );
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+}
+
+TEST_P( SDLGPURenderer2DTest, ReleasesAWindowsTargetsWhenItCloses ) {
+  const WindowID closing = OpenShown();
+  const WindowID staying = OpenShown();
+  ASSERT_TRUE( RenderUntilTargetsFit( closing ) );
+  ASSERT_TRUE( RenderUntilTargetsFit( staying ) );
+
+  windows->CloseWindow( closing );
+  EXPECT_FALSE( renderer->TargetSize( closing ) );
+  EXPECT_TRUE( renderer->TargetSize( staying ) );
+  EXPECT_NO_THROW( RenderFrame( staying, SOME_INSTANCES ) );
+}
+
+TEST_P( SDLGPURenderer2DTest, DefaultsTo4xMSAA ) {
+  EXPECT_EQ( SDLGPURenderer2DSettings{}.sampleCount, 4u );
+  EXPECT_EQ( renderer->SampleCount(), 4u );
+}
+
+TEST_P( SDLGPURenderer2DTest, RejectsInvalidSampleCounts ) {
+  for ( const uint32_t samples : { 0u, 3u, 5u, 16u } )
+    EXPECT_THROW( ( SDLGPURenderer2D{ *windows, SDLGPURenderer2DSettings{ .sampleCount = samples } } ), Failure ) << samples;
+}
+
+TEST_P( SDLGPURenderer2DTest, DrawsAtEverySampleCount ) {
+  // A rotated square, opaque, under a translucent one: correct inside at any count, the count never above the request.
+  for ( const uint32_t samples : { 1u, 2u, 4u, 8u } ) {
+    Recreate( SDLGPURenderer2DSettings{ .sampleCount = samples } );
+    EXPECT_LE( renderer->SampleCount(), samples );
+    EXPECT_GE( renderer->SampleCount(), 1u );
+
+    const std::vector<uint8_t> image = RenderImage( {
+      Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ),
+      Translucent( SQUARE, { 0, 0 }, { 2, 2 }, { 0, 1, 0 }, 0.5f ),
+    } );
+    EXPECT_EQ( WorldPixel( image, 2, 0 ), RED ) << samples;
+    ExpectNear( WorldPixel( image, 0, 0 ), { 128, 128, 0 } );
+    EXPECT_EQ( WorldPixel( image, -4.5f, 4.5f ), BLACK ) << samples;
+  }
+}
+
+TEST_P( SDLGPURenderer2DTest, BlendsEdgePixelsWithMSAA ) {
+  ASSERT_EQ( renderer->SampleCount(), 4u );
+
+  // The square's left edge at x = 0.025 crosses pixel column 50 a quarter of the way in, so some of its samples are
+  // inside and some outside; its sloped edges, rotated, cross many pixels part way.
+  const auto edge    = std::vector{ Instance( SQUARE, { 2.025f, 0 }, { 4, 4 }, RED ) };
+  const auto rotated = std::vector{ Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ) };
+
+  const Pixel blended = PixelAt( RenderImage( edge ), 100, 50, 50 );
+  EXPECT_GT( blended[0], 0 );
+  EXPECT_LT( blended[0], 255 );
+  EXPECT_EQ( PixelAt( RenderImage( edge ), 100, 48, 50 ), BLACK );
+  EXPECT_EQ( PixelAt( RenderImage( edge ), 100, 52, 50 ), RED );
+  EXPECT_GT( CountPartialReds( RenderImage( rotated ) ), 50u );
+}
+
+TEST_P( SDLGPURenderer2DTest, DrawsHardEdgesWithoutMSAA ) {
+  Recreate( SDLGPURenderer2DSettings{ .sampleCount = 1 } );
+  ASSERT_EQ( renderer->SampleCount(), 1u );
+
+  // Column 50's centre, x = 0.05, is inside the square, so the pixel is wholly red; every pixel is red or black.
+  EXPECT_EQ( PixelAt( RenderImage( { Instance( SQUARE, { 2.025f, 0 }, { 4, 4 }, RED ) } ), 100, 50, 50 ), RED );
+  EXPECT_EQ( CountPartialReds( RenderImage( { Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ) } ) ), 0u );
+}
+
+TEST_P( SDLGPURenderer2DTest, RemakesTargetsOnResizeAtEverySampleCount ) {
+  for ( const uint32_t samples : { 1u, 8u } ) {
+    Recreate( SDLGPURenderer2DSettings{ .sampleCount = samples } );
+    const WindowID window = OpenShown( { 160, 120 } );
+    EXPECT_TRUE( RenderUntilTargetsFit( window ) ) << samples;
+
+    windows->SetSize( window, { 240, 100 } );
+    EXPECT_TRUE( RenderUntilTargetsFit( window ) ) << samples;
+
+    // Several Render() calls into the window in one frame load and resolve the same samples.
+    renderer->BeginFrame();
+    EXPECT_NO_THROW( renderer->Render( window, View2D{ .zoom = 10 }, SOME_INSTANCES ) );
+    EXPECT_NO_THROW( renderer->Render( window, View2D{ .zoom = 20 }, SOME_INSTANCES ) );
+    renderer->EndFrame();
+
+    windows->CloseWindow( window );
+    EXPECT_FALSE( renderer->TargetSize( window ) );
+  }
 }
 
 TEST_P( SDLGPURenderer2DTest, GrowsItsBuffersForManyMeshesAndInstances ) {
