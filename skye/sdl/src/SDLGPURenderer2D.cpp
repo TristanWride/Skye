@@ -1,5 +1,6 @@
 #include "skye/sdl/SDLGPURenderer2D.hpp"
 
+#include "skye/OptionsConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/sdl/Mesh2DShaders.hpp"
 
@@ -157,8 +158,9 @@ void SDLGPURenderer2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) co
   SDL_ReleaseGPUTexture( device, texture );
 }
 
-SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
-  : windows_{ windows } {
+SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigManager & config )
+  : windows_{ windows }
+  , config_{ config.HandlerFor( GraphicsConfigName( BACKEND_ID ) ) } {
   // The draw commands are uploaded byte for byte as SDL's.
   static_assert( sizeof( DrawCommand ) == sizeof( SDL_GPUIndexedIndirectDrawCommand ) );
   static_assert( offsetof( DrawCommand, indexCount ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, num_indices ) );
@@ -245,6 +247,9 @@ SDLGPURenderer2D::SDLGPURenderer2D( window::SDLWindowManager & windows )
     .defaultValue = true,
   } );
 
+  // Outside a frame and with no window claimed, so each saved choice is simply put into use.
+  configMessages_ = LoadOptions( *this, config_ );
+
   windows_.AddObserver( *this );
 }
 
@@ -270,6 +275,18 @@ std::string_view SDLGPURenderer2D::BackendID() const noexcept {
 
 Options & SDLGPURenderer2D::GetOptions() {
   return *this;
+}
+
+std::expected<void, std::string> SDLGPURenderer2D::SaveConfig() {
+  return SaveOptions( *this, config_ );
+}
+
+std::expected<void, std::string> SDLGPURenderer2D::RestoreDefaults() {
+  return RestoreDefaultOptions( *this, config_ );
+}
+
+std::vector<std::string> SDLGPURenderer2D::TakeConfigMessages() {
+  return std::exchange( configMessages_, {} );
 }
 
 uint32_t SDLGPURenderer2D::SampleCount() const noexcept {

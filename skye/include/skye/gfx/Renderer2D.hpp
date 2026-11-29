@@ -6,8 +6,11 @@
 
 #include <array>
 #include <cstdint>
+#include <expected>
 #include <span>
+#include <string>
 #include <string_view>
+#include <vector>
 
 namespace skye::gfx {
 
@@ -46,6 +49,11 @@ struct View2D {
 // indices, and every index less than the vertex count.
 void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices );
 
+// Returns the name a backend's config file is registered under with the ConfigManager: "graphics." and its ID, such as
+// "graphics.sdl_gpu", kept in config/graphics/sdl_gpu.ini under the default root. Each backend has its own file, so
+// switching backends keeps each one's choices.
+[[nodiscard]] std::string GraphicsConfigName( std::string_view backendID );
+
 // Draws 2D meshes into windows: the interface every graphics backend (SDL_GPU, and later others) implements. Game code
 // does not call it; RenderSystem does. Meshes are created once and drawn by ID; each frame is:
 //
@@ -66,19 +74,35 @@ void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std:
 // Meshes can be created and destroyed at any time, including during a frame; a Render() already made keeps drawing
 // the meshes as they were.
 // Each backend describes the options it supports on this device (antialiasing, vsync and the like) through
-// GetOptions(), so a generic menu can offer them, and names itself with a stable BackendID(), under which its choices
-// are saved. Options may be changed at any time; a change made during a frame takes effect once the frame has ended.
+// GetOptions(), so a generic menu can offer them, and names itself with a stable BackendID(). Options may be changed at
+// any time; a change made during a frame takes effect once the frame has ended.
+// Saved options: each backend keeps its own config file, registered with the ConfigManager it is constructed with
+// under GraphicsConfigName( BackendID() ), and reads it itself while it is constructed, so the first frame uses the saved
+// choices and code outside the backend never handles graphics config. Reading never fails: what the backend skips (lines
+// that do not parse, unknown options, values it does not take on this device) keeps its default and is reported
+// through TakeConfigMessages(). Nothing is written until SaveConfig() or RestoreDefaults().
 // Not thread-safe.
 class Renderer2D {
 public:
   virtual ~Renderer2D() = default;
 
   // Returns the backend's stable name, such as "sdl_gpu": lower case, never translated, and the same in every version,
-  // since saved settings are kept under it.
+  // since its config file is named after it (see GraphicsConfigName()).
   [[nodiscard]] virtual std::string_view BackendID() const noexcept = 0;
 
   // Returns the options the backend supports on this device, with only the choices the device can do.
   [[nodiscard]] virtual Options & GetOptions() = 0;
+
+  // Saves the options to the backend's config file, replacing it. Returns why if the storage could not write.
+  [[nodiscard]] virtual std::expected<void, std::string> SaveConfig() = 0;
+
+  // Resets every option to its default and removes the backend's config file, so the defaults are used from then on,
+  // including after a restart. Returns why if the storage could not remove it; the options are reset regardless.
+  [[nodiscard]] virtual std::expected<void, std::string> RestoreDefaults() = 0;
+
+  // Returns the messages about what loading the saved options skipped since the last call, and forgets them, for the
+  // platform layer to log.
+  [[nodiscard]] virtual std::vector<std::string> TakeConfigMessages() = 0;
 
   // Stores a mesh under an ID, for Render() to draw: its vertices' positions in local space, and counter-clockwise
   // triangles as indices into them. The spans need only stay valid during the call. Fails if the ID is 0 or in use, or

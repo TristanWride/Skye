@@ -11,6 +11,10 @@ bool IsOpaque( const MeshInstance & instance ) noexcept {
   return !( instance.colour[3] < 1 );
 }
 
+std::string GraphicsConfigName( std::string_view backendID ) {
+  return "graphics." + std::string{ backendID };
+}
+
 void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( positions.empty() ) util::Fail( "A mesh needs at least one vertex." );
   if ( indices.empty() || indices.size() % 3 != 0 )

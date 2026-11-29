@@ -3,7 +3,6 @@
 #include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
-#include "skye/OptionsStore.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -22,28 +21,20 @@ enum class AppResult : uint8_t {
   Failure,  // Quit, reporting failure (a non-zero exit code).
 };
 
-// The settings a game's options menus show and change, one store per area, each saved to its own file in the user's
-// storage. Changes take effect at once but are kept only when the area is saved (OptionsStore::Save()); restoring the
-// defaults (OptionsStore::RestoreDefaults()) also deletes the area's file. Games never touch the files themselves.
-// Controls are the input system's own: a controls menu rebinds through input::InputSystem, then calls its
-// SaveConfig() or RestoreDefaults().
-struct AppSettings {
-  // The renderer's options (see gfx::Renderer2D::GetOptions()), saved in graphics.ini in a section per backend
-  // ("graphics.sdl_gpu"), so switching backends keeps each one's choices. Loaded before CreateApp() is called, so the
-  // first frame uses the saved choices.
-  OptionsStore & graphics;
-};
-
 // The engine services an application uses, owned by Skye's app runner. They are created before CreateApp() is called
 // and destroyed after the application is, so the references stay valid for the application's whole lifetime.
+//
+// Each system keeps its own saved config and reads it when the runner creates it, before CreateApp(), so the first
+// frame uses the saved choices. Options menus change values at once and keep them only when asked: a graphics menu
+// goes through render.Renderer() (GetOptions(), then SaveConfig() or RestoreDefaults()), a controls menu through
+// input (rebinding, then SaveConfig() or RestoreDefaults()). Games never touch those files themselves.
 struct AppContext {
   EntityRegistry &        registry;
   EventSystem &           events;
-  input::InputSystem &    input;
+  input::InputSystem &    input; // Also the saved controls.
   window::WindowManager & windows;
-  gfx::RenderSystem &     render;   // Games draw by giving entities its components.
-  ConfigManager &         config;   // Every system's config files; games may take handlers for their own.
-  AppSettings             settings; // For options menus.
+  gfx::RenderSystem &     render; // Games draw by giving entities its components; Renderer() has the graphics options.
+  ConfigManager &         config; // Every system's config files; games may take handlers for their own.
 };
 
 // The names a game's user data, such as its settings, is kept under: on desktops, the folder

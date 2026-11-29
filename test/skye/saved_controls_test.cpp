@@ -314,7 +314,7 @@ TEST_F( SavedControlsTest, RestoringTheDefaultsResetsBindingsAndDeletesTheFile )
   const InputID horn = input->NewAction( "vehicle.horn", "Vehicle.Horn" );
   EXPECT_TRUE( input->FollowsDefaults( horn ) );
 
-  // Graphics settings are other files.
+  // Other files stay, inside the config directory and outside it.
   EXPECT_EQ( storage.FileContents( "graphics.ini" ), "[graphics.sdl_gpu]\nvsync = false\n" );
   EXPECT_EQ( storage.FileContents( "config/graphics/sdl_gpu.ini" ), "vsync = false\n" );
 }

@@ -7,11 +7,9 @@ add_library(skye STATIC
   src/Ini.cpp
   src/MenuText.cpp
   src/Options.cpp
-  src/OptionsStore.cpp
-  src/SettingsFile.cpp
+  src/OptionsConfig.cpp
   src/SparseSet.cpp
   src/Util.cpp
-  src/gfx/GraphicsSettings.cpp
   src/gfx/RenderSystem.cpp
   src/gfx/Renderer2D.cpp
   src/input/ControlNames.cpp

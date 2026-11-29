@@ -1,11 +1,20 @@
 #include "skye/testing/MockRenderer2D.hpp"
 
+#include "skye/OptionsConfig.hpp"
 #include "skye/Util.hpp"
+
+#include <utility>
 
 namespace skye::testing {
 
 MockRenderer2D::MockRenderer2D( std::span<const OptionDescriptor> options )
   : options_{ options } {}
+
+MockRenderer2D::MockRenderer2D( ConfigManager & config, std::span<const OptionDescriptor> options )
+  : options_{ options }
+  , config_{ config.HandlerFor( gfx::GraphicsConfigName( BACKEND_ID ) ) } {
+  configMessages_ = LoadOptions( options_, *config_ );
+}
 
 std::string_view MockRenderer2D::BackendID() const noexcept {
   return BACKEND_ID;
@@ -13,6 +22,24 @@ std::string_view MockRenderer2D::BackendID() const noexcept {
 
 FakeOptions & MockRenderer2D::GetOptions() {
   return options_;
+}
+
+std::expected<void, std::string> MockRenderer2D::SaveConfig() {
+  if ( !config_ ) return {};
+
+  return SaveOptions( options_, *config_ );
+}
+
+std::expected<void, std::string> MockRenderer2D::RestoreDefaults() {
+  if ( !config_ ) {
+    ResetOptions( options_ );
+    return {};
+  }
+  return RestoreDefaultOptions( options_, *config_ );
+}
+
+std::vector<std::string> MockRenderer2D::TakeConfigMessages() {
+  return std::exchange( configMessages_, {} );
 }
 
 void MockRenderer2D::CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {

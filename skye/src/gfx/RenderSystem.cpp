@@ -21,6 +21,10 @@ RenderSystem::~RenderSystem() {
     if ( mesh != 0 ) renderer_.DestroyMesh( mesh );
 }
 
+Renderer2D & RenderSystem::Renderer() noexcept {
+  return renderer_;
+}
+
 MeshID RenderSystem::CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   ValidateMeshGeometry( positions, indices );
 

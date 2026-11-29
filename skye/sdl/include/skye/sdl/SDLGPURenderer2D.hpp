@@ -1,5 +1,6 @@
 #pragma once
 
+#include "skye/Config.hpp"
 #include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
@@ -9,9 +10,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -76,6 +79,12 @@ namespace skye::gfx {
 // - VSYNC, key "vsync": whether to present with vsync (true by default). Off, each window presents with mailbox (no
 //   tearing, unthrottled) where its swapchain supports it, else immediate, else still vsync: SDL can only tell what a
 //   window supports once it is claimed, so the option is always offered and WaitsForVsync() says what a window got.
+// The options are saved in the backend's own config file, "graphics.sdl_gpu" (config/graphics/sdl_gpu.ini under the
+// default root), one "key = value" line per option that differs from its default, such as "antialiasing = off". The
+// constructor reads it once the options are described, so the first frame uses the saved choices; values this device
+// cannot do (such as "msaa8" on a GPU without it) keep their defaults and are reported through TakeConfigMessages().
+// SaveConfig() writes only the options that differ from their defaults, so the others follow this device's defaults
+// next time.
 // A change made outside a frame takes effect at once; one made during a frame (between BeginFrame() and EndFrame())
 // takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
 // every pipeline and window target, which are remade at the new count as they are next drawn.
@@ -206,7 +215,7 @@ public:
   // The most instances one Render() or RenderToImage() can draw: past it, D24_UNORM would not keep their depths apart.
   static constexpr size_t MAX_INSTANCES_PER_RENDER = ( size_t{ 1 } << 23 ) - 1;
 
-  // The backend's ID, under which its options are saved.
+  // The backend's ID, which names its config file (see GraphicsConfigName()).
   static constexpr std::string_view BACKEND_ID = "sdl_gpu";
 
   // The options' IDs.
@@ -215,6 +224,8 @@ public:
 
 private:
   window::SDLWindowManager & windows_;
+  ConfigHandler              config_;         // Cold.
+  std::vector<std::string>   configMessages_; // Cold: what loading skipped, until taken.
   // Declared before every resource, so it is destroyed after them.
   Device                               device_;
   Shader                               vertexShader_;
@@ -245,11 +256,14 @@ private:
   CommandBuffer                        commandBuffer_; // The current frame's; null between frames.
 
 public:
-  // Creates the GPU device, with whichever SDL_GPU driver SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER
-  // chooses one), picks the depth format, describes the options the GPU supports, set to their defaults, and starts
-  // observing the window manager. The manager's video subsystem must be up, as it is while the manager lives. Fails with
-  // SDL's error if no device can be created, or if the GPU has neither D32_FLOAT nor D24_UNORM depth.
-  explicit SDLGPURenderer2D( window::SDLWindowManager & windows );
+  // Registers the backend's config file with the config manager, creates the GPU device, with whichever SDL_GPU driver
+  // SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER chooses one), picks the depth format, describes the
+  // options the GPU supports, sets them to their defaults and then to the saved choices (never failing on the file's
+  // contents), and starts observing the window manager. The manager's video subsystem must be up, as it is while the
+  // manager lives. Fails with SDL's error if no device can be created, if the GPU has neither D32_FLOAT nor D24_UNORM
+  // depth, or if another renderer of this backend uses the config manager. The window manager and config manager must
+  // outlive the renderer.
+  explicit SDLGPURenderer2D( window::SDLWindowManager & windows, ConfigManager & config );
 
   SDLGPURenderer2D( const SDLGPURenderer2D & )             = delete;
   SDLGPURenderer2D & operator=( const SDLGPURenderer2D & ) = delete;
@@ -262,6 +276,17 @@ public:
 
   // Returns the options the GPU supports, described in the class comment; their IDs are ANTIALIASING and VSYNC.
   [[nodiscard]] Options & GetOptions() override;
+
+  // Writes the options that differ from their defaults to the config file, in ID order, replacing it. Returns why if
+  // the storage could not write.
+  [[nodiscard]] std::expected<void, std::string> SaveConfig() override;
+
+  // Resets every option to its default, putting it into use as Set() does, and removes the config file. Returns why if
+  // the storage could not remove it; the options are reset regardless.
+  [[nodiscard]] std::expected<void, std::string> RestoreDefaults() override;
+
+  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
+  [[nodiscard]] std::vector<std::string> TakeConfigMessages() override;
 
   // Returns the name of the SDL_GPU driver in use, such as "vulkan" or "direct3d12".
   [[nodiscard]] const char * DriverName() const;

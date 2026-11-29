@@ -2,9 +2,7 @@
 #include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
-#include "skye/OptionsStore.hpp"
 #include "skye/Util.hpp"
-#include "skye/gfx/GraphicsSettings.hpp"
 #include "skye/gfx/RenderSystem.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
@@ -40,15 +38,14 @@ private:
   window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
   input::SDLInputService   service_{ windows_ };
   input::InputSystem       input_{ registry_, service_, config_ };
-  gfx::SDLGPURenderer2D    renderer_{ windows_ };
+  gfx::SDLGPURenderer2D    renderer_{ windows_, config_ }; // Reads its saved options itself.
   gfx::RenderSystem        render_{ registry_, renderer_, windows_ };
-  OptionsStore             graphicsSettings_{ gfx::MakeGraphicsSettings( storage_, renderer_ ) };
-  AppContext               context_{ registry_, events_, input_, windows_, render_, config_, AppSettings{ graphicsSettings_ } };
+  AppContext               context_{ registry_, events_, input_, windows_, render_, config_ };
   std::unique_ptr<App>     app_;
 
 public:
-  // Creates the engine services, loads the saved settings (logging anything it skips), then creates the game's app.
-  // Fails if CreateApp() returns null; lets its exceptions through.
+  // Creates the engine services, each reading its own saved config, then creates the game's app and logs what the
+  // services skipped of their config. Fails if CreateApp() returns null; lets its exceptions through.
   explicit SDLAppRunner( std::span<char * const> args );
 
   SDLAppRunner( const SDLAppRunner & )             = delete;
@@ -62,16 +59,13 @@ public:
   [[nodiscard]] AppResult Iterate();
 
 private:
-  // Logs what the input system skipped of the saved controls since the last call. It reads them when created and
-  // applies them as the app creates its inputs, which may happen at any time.
+  // Logs what the renderer and the input system skipped of their saved config since the last call. The renderer reports
+  // only what it skipped when created; the input system reads the saved controls when created and applies them as the
+  // app creates its inputs, which may happen at any time.
   void LogConfigMessages();
 };
 
 SDLAppRunner::SDLAppRunner( std::span<char * const> args ) {
-  // Before the app, so its first frame uses the saved choices. A bad file only costs its bad parts, never the start.
-  for ( const std::string & message : graphicsSettings_.Load() )
-    SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
-
   app_ = CreateApp( context_, args );
   LogConfigMessages();
   if ( app_ == nullptr ) util::Fail( "CreateApp() returned no app" );
@@ -94,6 +88,8 @@ AppResult SDLAppRunner::Iterate() {
 }
 
 void SDLAppRunner::LogConfigMessages() {
+  for ( const std::string & message : renderer_.TakeConfigMessages() )
+    SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
   for ( const std::string & message : input_.TakeConfigMessages() )
     SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
 }

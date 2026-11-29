@@ -1,5 +1,6 @@
 #pragma once
 
+#include "skye/Config.hpp"
 #include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
@@ -9,8 +10,11 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <expected>
 #include <map>
+#include <optional>
 #include <span>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +25,9 @@ namespace skye::testing {
 // a real backend does, on Render() or EndFrame() outside a frame, on BeginFrame() inside one, on invalid mesh geometry
 // or IDs, and on instances of meshes it does not have. Its backend ID is BACKEND_ID, and its options are whichever a
 // test describes (none by default), held by a FakeOptions.
+// Given a config manager, it keeps its options in its own config file ("graphics.mock") as real backends do: loaded at
+// construction, saved by SaveConfig() and removed by RestoreDefaults(). Without one it has no file: SaveConfig() writes
+// nothing and RestoreDefaults() only resets the options.
 class MockRenderer2D final : public gfx::Renderer2D {
 public:
   static constexpr std::string_view BACKEND_ID = "mock";
@@ -47,11 +54,17 @@ private:
   std::vector<std::vector<RenderCall>> frames_; // Ended frames, then the current one while inFrame_.
   bool                                 inFrame_{ false };
   FakeOptions                          options_;
+  std::optional<ConfigHandler>         config_; // None without a config manager.
+  std::vector<std::string>             configMessages_;
 
 public:
-  // Starts with no meshes and no frames recorded, and with the options described, by ID. Fails if a descriptor is
-  // invalid or a key repeats.
+  // Starts with no meshes and no frames recorded, and with the options described, by ID, and no config file. Fails if
+  // a descriptor is invalid or a key repeats.
   explicit MockRenderer2D( std::span<const OptionDescriptor> options = {} );
+
+  // Starts as the other constructor does, then registers its config file with the config manager and loads the options
+  // from it. Fails as the other does, or if another mock renderer uses the config manager, which must outlive it.
+  explicit MockRenderer2D( ConfigManager & config, std::span<const OptionDescriptor> options = {} );
 
   MockRenderer2D( const MockRenderer2D & )             = delete;
   MockRenderer2D & operator=( const MockRenderer2D & ) = delete;
@@ -61,6 +74,17 @@ public:
 
   // Returns the options described at construction.
   [[nodiscard]] FakeOptions & GetOptions() override;
+
+  // Writes the options that differ from their defaults to the config file, if it has one. Returns why if the storage
+  // could not write.
+  [[nodiscard]] std::expected<void, std::string> SaveConfig() override;
+
+  // Resets every option to its default and removes the config file, if it has one. Returns why if the storage could not
+  // remove it; the options are reset regardless.
+  [[nodiscard]] std::expected<void, std::string> RestoreDefaults() override;
+
+  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
+  [[nodiscard]] std::vector<std::string> TakeConfigMessages() override;
 
   // Records the mesh. Fails if the ID is 0 or in use, or the geometry is invalid.
   void CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;

@@ -9,7 +9,7 @@
 
 namespace skye {
 
-// An INI-style text document: sections of key = value entries, in file order. Skye's settings files use it; it has
+// An INI-style text document: sections of key = value entries, in file order. Skye's config files use it; it has
 // no knowledge of what the values mean.
 //
 // The format, as ParseIni() reads it and WriteIni() writes it:

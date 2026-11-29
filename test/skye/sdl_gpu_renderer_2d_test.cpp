@@ -1,3 +1,4 @@
+#include "skye/Config.hpp"
 #include "skye/MenuText.hpp"
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
@@ -6,6 +7,7 @@
 #include "skye/gfx/Renderer2D.hpp"
 #include "skye/sdl/SDLGPURenderer2D.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
+#include "skye/testing/MockStorage.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <SDL3/SDL.h>
@@ -25,6 +27,7 @@
 namespace {
 
 using skye::ChoiceDomain;
+using skye::ConfigManager;
 using skye::OptionChoice;
 using skye::WindowID;
 using skye::gfx::MeshID;
@@ -32,6 +35,7 @@ using skye::gfx::MeshIDAllocator;
 using skye::gfx::MeshInstance;
 using skye::gfx::SDLGPURenderer2D;
 using skye::gfx::View2D;
+using skye::testing::MockStorage;
 using skye::util::Failure;
 using skye::window::SDLWindowManager;
 using skye::window::WindowDesc;
@@ -69,9 +73,12 @@ constexpr auto IMAGE_VIEW = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColo
 
 // Runs each test on one SDL_GPU driver (the parameter), with SDL's platform video driver, since Direct3D 12 needs real
 // windows. Windows open hidden unless a test shows one. Skips if the driver cannot create a device here, for example
-// on a machine without a GPU or without that API. Every test starts with the SQUARE and TRIANGLE meshes.
+// on a machine without a GPU or without that API. Every test starts with the SQUARE and TRIANGLE meshes, and with a
+// config manager over empty storage.
 class SDLGPURenderer2DTest : public ::testing::TestWithParam<std::string> {
 protected:
+  MockStorage                     storage;
+  ConfigManager                   config{ storage };
   std::optional<SDLWindowManager> windows;
   std::optional<SDLGPURenderer2D> renderer;
 
@@ -80,7 +87,7 @@ protected:
     ASSERT_TRUE( SDL_SetHint( SDL_HINT_GPU_DRIVER, GetParam().c_str() ) );
     windows.emplace();
     try {
-      renderer.emplace( *windows );
+      renderer.emplace( *windows, config );
     } catch ( const Failure & ) {
       GTEST_SKIP() << "No " << GetParam() << " GPU device can be created here.";
     }
@@ -108,6 +115,13 @@ protected:
     if ( key == "msaa4" ) return 4;
     if ( key == "msaa8" ) return 8;
     return 1;
+  }
+
+  // Replaces the renderer with a new one, which reads its config file as it is now, and creates its meshes.
+  void RecreateRenderer() {
+    renderer.reset();
+    renderer.emplace( *windows, config );
+    CreateMeshes();
   }
 
   // Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each renderer.
@@ -330,7 +344,7 @@ TEST_P( SDLGPURenderer2DTest, ReleasesEveryWindowWhenDestroyed ) {
 
   // The windows outlive the renderer and close normally; a new renderer can claim them again.
   windows->CloseWindow( a );
-  renderer.emplace( *windows );
+  renderer.emplace( *windows, config );
   CreateMeshes();
   EXPECT_NO_THROW( RenderFrame( b, SOME_INSTANCES ) );
 }
@@ -923,4 +937,134 @@ TEST_P( SDLGPURenderer2DTest, FailsForInvalidOptionValues ) {
   EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), before );
   EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_EQ( renderer->SampleCount(), samples );
+}
+
+namespace {
+
+// Where the backend keeps its options in the storage.
+constexpr std::string_view CONFIG_PATH = "config/graphics/sdl_gpu.ini";
+
+// Returns the samples per pixel of the antialiasing option's default.
+uint32_t DefaultSamples( skye::Options & options ) {
+  const auto &        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPURenderer2D::ANTIALIASING].defaultValue );
+  const std::string & key     = AntialiasingChoices( options )[initial.index].key;
+  return key == "off" ? 1u : static_cast<uint32_t>( std::stoul( key.substr( 4 ) ) ); // "msaa4" and the like.
+}
+
+}
+
+TEST_P( SDLGPURenderer2DTest, KeepsItsConfigInItsOwnFile ) {
+  EXPECT_EQ( skye::gfx::GraphicsConfigName( renderer->BackendID() ), "graphics.sdl_gpu" );
+  EXPECT_EQ( config.PathFor( "graphics.sdl_gpu" ), CONFIG_PATH );
+  EXPECT_TRUE( config.IsTaken( "graphics.sdl_gpu" ) );
+  EXPECT_TRUE( renderer->TakeConfigMessages().empty() );
+
+  // One renderer of a backend per config manager.
+  EXPECT_THROW( ( SDLGPURenderer2D{ *windows, config } ), Failure );
+}
+
+TEST_P( SDLGPURenderer2DTest, UsesTheSavedOptionsFromConstruction ) {
+  storage.PutFile( CONFIG_PATH, "antialiasing = off\nvsync = false\n" );
+  RecreateRenderer();
+
+  skye::Options & options = renderer->GetOptions();
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), skye::OptionValue{ *AntialiasingChoice( options, "off" ) } );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ false } );
+  EXPECT_TRUE( renderer->TakeConfigMessages().empty() );
+
+  // In use from the first frame.
+  EXPECT_EQ( renderer->SampleCount(), 1u );
+  EXPECT_EQ( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 0u );
+  const WindowID window = OpenShown();
+  EXPECT_TRUE( RenderUntilTargetsFit( window ) );
+  EXPECT_TRUE( renderer->WaitsForVsync( window ).has_value() );
+}
+
+TEST_P( SDLGPURenderer2DTest, UsesASavedSampleCountFromConstruction ) {
+  if ( !DeviceSupportsSamples( 2 ) ) GTEST_SKIP() << "No MSAA 2x here.";
+  storage.PutFile( CONFIG_PATH, "antialiasing = msaa2\n" );
+  RecreateRenderer();
+
+  EXPECT_EQ( renderer->SampleCount(), 2u );
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_GT( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 0u );
+}
+
+TEST_P( SDLGPURenderer2DTest, KeepsTheDefaultsForInvalidOrUnsupportedSavedValues ) {
+  // MSAA 16x is never offered; MSAA 8x stands in for it where the GPU lacks that too.
+  const std::string unsupported = DeviceSupportsSamples( 8 ) ? "msaa16" : "msaa8";
+  storage.PutFile( CONFIG_PATH, "antialiasing = " + unsupported + "\nvsync = maybe\nshadows = high\n" );
+  RecreateRenderer();
+
+  skye::Options & options = renderer->GetOptions();
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::ANTIALIASING ), options.Descriptors()[SDLGPURenderer2D::ANTIALIASING].defaultValue );
+  EXPECT_EQ( options.Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( renderer->SampleCount(), DefaultSamples( options ) );
+
+  const std::vector<std::string> messages = renderer->TakeConfigMessages();
+  ASSERT_EQ( messages.size(), 3u );
+  EXPECT_TRUE( messages[0].contains( unsupported ) ) << messages[0];
+  EXPECT_TRUE( messages[1].contains( "maybe" ) ) << messages[1];
+  EXPECT_TRUE( messages[2].contains( "shadows" ) ) << messages[2];
+  EXPECT_TRUE( renderer->TakeConfigMessages().empty() ); // Taken once.
+}
+
+TEST_P( SDLGPURenderer2DTest, ReportsAMalformedSavedLine ) {
+  storage.PutFile( CONFIG_PATH, "this is not an entry\nvsync = false\n" );
+  RecreateRenderer();
+
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ false } );
+  const std::vector<std::string> messages = renderer->TakeConfigMessages();
+  ASSERT_EQ( messages.size(), 1u );
+  EXPECT_TRUE( messages[0].contains( CONFIG_PATH ) ) << messages[0];
+}
+
+TEST_P( SDLGPURenderer2DTest, SavesTheOptionsThatDifferFromTheDefaults ) {
+  skye::Options & options = renderer->GetOptions();
+  options.Set( SDLGPURenderer2D::VSYNC, false );
+  ASSERT_TRUE( renderer->SaveConfig() );
+  EXPECT_EQ( storage.FileContents( CONFIG_PATH ), "vsync = false\n" );
+
+  const OptionChoice off = *AntialiasingChoice( options, "off" );
+  if ( DefaultSamples( options ) == 1 ) GTEST_SKIP() << "No MSAA here, so off is the default.";
+  options.Set( SDLGPURenderer2D::ANTIALIASING, off );
+  ASSERT_TRUE( renderer->SaveConfig() );
+  EXPECT_EQ( storage.FileContents( CONFIG_PATH ), "antialiasing = off\nvsync = false\n" );
+
+  // A new renderer reads back what was saved.
+  RecreateRenderer();
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::ANTIALIASING ), skye::OptionValue{ off } );
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ false } );
+  EXPECT_EQ( renderer->SampleCount(), 1u );
+}
+
+TEST_P( SDLGPURenderer2DTest, RestoresTheDefaultsAndRemovesOnlyItsFile ) {
+  storage.PutFile( "config/controls.ini", "jump = space\n" );
+  storage.PutFile( CONFIG_PATH, "antialiasing = off\nvsync = false\n" );
+  RecreateRenderer();
+
+  ASSERT_TRUE( renderer->RestoreDefaults() );
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( renderer->SampleCount(), DefaultSamples( renderer->GetOptions() ) );
+  EXPECT_FALSE( storage.HasFile( CONFIG_PATH ) );
+  EXPECT_EQ( storage.FileContents( "config/controls.ini" ), "jump = space\n" );
+  EXPECT_EQ( WorldPixel( RenderImage( ROTATED_SQUARE ), 0, 0 ), RED );
+
+  // So the defaults come back after a restart too.
+  RecreateRenderer();
+  EXPECT_EQ( renderer->GetOptions().Get( SDLGPURenderer2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( renderer->SampleCount(), DefaultSamples( renderer->GetOptions() ) );
+  EXPECT_TRUE( renderer->TakeConfigMessages().empty() );
+}
+
+TEST_P( SDLGPURenderer2DTest, WritesNothingUntilAskedTo ) {
+  skye::Options & options = renderer->GetOptions();
+  options.Set( SDLGPURenderer2D::VSYNC, false );
+  options.Set( SDLGPURenderer2D::ANTIALIASING, *AntialiasingChoice( options, "off" ) );
+  RenderFrame( OpenHidden(), SOME_INSTANCES );
+  renderer.reset();
+
+  EXPECT_EQ( storage.WriteCount(), 0u );
+  EXPECT_EQ( storage.FileCount(), 0u );
+  EXPECT_EQ( storage.DirectoryCount(), 0u );
 }

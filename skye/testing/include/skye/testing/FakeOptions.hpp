@@ -9,7 +9,7 @@
 namespace skye::testing {
 
 // Options that only hold their values, described by whatever descriptors a test gives, for tests of code that uses
-// options (such as OptionsStore and options menus). Counts Set() calls, so tests can see what was applied.
+// options (such as LoadOptions() and options menus). Counts Set() calls, so tests can see what was applied.
 class FakeOptions final : public Options {
 private:
   OptionSet set_;

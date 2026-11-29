@@ -82,6 +82,10 @@ public:
   // Destroys every mesh still alive in the renderer.
   ~RenderSystem();
 
+  // Returns the renderer, for options menus: its options (Renderer2D::GetOptions()) and saved config (SaveConfig(),
+  // RestoreDefaults()). Meshes and frames are this system's: code using the renderer must not create meshes or draw.
+  [[nodiscard]] Renderer2D & Renderer() noexcept;
+
   // Creates a mesh from its vertices' positions (in the mesh's local space, y-up) and triangles (each three indices into
   // the vertices), and hands it to the renderer. Triangles must wind counter-clockwise: back faces (clockwise ones)
   // are culled. An instance mirrored by its Transform2D's scale (one negative component) still shows its front faces.

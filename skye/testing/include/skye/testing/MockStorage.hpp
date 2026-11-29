@@ -14,7 +14,7 @@
 
 namespace skye::testing {
 
-// Storage held in memory, for tests of code that saves files (such as OptionsStore). Files can be put in place and
+// Storage held in memory, for tests of code that saves files (such as ConfigManager). Files can be put in place and
 // inspected directly, and writes or removals made to fail, to test how callers cope. Like SDL's storage, it writes a
 // file only in a directory that exists, so tests catch callers that forget to create one.
 class MockStorage final : public Storage {
