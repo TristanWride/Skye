@@ -43,9 +43,7 @@ MeshID RenderSystem::CreateMesh( std::span<const std::array<float, 2>> positions
 }
 
 void RenderSystem::DestroyMesh( MeshID mesh ) {
-  if ( !meshIDs_.IsAlive( mesh ) )
-    util::Fail( "Mesh {} is not alive: it was never created, was destroyed, or the ID is stale.", mesh );
-
+  CheckID( mesh );
   renderer_.DestroyMesh( mesh );
   meshIDs_.DestroyID( mesh );
   liveMeshes_[MeshIDAllocator::IndexOf( mesh )] = 0;
@@ -71,8 +69,8 @@ void RenderSystem::GatherInstances() {
   sorted_.clear();
   for ( const auto & [entity, transformID, meshComponentID] : registry_.View<Transform2D, Mesh2D>() ) {
     const Mesh2D & component = meshComponents_.Get( meshComponentID );
-    // A destroyed mesh's entities are skipped rather than failing, so a game may destroy a mesh before its users.
-    if ( !meshIDs_.IsAlive( component.mesh ) ) continue;
+    // An entity naming a destroyed or stale mesh is a bug.
+    CheckID( component.mesh );
 
     const Transform2D & transform = transforms_.Get( transformID );
     sorted_.push_back( SortedInstance{

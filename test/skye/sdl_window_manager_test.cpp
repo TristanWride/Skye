@@ -1,4 +1,5 @@
 #include "skye/IDAllocator.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
@@ -128,6 +129,9 @@ TEST_F( SDLWindowManagerTest, MapsIDsToSDLWindows ) {
 }
 
 TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   EXPECT_FALSE( windows->IsOpen( 0 ) );
   EXPECT_THROW( std::ignore = windows->NativeWindow( 0 ), Failure );
   EXPECT_THROW( std::ignore = windows->Title( 12345 ), Failure );
@@ -314,4 +318,21 @@ TEST_F( SDLWindowManagerTest, FailsToAddAnObserverTwiceOrRemoveAnUnknownOne ) {
   windows->AddObserver( observer );
   EXPECT_THROW( windows->AddObserver( observer ), Failure );
   windows->RemoveObserver( observer );
+}
+
+TEST_F( SDLWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  const WindowID stale = windows->OpenWindow( WindowDesc{} );
+  EXPECT_NO_THROW( windows->CheckID( stale ) );
+  EXPECT_THROW( windows->CheckID( 0 ), Failure );
+
+  windows->CloseWindow( stale );
+  EXPECT_THROW( windows->CheckID( stale ), Failure );
+
+  const WindowID reused = windows->OpenWindow( WindowDesc{} );
+  ASSERT_EQ( WindowIDs::IndexOf( reused ), WindowIDs::IndexOf( stale ) );
+  EXPECT_NO_THROW( windows->CheckID( reused ) );
+  EXPECT_THROW( windows->CheckID( stale ), Failure );
 }

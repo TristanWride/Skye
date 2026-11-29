@@ -67,6 +67,12 @@ public:
   // Returns whether the ID names an open window.
   [[nodiscard]] bool IsOpen( WindowID window ) const override;
 
+  // Fails if the ID is not an open window's (it is stale, or was never opened). Does nothing in builds without
+  // generations (see ID_GENERATIONS).
+  constexpr void CheckID( WindowID window ) const {
+    ids_.CheckID( window );
+  }
+
   // Returns the IDs of all open windows, in slot order.
   [[nodiscard]] std::vector<WindowID> Windows() const override;
 
@@ -155,9 +161,7 @@ private:
   // Returns the open window's state, as a const reference on a const manager. Fails if the ID is unknown or stale.
   template <class Self>
   [[nodiscard]] auto & Get( this Self & self, WindowID window ) {
-    if ( !self.ids_.IsAlive( window ) )
-      util::Fail( "Window ID {} does not name an open window.", window );
-
+    self.CheckID( window );
     return self.windows_[self.ids_.IndexOf( window )];
   }
 

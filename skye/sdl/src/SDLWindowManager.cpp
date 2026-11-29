@@ -87,7 +87,7 @@ WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
 }
 
 void SDLWindowManager::CloseWindow( WindowID window ) {
-  std::ignore = Get( window );
+  CheckID( window );
   Slot & slot = slots_[ids_.IndexOf( window )];
   NotifyClosing( slot );
   ids_.DestroyID( window );
@@ -241,9 +241,7 @@ void SDLWindowManager::Raise( WindowID window ) {
 }
 
 SDL_Window * SDLWindowManager::Get( WindowID window ) const {
-  if ( !ids_.IsAlive( window ) )
-    util::Fail( "Window ID {} does not name an open window.", window );
-
+  CheckID( window );
   return slots_[ids_.IndexOf( window )].window.get();
 }
 

@@ -1,5 +1,6 @@
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/Components2D.hpp"
@@ -167,14 +168,27 @@ TEST_F( RenderSystemTest, RejectsDeadAndStaleMeshIDs ) {
   render.DestroyMesh( square );
   EXPECT_THROW( render.DestroyMesh( square ), Failure );
 
-  // The new mesh reuses the slot at a new generation, so the old ID stays dead.
+  // The new mesh reuses the slot (see CheckIDFailsForDeadAndStaleMeshes for what that means for the old ID).
   const MeshID reused = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   EXPECT_EQ( MeshIDAllocator::IndexOf( reused ), MeshIDAllocator::IndexOf( square ) );
-  EXPECT_NE( reused, square );
-  EXPECT_FALSE( render.IsMeshAlive( square ) );
-  EXPECT_TRUE( render.IsMeshAlive( reused ) );
-  EXPECT_THROW( render.DestroyMesh( square ), Failure );
   EXPECT_TRUE( renderer.HasMesh( reused ) );
+}
+
+TEST_F( RenderSystemTest, CheckIDFailsForDeadAndStaleMeshes ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  EXPECT_NO_THROW( render.CheckID( square ) );
+  EXPECT_THROW( render.CheckID( 0 ), Failure );
+  EXPECT_THROW( render.CheckID( square + 1 ), Failure ); // Never created.
+
+  render.DestroyMesh( square );
+  EXPECT_THROW( render.CheckID( square ), Failure );
+
+  const MeshID reused = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
+  ASSERT_EQ( MeshIDAllocator::IndexOf( reused ), MeshIDAllocator::IndexOf( square ) );
+  EXPECT_NO_THROW( render.CheckID( reused ) );
+  EXPECT_THROW( render.CheckID( square ), Failure );
 }
 
 TEST_F( RenderSystemTest, GathersInstancesWithTheirData ) {
@@ -283,22 +297,36 @@ TEST_F( RenderSystemTest, RanksSparseLayersWithEntityIndexTieBreaks ) {
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 3 ), Colour( 5 ), Colour( 6 ), Colour( 2 ), Colour( 1 ), Colour( 4 ) } ) );
 }
 
-TEST_F( RenderSystemTest, SkipsEntitiesOfDestroyedMeshes ) {
-  const MeshID triangle = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
+TEST_F( RenderSystemTest, RenderFailsForEntitiesOfDestroyedMeshes ) {
   AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ) } );
-  AddMesh( Transform2D{}, Mesh2D{ .mesh = triangle, .colour = Colour( 2 ) } );
+  render.Render();
+  EXPECT_EQ( LastColours(), ( std::vector{ Colour( 1 ) } ) );
+
+  // A destroyed mesh still named by an entity is a bug, not something to skip.
+  render.DestroyMesh( square );
+  EXPECT_THROW( render.Render(), Failure );
+}
+
+TEST_F( RenderSystemTest, RenderFailsForEntitiesWithoutAMesh ) {
+  AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{}, Mesh2D{ .colour = Colour( 3 ) } ); // Mesh 0, never alive.
 
-  render.DestroyMesh( square );
-  render.Render();
-  EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ) } ) );
+  EXPECT_THROW( render.Render(), Failure );
+}
 
-  // A new mesh in the destroyed one's slot has a new ID, so the entity that used the old one stays skipped.
+TEST_F( RenderSystemTest, RenderFailsForEntitiesOfStaleMeshes ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  AddCamera( Camera2D{ .window = window } );
+  AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ) } );
+
+  // A new mesh in the destroyed one's slot has a new ID, so the entity that used the old one still fails.
+  render.DestroyMesh( square );
   const MeshID reused = render.CreateMesh( SQUARE_POSITIONS, SQUARE_INDICES );
   ASSERT_EQ( MeshIDAllocator::IndexOf( reused ), MeshIDAllocator::IndexOf( square ) );
-  render.Render();
-  EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ) } ) );
+  EXPECT_THROW( render.Render(), Failure );
 }
 
 TEST_F( RenderSystemTest, RendersEachCameraIntoItsWindow ) {

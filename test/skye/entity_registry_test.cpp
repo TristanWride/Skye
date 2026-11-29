@@ -1,4 +1,5 @@
 #include "skye/Entity.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 
 #include <gtest/gtest.h>
@@ -19,9 +20,13 @@ TEST( EntityRegistryTest, DestroyedIDIsReusedFirst ) {
 
   registry.DestroyEntity( second );
   const skye::EntityID recycled = registry.CreateEntity();
-  EXPECT_NE( recycled, second );
   EXPECT_EQ( skye::EntityRegistry::IndexOf( recycled ), skye::EntityRegistry::IndexOf( second ) );
-  EXPECT_EQ( skye::EntityRegistry::GenerationOf( recycled ), skye::EntityRegistry::GenerationOf( second ) + 1 );
+  if constexpr ( skye::ID_GENERATIONS ) {
+    EXPECT_NE( recycled, second );
+    EXPECT_EQ( skye::EntityRegistry::GenerationOf( recycled ), skye::EntityRegistry::GenerationOf( second ) + 1 );
+  } else {
+    EXPECT_EQ( recycled, second );
+  }
   EXPECT_EQ( registry.CreateEntity(), 3 );
 }
 
@@ -59,6 +64,9 @@ TEST( EntityRegistryTest, IsAliveTracksLifetime ) {
 }
 
 TEST( EntityRegistryTest, StaleIDIsNotAliveAfterIndexReuse ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   auto                 registry = skye::EntityRegistry{};
   const skye::EntityID stale    = registry.CreateEntity();
   registry.DestroyEntity( stale );
@@ -70,6 +78,9 @@ TEST( EntityRegistryTest, StaleIDIsNotAliveAfterIndexReuse ) {
 }
 
 TEST( EntityRegistryTest, DestroyingStaleIDFails ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   auto                 registry = skye::EntityRegistry{};
   const skye::EntityID stale    = registry.CreateEntity();
   registry.DestroyEntity( stale );
@@ -77,4 +88,22 @@ TEST( EntityRegistryTest, DestroyingStaleIDFails ) {
 
   EXPECT_THROW( registry.DestroyEntity( stale ), skye::util::Failure );
   EXPECT_TRUE( registry.IsAlive( fresh ) );
+}
+
+TEST( EntityRegistryTest, CheckIDFailsForDeadAndStaleEntities ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  auto                 registry = skye::EntityRegistry{};
+  const skye::EntityID stale    = registry.CreateEntity();
+  EXPECT_NO_THROW( registry.CheckID( stale ) );
+  EXPECT_THROW( registry.CheckID( 5 ), skye::util::Failure ); // Never created.
+
+  registry.DestroyEntity( stale );
+  EXPECT_THROW( registry.CheckID( stale ), skye::util::Failure );
+
+  const skye::EntityID fresh = registry.CreateEntity();
+  ASSERT_EQ( skye::EntityRegistry::IndexOf( fresh ), skye::EntityRegistry::IndexOf( stale ) );
+  EXPECT_NO_THROW( registry.CheckID( fresh ) );
+  EXPECT_THROW( registry.CheckID( stale ), skye::util::Failure );
 }

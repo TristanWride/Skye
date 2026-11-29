@@ -167,14 +167,20 @@ public:
     return componentID;
   }
 
-  // Destroys the entity's T component. Fails if the entity has no T.
+  // Destroys the entity's T component. Fails if the entity ID is stale or the entity has no T.
   void Destroy( EntityID entity ) {
+    registry_.CheckID( entity );
     const std::optional<ComponentID> componentID = registry_.FindComponent<T>( entity );
     if ( !componentID )
       util::Fail( "Entity {:d} has no component to destroy.", entity );
 
     registry_.RemoveComponent<T>( entity );
     Release( *componentID );
+  }
+
+  // Fails if the ComponentID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS).
+  constexpr void CheckID( ComponentID componentID ) const {
+    componentIDs_.CheckID( componentID );
   }
 
   // Returns whether the ComponentID refers to a live component of this storage (false for stale IDs).
@@ -192,9 +198,11 @@ public:
     return *self.slots_[ComponentIDAllocator::IndexOf( componentID )].value;
   }
 
-  // Returns the entity's T component, as a const reference on a const storage. Fails if the entity has no T.
+  // Returns the entity's T component, as a const reference on a const storage. Fails if the entity ID is stale or the
+  // entity has no T.
   template <class Self>
   [[nodiscard]] auto & GetForEntity( this Self & self, EntityID entity ) {
+    self.registry_.CheckID( entity );
     const std::optional<ComponentID> componentID = self.registry_.template FindComponent<T>( entity );
     if ( !componentID )
       util::Fail( "Entity {:d} has no component of this type.", entity );
@@ -221,9 +229,11 @@ public:
   }
 
 private:
-  // Runs the release hook, then destroys the component. Fails if the ID is stale or unknown.
+  // Runs the release hook, then destroys the component. Fails if the ID is stale (in debug builds) or unknown.
   void ReleaseFromRegistry( EntityID entity, ComponentID componentID ) {
-    if ( onRelease_ && IsAlive( componentID ) ) {
+    // The registry holds this ID, so it must be live: a stale one is a bug, not something to skip.
+    CheckID( componentID );
+    if ( onRelease_ ) {
       Slot & slot = slots_[ComponentIDAllocator::IndexOf( componentID )];
       if ( slot.value ) onRelease_( entity, *slot.value );
     }

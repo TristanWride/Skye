@@ -1,6 +1,7 @@
 #include "skye/Config.hpp"
 #include "skye/Entity.hpp"
 #include "skye/EntityID.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
@@ -403,7 +404,10 @@ TEST_F( SDLInputServiceTest, TextInputIsPerWindowAndReadFromSDL ) {
   EXPECT_FALSE( service->IsTextInputActive( first ) );
 }
 
-TEST_F( SDLInputServiceTest, BadWindowIDsFail ) {
+TEST_F( SDLInputServiceTest, ClosedAndUnknownWindowIDsFail ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   const WindowID closed = windows->OpenWindow( WindowDesc{} );
   windows->CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed } ) {
@@ -413,7 +417,9 @@ TEST_F( SDLInputServiceTest, BadWindowIDsFail ) {
     EXPECT_THROW( service->StopTextInput( window ), Failure );
     EXPECT_THROW( std::ignore = service->IsTextInputActive( window ), Failure );
   }
+}
 
+TEST_F( SDLInputServiceTest, InvalidCursorModesFail ) {
   const WindowID open = windows->OpenWindow( WindowDesc{} );
   EXPECT_THROW( service->SetCursorMode( open, static_cast<CursorMode>( 7 ) ), Failure );
 }

@@ -1,5 +1,6 @@
 #include "skye/Component.hpp"
 #include "skye/Entity.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 
 #include <gtest/gtest.h>
@@ -154,8 +155,6 @@ TEST_F( EntityComponentTest, DestroyEntityReleasesEachComponentOnce ) {
   EXPECT_TRUE( releasedB_.empty() );
   EXPECT_EQ( releasedC_, ( std::vector<Release>{ { entity, 3 } } ) );
   EXPECT_FALSE( registry_.IsAlive( entity ) );
-  EXPECT_FALSE( registry_.HasComponent<A>( entity ) );
-  EXPECT_FALSE( registry_.HasComponent<C>( entity ) );
   EXPECT_EQ( registry_.FindComponent<A>( other ), skye::ComponentID{ 4 } );
   EXPECT_EQ( registry_.FindComponent<B>( other ), skye::ComponentID{ 5 } );
 }
@@ -178,7 +177,10 @@ TEST_F( EntityComponentTest, DestroyingDeadEntityFailsWithoutReleasing ) {
   EXPECT_EQ( releasedA_.size(), 1 );
 }
 
-TEST_F( EntityComponentTest, StaleEntityHasNoComponents ) {
+TEST_F( EntityComponentTest, StaleEntityIsRejected ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   const skye::EntityID stale = registry_.CreateEntity();
   registry_.AddComponent<A>( stale, 1 );
   registry_.DestroyEntity( stale );
@@ -187,8 +189,8 @@ TEST_F( EntityComponentTest, StaleEntityHasNoComponents ) {
   ASSERT_EQ( skye::EntityRegistry::IndexOf( fresh ), skye::EntityRegistry::IndexOf( stale ) );
   registry_.AddComponent<A>( fresh, 2 );
 
-  EXPECT_FALSE( registry_.HasComponent<A>( stale ) );
-  EXPECT_EQ( registry_.FindComponent<A>( stale ), std::nullopt );
+  EXPECT_THROW( std::ignore = registry_.HasComponent<A>( stale ), skye::util::Failure );
+  EXPECT_THROW( std::ignore = registry_.FindComponent<A>( stale ), skye::util::Failure );
   EXPECT_THROW( registry_.RemoveComponent<A>( stale ), skye::util::Failure );
   EXPECT_THROW( registry_.AddComponent<A>( stale, 3 ), skye::util::Failure );
   EXPECT_THROW( registry_.DestroyEntity( stale ), skye::util::Failure );

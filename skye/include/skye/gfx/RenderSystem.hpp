@@ -27,8 +27,8 @@ concept RenderComponent = std::same_as<T, Transform2D> || std::same_as<T, Mesh2D
 // immediate draw calls.
 //
 // Meshes are made once with CreateMesh(), which hands the geometry to the renderer, and referenced from Mesh2D
-// components by MeshID. Destroying a mesh while entities still reference it is allowed: those entities are skipped
-// until they are given a live mesh, and since IDs are generational, a later mesh reusing the slot does not revive them.
+// components by MeshID. Destroying a mesh while entities still reference it is a bug: Render() fails for them (in
+// debug builds, where IDs are generational, so a later mesh reusing the slot is caught too).
 //
 // Each Render():
 // 1. Gathers every entity with both a Transform2D and a Mesh2D of a live mesh into one contiguous array of
@@ -94,9 +94,15 @@ public:
   // multiple of 3, or an index is out of range.
   [[nodiscard]] MeshID CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices );
 
-  // Destroys a mesh. Entities still referencing it stop being drawn. Fails if the mesh is not alive (never created,
-  // already destroyed, or a stale ID).
+  // Destroys a mesh. Entities must stop referencing it first: Render() fails for an entity whose Mesh2D names a
+  // destroyed mesh (in debug builds). Fails if the mesh is not alive (never created, already destroyed, or a stale ID).
   void DestroyMesh( MeshID mesh );
+
+  // Fails if the mesh ID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS), where
+  // Render() still fails for a destroyed mesh, in the renderer.
+  constexpr void CheckID( MeshID mesh ) const {
+    meshIDs_.CheckID( mesh );
+  }
 
   // Returns whether the mesh is alive: created and not yet destroyed.
   [[nodiscard]] bool IsMeshAlive( MeshID mesh ) const noexcept;

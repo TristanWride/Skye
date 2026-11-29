@@ -317,7 +317,7 @@ void InputSystem::RemoveComponent( EntityID entity ) {
 
   RunOrDefer( [this, entity] {
     // A deferred removal is dropped if the entity was destroyed first.
-    if ( !HasComponent( entity ) ) return;
+    if ( !registry_.IsAlive( entity ) || !HasComponent( entity ) ) return;
 
     Unlink( entity, entries_.GetForEntity( entity ) );
     entries_.Destroy( entity );
@@ -830,7 +830,9 @@ void InputSystem::Dispatch( const InputEvent & event ) {
       recipients_.assign( subscribers[event.input].begin(), subscribers[event.input].end() );
       auto consumed = false;
       for ( const EntityID entity : recipients_ ) {
-        // Null if an earlier handler destroyed the entity during this dispatch.
+        // The copy is a snapshot, so an earlier handler may have destroyed the entity during this dispatch.
+        if ( !registry_.IsAlive( entity ) ) continue;
+
         InputComponent * component = FindComponent( entity );
         if ( component == nullptr ) continue;
 

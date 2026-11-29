@@ -91,6 +91,9 @@ TEST( SparseSetTest, RemovingLastEntryWorks ) {
 }
 
 TEST( SparseSetTest, StaleEntityIsNotFound ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   const skye::EntityID stale = EntityIDs::MakeID( 9, 0 );
   const skye::EntityID fresh = EntityIDs::MakeID( 9, 1 );
 

@@ -1,5 +1,10 @@
+#include "skye/Component.hpp"
+#include "skye/EntityID.hpp"
 #include "skye/IDAllocator.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
+#include "skye/WindowID.hpp"
+#include "skye/gfx/MeshID.hpp"
 
 #include <gtest/gtest.h>
 
@@ -149,4 +154,47 @@ TEST( IDAllocatorTest, GenerationalAllocatorUsesEveryIndex ) {
 
   EXPECT_THROW( std::ignore = ids.CreateID(), skye::util::Failure );
   EXPECT_THROW( ( skye::IDAllocator<uint8_t, 2>{ 0, 65 } ), skye::util::Failure );
+}
+
+TEST( IDAllocatorTest, CheckIDAcceptsLiveIDsAndFailsOnDeadAndStaleOnes ) {
+  using Allocator = skye::IDAllocator<uint32_t, 8>;
+  auto ids        = Allocator{ 1 };
+
+  const uint32_t live = ids.CreateID();
+  EXPECT_NO_THROW( ids.CheckID( live ) );
+  EXPECT_THROW( ids.CheckID( 0 ), skye::util::Failure );   // Reserved, never handed out.
+  EXPECT_THROW( ids.CheckID( 100 ), skye::util::Failure ); // Never allocated.
+
+  ids.DestroyID( live );
+  EXPECT_THROW( ids.CheckID( live ), skye::util::Failure );
+
+  const uint32_t reused = ids.CreateID();
+  EXPECT_NO_THROW( ids.CheckID( reused ) );
+  EXPECT_THROW( ids.CheckID( live ), skye::util::Failure );
+}
+
+TEST( IDAllocatorTest, CheckIDDoesNothingWithoutGenerations ) {
+  auto ids = skye::IDAllocator<uint32_t>{};
+
+  const uint32_t id = ids.CreateID();
+  ids.DestroyID( id );
+  EXPECT_NO_THROW( ids.CheckID( id ) );
+  EXPECT_NO_THROW( ids.CheckID( 1000 ) );
+}
+
+TEST( IDConfigTest, ReleaseBuildsHaveNoGenerationBits ) {
+  if constexpr ( skye::ID_GENERATIONS ) {
+    EXPECT_GT( skye::ENTITY_GENERATION_BITS, 0u );
+    EXPECT_GT( skye::COMPONENT_GENERATION_BITS, 0u );
+    EXPECT_GT( skye::WINDOW_GENERATION_BITS, 0u );
+    EXPECT_GT( skye::gfx::MESH_GENERATION_BITS, 0u );
+  } else {
+    EXPECT_EQ( skye::ENTITY_GENERATION_BITS, 0u );
+    EXPECT_EQ( skye::COMPONENT_GENERATION_BITS, 0u );
+    EXPECT_EQ( skye::WINDOW_GENERATION_BITS, 0u );
+    EXPECT_EQ( skye::gfx::MESH_GENERATION_BITS, 0u );
+  }
+
+  EXPECT_EQ( skye::ComponentIDAllocator::GENERATION_BITS, skye::COMPONENT_GENERATION_BITS );
+  EXPECT_EQ( skye::gfx::MeshIDAllocator::GENERATION_BITS, skye::gfx::MESH_GENERATION_BITS );
 }

@@ -1,4 +1,5 @@
 #include "skye/Config.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/MenuText.hpp"
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
@@ -379,8 +380,14 @@ TEST_P( SDLGPURenderer2DTest, FailsForInvalidMeshesAndIDs ) {
   EXPECT_THROW( renderer->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1 } ), Failure );
   EXPECT_THROW( renderer->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1, 4 } ), Failure );
   EXPECT_THROW( renderer->DestroyMesh( 3 ), Failure );
-  EXPECT_THROW( renderer->DestroyMesh( MeshIDAllocator::MakeID( 1, 1 ) ), Failure );
   EXPECT_THROW( std::ignore = RenderImage( { Instance( 3, { 0, 0 }, { 1, 1 }, RED ) } ), Failure );
+}
+
+TEST_P( SDLGPURenderer2DTest, FailsForStaleMeshIDs ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  EXPECT_THROW( renderer->DestroyMesh( MeshIDAllocator::MakeID( 1, 1 ) ), Failure ); // SQUARE's slot, at another generation.
 }
 
 TEST_P( SDLGPURenderer2DTest, RendersARectangleAndATriangleIntoAnImage ) {
@@ -717,11 +724,10 @@ TEST_P( SDLGPURenderer2DTest, DestroysAndRecreatesMeshes ) {
   const WindowID window = OpenHidden();
   RenderFrame( window, SOME_INSTANCES );
 
-  // The triangle's slot gets a square at a new generation.
+  // The triangle's slot gets a square under a new ID.
   renderer->DestroyMesh( TRIANGLE );
   const MeshID square = MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 );
   renderer->CreateMesh( square, SQUARE_POSITIONS, SQUARE_INDICES );
-  EXPECT_THROW( std::ignore = RenderImage( { Instance( TRIANGLE, { 0, 0 }, { 1, 1 }, RED ) } ), Failure );
 
   const std::vector<uint8_t> image = RenderImage( { Instance( square, { 0, 0 }, { 4, 4 }, GREEN ) } );
   EXPECT_EQ( WorldPixel( image, 0, 1.5f ), GREEN ); // Where the triangle's slope would not reach.
@@ -737,6 +743,15 @@ TEST_P( SDLGPURenderer2DTest, DestroysAndRecreatesMeshes ) {
   const std::vector<uint8_t> after = RenderImage( { Instance( square, { 0, 0 }, { 4, 4 }, BLUE ) } );
   EXPECT_EQ( WorldPixel( after, -1.5f, 1.5f ), BLUE );
   EXPECT_EQ( WorldPixel( after, 2.5f, 2.5f ), BLACK );
+}
+
+TEST_P( SDLGPURenderer2DTest, FailsForInstancesOfAStaleMeshID ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  renderer->DestroyMesh( TRIANGLE );
+  renderer->CreateMesh( MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 ), SQUARE_POSITIONS, SQUARE_INDICES );
+  EXPECT_THROW( std::ignore = RenderImage( { Instance( TRIANGLE, { 0, 0 }, { 1, 1 }, RED ) } ), Failure );
 }
 
 TEST_P( SDLGPURenderer2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDestroy ) {

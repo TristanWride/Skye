@@ -1,4 +1,5 @@
 #include "skye/IDAllocator.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/testing/MockWindowManager.hpp"
@@ -83,14 +84,15 @@ TEST_F( MockWindowManagerTest, ReusedSlotsGetNewIDsAndFreshState ) {
   windows.CloseWindow( first );
 
   const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second", .size = std::array<int32_t, 2>{ 200, 200 } } );
-  EXPECT_NE( second, first );
-  EXPECT_FALSE( windows.IsOpen( first ) );
   EXPECT_TRUE( windows.IsOpen( second ) );
   EXPECT_EQ( windows.Title( second ), "Second" );
   EXPECT_EQ( windows.Position( second ), ( std::array<int32_t, 2>{ 0, 0 } ) );
 }
 
 TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   EXPECT_FALSE( windows.IsOpen( 0 ) );
   EXPECT_FALSE( windows.IsOpen( 12345 ) );
   EXPECT_THROW( std::ignore = windows.Title( 0 ), Failure );
@@ -268,4 +270,21 @@ TEST_F( MockWindowManagerTest, RaiseDoesNotFocusHiddenOrMinimisedWindows ) {
   windows.Raise( minimised );
   EXPECT_FALSE( windows.IsFocused( hidden ) );
   EXPECT_FALSE( windows.IsFocused( minimised ) );
+}
+
+TEST_F( MockWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  const WindowID stale = windows.OpenWindow( WindowDesc{} );
+  EXPECT_NO_THROW( windows.CheckID( stale ) );
+  EXPECT_THROW( windows.CheckID( 0 ), Failure );
+
+  windows.CloseWindow( stale );
+  EXPECT_THROW( windows.CheckID( stale ), Failure );
+
+  const WindowID reused = windows.OpenWindow( WindowDesc{} );
+  ASSERT_EQ( WindowIDs::IndexOf( reused ), WindowIDs::IndexOf( stale ) );
+  EXPECT_NO_THROW( windows.CheckID( reused ) );
+  EXPECT_THROW( windows.CheckID( stale ), Failure );
 }

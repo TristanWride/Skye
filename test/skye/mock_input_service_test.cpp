@@ -1,3 +1,4 @@
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/input/InputCodes.hpp"
@@ -233,6 +234,9 @@ TEST_F( MockInputServiceTest, RecordsCursorModeAndTextInputPerWindow ) {
 }
 
 TEST_F( MockInputServiceTest, AReopenedWindowStartsWithTheDefaults ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
   const WindowID first = windows.OpenWindow( WindowDesc{} );
   mock.SetCursorMode( first, CursorMode::Relative );
   mock.StartTextInput( first );

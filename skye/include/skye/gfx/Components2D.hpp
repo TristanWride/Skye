@@ -20,8 +20,8 @@ struct Transform2D {
 };
 
 // Draws a mesh (made with RenderSystem::CreateMesh()) in one solid colour, placed by the entity's Transform2D. Drawn
-// only for entities that also have a Transform2D, and only while the mesh is alive: entities whose mesh is 0 or has
-// been destroyed are skipped.
+// only for entities that also have a Transform2D. The mesh must be alive when RenderSystem::Render() runs: an entity
+// whose mesh is 0, destroyed or stale is a bug, and Render() fails for it.
 struct Mesh2D {
   MeshID               mesh = 0;
   std::array<float, 4> colour{ 1, 1, 1, 1 }; // RGBA, straight (not premultiplied) alpha. Below 1, blended; else opaque.

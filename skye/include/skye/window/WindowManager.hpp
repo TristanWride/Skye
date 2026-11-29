@@ -31,8 +31,10 @@ struct WindowDesc {
 
 // Opens, closes and controls the application's windows. Any number of windows may be open at once.
 // An application owns one and passes it by reference, so tests can use a mock instead of the platform.
-// Windows are named by generational WindowIDs: once a window is closed its ID is stale, and every function taking a
-// WindowID (except IsOpen()) fails with util::Fail for a stale or unknown ID, even after its slot is reused.
+// Windows are named by WindowIDs. In debug builds they are generational (see IDConfig.hpp): once a window is closed
+// its ID is stale, and every function taking a WindowID (except IsOpen()) fails with util::Fail for a stale or
+// unknown ID, even after its slot is reused. Using one is a bug, so implementations provide CheckID() for it. Release
+// builds have no generations and do not check.
 // Sizes and positions are whole numbers in window coordinates; only PixelSize() is in pixels.
 // A platform implementation reads every query from the platform each time, so it reflects changes the user made (a
 // drag, a minimise) and nothing is cached. Changes are requests: the platform may apply them later (some apply them

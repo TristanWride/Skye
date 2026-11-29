@@ -1,6 +1,7 @@
 #include "skye/Component.hpp"
 #include "skye/ComponentStorage.hpp"
 #include "skye/Entity.hpp"
+#include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 
 #include <gtest/gtest.h>
@@ -125,13 +126,10 @@ TEST( ComponentStorageTest, DestroyingEntityFreesItsComponent ) {
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.Get( kept ).points, 2 );
 
-  // The freed slot is reused at a new generation, so the old ID still does not match.
+  // The freed slot is reused. Whether the old ID stays stale depends on ID generations (see CheckIDFails... below).
   const skye::EntityID    newcomer = registry.CreateEntity();
   const skye::ComponentID reused   = storage.Create( newcomer, Health{ 3 } );
   EXPECT_EQ( skye::ComponentIDAllocator::IndexOf( reused ), skye::ComponentIDAllocator::IndexOf( id ) );
-  EXPECT_NE( skye::ComponentIDAllocator::GenerationOf( reused ), skye::ComponentIDAllocator::GenerationOf( id ) );
-  EXPECT_FALSE( storage.IsAlive( id ) );
-  EXPECT_THROW( std::ignore = storage.Get( id ), skye::util::Failure );
   EXPECT_EQ( storage.Get( reused ).points, 3 );
 }
 
@@ -249,4 +247,50 @@ TEST( ComponentStorageTest, ReleaseHookCanMoveTheValueOut ) {
   ASSERT_EQ( kept.size(), 1 );
   EXPECT_EQ( *kept.front(), 42 );
   EXPECT_EQ( storage.Size(), 0 );
+}
+
+TEST( ComponentStorageTest, AccessThroughAStaleEntityFails ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  auto registry = skye::EntityRegistry{};
+  auto storage  = skye::ComponentStorage<Health>{ registry };
+
+  const skye::EntityID    stale = registry.CreateEntity();
+  const skye::ComponentID id    = storage.Create( stale, Health{ 1 } );
+  registry.DestroyEntity( stale );
+
+  // The new entity reuses the stale one's index, so only the generation tells them apart.
+  const skye::EntityID fresh = registry.CreateEntity();
+  ASSERT_EQ( skye::EntityRegistry::IndexOf( fresh ), skye::EntityRegistry::IndexOf( stale ) );
+  const skye::ComponentID freshID = storage.Create( fresh, Health{ 2 } );
+  EXPECT_NE( freshID, id );
+
+  EXPECT_THROW( std::ignore = storage.GetForEntity( stale ), skye::util::Failure );
+  EXPECT_THROW( storage.Destroy( stale ), skye::util::Failure );
+  EXPECT_EQ( storage.Size(), 1 );
+  EXPECT_EQ( storage.GetForEntity( fresh ).points, 2 );
+
+  // The same holds for a const storage.
+  const auto & constStorage = storage;
+  EXPECT_THROW( std::ignore = constStorage.GetForEntity( stale ), skye::util::Failure );
+}
+
+TEST( ComponentStorageTest, CheckIDFailsForDeadAndStaleComponents ) {
+  if constexpr ( !skye::ID_GENERATIONS )
+    GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
+
+  auto registry = skye::EntityRegistry{};
+  auto storage  = skye::ComponentStorage<Health>{ registry };
+
+  const skye::EntityID    entity = registry.CreateEntity();
+  const skye::ComponentID id     = storage.Create( entity, Health{ 1 } );
+  EXPECT_NO_THROW( storage.CheckID( id ) );
+
+  storage.Destroy( entity );
+  EXPECT_THROW( storage.CheckID( id ), skye::util::Failure );
+
+  const skye::ComponentID reused = storage.Create( entity, Health{ 2 } );
+  EXPECT_NO_THROW( storage.CheckID( reused ) );
+  EXPECT_THROW( storage.CheckID( id ), skye::util::Failure );
 }

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "skye/IDAllocator.hpp"
+#include "skye/IDConfig.hpp"
 
 #include <cstdint>
 #include <type_traits>
@@ -10,8 +11,11 @@ namespace skye {
 // Handle to one component, issued by the system that owns the component's data.
 using ComponentID = uint32_t;
 
-// 8 generation bits leave 24 index bits, so a stale ComponentID does not match its slot once it is reused.
-using ComponentIDAllocator = IDAllocator<ComponentID, 8>;
+// In debug builds, 8 generation bits leave 24 index bits, so a stale ComponentID does not match its slot once it is
+// reused. In release builds there are no generations (see ID_GENERATIONS).
+inline constexpr unsigned COMPONENT_GENERATION_BITS = GenerationBitsFor( 8 );
+
+using ComponentIDAllocator = IDAllocator<ComponentID, COMPONENT_GENERATION_BITS>;
 
 // Small number identifying a component type, used to index per-type data in EntityRegistry.
 using ComponentTypeID = uint32_t;

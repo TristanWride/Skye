@@ -81,6 +81,11 @@ public:
   // Returns whether the entity ID refers to a live entity (false for stale IDs whose index was reused).
   [[nodiscard]] bool IsAlive( EntityID entityID ) const noexcept;
 
+  // Fails if the entity ID is dead or stale. Does nothing in builds without generations (see ID_GENERATIONS).
+  constexpr void CheckID( EntityID entityID ) const {
+    entityIDs_.CheckID( entityID );
+  }
+
   // Registers T as a component type, with the callback DestroyEntity() uses to free T components. Fails if T is
   // already registered or the callback is empty.
   template <class T>
@@ -101,28 +106,33 @@ public:
     return IsComponentTypeRegistered( ComponentTypeOf<T>() );
   }
 
-  // Records the entity's T component. Fails if T is not registered, the entity is not alive, or it already has a T.
+  // Records the entity's T component. Fails if T is not registered, the entity is not alive (or its ID is stale), or it
+  // already has a T.
   template <class T>
   void AddComponent( EntityID entityID, ComponentID componentID ) {
     AddComponent( ComponentTypeOf<T>(), entityID, componentID );
   }
 
   // Forgets the entity's T component without calling the release callback: the caller frees the data. Fails if T is
-  // not registered or the entity has no T.
+  // not registered, the entity ID is stale or the entity has no T.
   template <class T>
   void RemoveComponent( EntityID entityID ) {
+    CheckID( entityID );
     SetOf( ComponentTypeOf<T>() ).Remove( entityID );
   }
 
-  // Returns the ComponentID of the entity's T component, or nothing if it has none. Fails if T is not registered.
+  // Returns the ComponentID of the entity's T component, or nothing if it has none. Fails if T is not registered or
+  // the entity ID is stale.
   template <class T>
   [[nodiscard]] std::optional<ComponentID> FindComponent( EntityID entityID ) const {
+    CheckID( entityID );
     return SetOf( ComponentTypeOf<T>() ).Find( entityID );
   }
 
-  // Returns whether the entity has a T component. Fails if T is not registered.
+  // Returns whether the entity has a T component. Fails if T is not registered or the entity ID is stale.
   template <class T>
   [[nodiscard]] bool HasComponent( EntityID entityID ) const {
+    CheckID( entityID );
     return SetOf( ComponentTypeOf<T>() ).Contains( entityID );
   }
 

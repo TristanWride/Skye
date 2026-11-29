@@ -1145,7 +1145,7 @@ TEST_F( InputSystemTest, DestroyingAnEntityDeletesItsComponent ) {
 
   registry.DestroyEntity( entity );
   EXPECT_TRUE( deleted );
-  EXPECT_FALSE( input.HasComponent( entity ) );
+  EXPECT_FALSE( registry.IsAlive( entity ) );
 
   // The reused index belongs to a new entity, which must not inherit the old subscriptions.
   const EntityID newcomer = registry.CreateEntity();
@@ -1480,7 +1480,7 @@ TEST_F( InputSystemTest, DeferredCallsForAnEntityDestroyedFirstAreDropped ) {
   } );
 
   EXPECT_NO_THROW( Tap( Key::Space ) );
-  EXPECT_FALSE( input.HasComponent( fresh ) );
+  EXPECT_FALSE( registry.IsAlive( fresh ) );
   Tap( Key::Space );
   EXPECT_TRUE( EventsOf( doomed ).empty() );
   EXPECT_TRUE( EventsOf( fresh ).empty() );
@@ -1612,11 +1612,11 @@ public:
     deleted_ = true;
   }
 
-  InputHandlerResult OnInputEvent( EntityID self, const InputEvent &, InputSystem & input ) override {
+  InputHandlerResult OnInputEvent( EntityID self, const InputEvent &, InputSystem & ) override {
     registry_.DestroyEntity( self );
     ++calls_;
     EXPECT_FALSE( deleted_ );
-    EXPECT_FALSE( input.HasComponent( self ) );
+    EXPECT_FALSE( registry_.IsAlive( self ) );
     EXPECT_EQ( calls_, 1 );
     return InputHandlerResult::Consume;
   }
