@@ -1,6 +1,4 @@
 #include "skye/Config.hpp"
-#include "skye/Entity.hpp"
-#include "skye/EntityID.hpp"
 #include "skye/MenuText.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
@@ -44,16 +42,15 @@ namespace {
 
 using namespace std::chrono_literals;
 
-using skye::EntityID;
 using skye::MenuText;
 using skye::WindowID;
 using skye::input::ActionBinding;
 using skye::input::CursorMode;
-using skye::input::InputComponent;
 using skye::input::InputEvent;
 using skye::input::InputHandlerResult;
 using skye::input::InputID;
 using skye::input::InputLayerID;
+using skye::input::InputListener;
 using skye::input::InputSystem;
 using skye::input::Key;
 using skye::input::MouseButton;
@@ -69,77 +66,81 @@ using skye::testing::PlatformInputType;
 using skye::util::Failure;
 using skye::window::WindowDesc;
 
-using Handler = std::function<InputHandlerResult( EntityID, const InputEvent &, InputSystem & )>;
+// A recording listener's index in the fixture's listeners, which tests use to name it.
+using ListenerID = size_t;
+
+using Handler = std::function<InputHandlerResult( ListenerID, const InputEvent &, InputSystem & )>;
 
 struct Delivery {
-  EntityID   entity;
+  ListenerID listener;
   InputEvent event;
 };
 
-// Logs every event it receives, then runs an optional handler. Sets *deleted when destroyed.
-class RecordingComponent final : public InputComponent {
+// Logs every event it receives, under its ID, then runs an optional handler.
+class RecordingListener final : public InputListener {
 private:
+  ListenerID              id_;
   std::vector<Delivery> & log_;
   Handler                 handler_;
-  bool *                  deleted_;
 
 public:
-  explicit RecordingComponent( std::vector<Delivery> & log, Handler handler, bool * deleted )
-    : log_{ log }
-    , handler_{ std::move( handler ) }
-    , deleted_{ deleted } {}
+  explicit RecordingListener( ListenerID id, std::vector<Delivery> & log, Handler handler )
+    : id_{ id }
+    , log_{ log }
+    , handler_{ std::move( handler ) } {}
 
-  ~RecordingComponent() override {
-    if ( deleted_ != nullptr ) *deleted_ = true;
-  }
-
-  InputHandlerResult OnInputEvent( EntityID self, const InputEvent & event, InputSystem & input ) override {
-    log_.push_back( Delivery{ self, event } );
-    return handler_ ? handler_( self, event, input ) : InputHandlerResult::Continue;
+  InputHandlerResult OnInputEvent( const InputEvent & event, InputSystem & input ) override {
+    log_.push_back( Delivery{ id_, event } );
+    return handler_ ? handler_( id_, event, input ) : InputHandlerResult::Continue;
   }
 };
 
-class MockInputComponent final : public InputComponent {
+class MockInputListener final : public InputListener {
 public:
-  MOCK_METHOD( InputHandlerResult, OnInputEvent, ( EntityID self, const InputEvent & event, InputSystem & input ), ( override ) );
+  MOCK_METHOD( InputHandlerResult, OnInputEvent, ( const InputEvent & event, InputSystem & input ), ( override ) );
 };
 
 class InputSystemTest : public ::testing::Test {
 protected:
-  skye::EntityRegistry  registry;
-  MockWindowManager     windows;
-  MockInputService      service{ windows };
-  MockClock             clock;
-  MockStorage           storage;
-  skye::ConfigManager   config{ storage };
-  InputSystem           input{ registry, service, config };
-  std::vector<Delivery> log;
+  MockWindowManager                               windows;
+  MockInputService                                service{ windows };
+  MockClock                                       clock;
+  MockStorage                                     storage;
+  skye::ConfigManager                             config{ storage };
+  std::vector<Delivery>                           log;
+  std::vector<std::unique_ptr<RecordingListener>> listeners; // Declared before the system, so they outlive it.
+  InputSystem                                     input{ service, config };
 
-  // Creates an entity with a recording component in the layer.
-  EntityID Spawn( InputLayerID layer, std::initializer_list<InputID> subscribed, Handler handler = {}, bool * deleted = nullptr ) {
-    const EntityID entity = registry.CreateEntity();
-    input.AddComponent( layer, entity, MakeRecorder( std::move( handler ), deleted ), subscribed );
-    return entity;
+  // Creates a recording listener that logs to log, without registering it.
+  ListenerID NewRecorder( Handler handler = {} ) {
+    const ListenerID id = listeners.size();
+    listeners.push_back( std::make_unique<RecordingListener>( id, log, std::move( handler ) ) );
+    return id;
   }
 
-  // Returns a recording component that logs to log.
-  std::unique_ptr<RecordingComponent> MakeRecorder( Handler handler = {}, bool * deleted = nullptr ) {
-    return std::make_unique<RecordingComponent>( log, std::move( handler ), deleted );
+  // Returns the recording listener with the ID.
+  RecordingListener & Listener( ListenerID id ) { return *listeners[id]; }
+
+  // Creates a recording listener and registers it in the layer.
+  ListenerID AddRecorder( InputLayerID layer, std::initializer_list<InputID> subscribed, Handler handler = {} ) {
+    const ListenerID id = NewRecorder( std::move( handler ) );
+    input.AddListener( layer, Listener( id ), subscribed );
+    return id;
   }
 
-  // Returns the entities that received events, in delivery order.
-  std::vector<EntityID> Recipients() const {
-    auto entities = std::vector<EntityID>{};
+  // Returns the listeners that received events, in delivery order.
+  std::vector<ListenerID> Recipients() const {
+    auto recipients = std::vector<ListenerID>{};
     for ( const Delivery & delivery : log )
-      entities.push_back( delivery.entity );
-    return entities;
+      recipients.push_back( delivery.listener );
+    return recipients;
   }
 
-  // Returns the events the entity received, as ( input, trigger, value ).
-  std::vector<std::tuple<InputID, Trigger, float>> EventsOf( EntityID entity ) const {
+  // Returns the events the listener received, as ( input, trigger, value ).
+  std::vector<std::tuple<InputID, Trigger, float>> EventsOf( ListenerID listener ) const {
     auto events = std::vector<std::tuple<InputID, Trigger, float>>{};
     for ( const Delivery & delivery : log )
-      if ( delivery.entity == entity )
+      if ( delivery.listener == listener )
         events.emplace_back( delivery.event.input, delivery.event.trigger, delivery.event.value );
     return events;
   }
@@ -174,7 +175,7 @@ protected:
 
 using Events = std::vector<std::tuple<InputID, Trigger, float>>;
 
-constexpr auto CONSUME  = []( EntityID, const InputEvent &, InputSystem & ) { return InputHandlerResult::Consume; };
+constexpr auto CONSUME  = []( ListenerID, const InputEvent &, InputSystem & ) { return InputHandlerResult::Consume; };
 constexpr auto CONTINUE = InputHandlerResult::Continue;
 
 }
@@ -186,20 +187,20 @@ static_assert( std::is_trivially_copyable_v<InputEvent> );
 // Pushing events
 
 TEST_F( InputSystemTest, EachPlatformEventIsDeliveredBeforeItsCallReturns ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
 
   Press( Key::Space );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
   Release( Key::Space );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, EventsThatFireNothingDeliverNothing ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
   // An unmapped key, an event with no callback and one with an invalid key.
@@ -210,7 +211,7 @@ TEST_F( InputSystemTest, EventsThatFireNothingDeliverNothing ) {
   EXPECT_TRUE( log.empty() );
 
   Press( Key::Space );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, EventHandlerIsAlwaysTheSame ) {
@@ -220,7 +221,7 @@ TEST_F( InputSystemTest, EventHandlerIsAlwaysTheSame ) {
 TEST_F( InputSystemTest, StateChangesCarryTheTimeTheyWerePolledAt ) {
   const InputID move = input.NewState( "test.move", "Test.Move" );
   input.MapState( Key::W, move, 1.0f );
-  Spawn( input.CreateLayer(), { move } );
+  AddRecorder( input.CreateLayer(), { move } );
 
   clock.Advance( 5ms );
   Press( Key::W, 1ns );
@@ -238,7 +239,7 @@ TEST_F( InputSystemTest, StateChangesCarryTheTimeTheyWerePolledAt ) {
 TEST_F( InputSystemTest, PlatformEventTimestampsPassThroughUnchanged ) {
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  Spawn( input.CreateLayer(), { jump, input.Quit() } );
+  AddRecorder( input.CreateLayer(), { jump, input.Quit() } );
 
   // The clock is far from the event times, which are not rewritten to it.
   clock.Set( 9s );
@@ -250,22 +251,22 @@ TEST_F( InputSystemTest, PlatformEventTimestampsPassThroughUnchanged ) {
 }
 
 TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const InputID  step   = input.NewAction( "test.step", "Test.Step" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move, step } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const InputID    step     = input.NewAction( "test.step", "Test.Step" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move, step } );
   input.MapState( Key::W, move, 1.0f );
   input.MapAction( Key::W, Trigger::Pressed, step );
 
   // Handling an event never touches states.
   Press( Key::W );
   EXPECT_EQ( input.State( move ), 0.0f );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { step, Trigger::Pressed, 1.0f } } ) );
 
   // PollStates() sees the platform's state after the events, stamped with the service's time.
   clock.Set( 77ns );
   InputDriver::PollStates( input, clock );
   EXPECT_EQ( input.State( move ), 1.0f );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { step, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
   EXPECT_EQ( log.back().event.timestamp, 77ns );
   EXPECT_EQ( log.back().event.window, 0u );
 
@@ -277,8 +278,8 @@ TEST_F( InputSystemTest, StatesArePolledByPollStatesAfterTheEvents ) {
 }
 
 TEST_F( InputSystemTest, AFramesEventsSendAtMostOneChangedPerState ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   input.MapState( Key::W, move, 1.0f );
   input.MapState( Key::S, move, -1.0f );
 
@@ -290,30 +291,26 @@ TEST_F( InputSystemTest, AFramesEventsSendAtMostOneChangedPerState ) {
   Release( Key::S );
   EXPECT_TRUE( log.empty() );
   InputDriver::PollStates( input, clock );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
 
   InputDriver::PollStates( input, clock );
-  EXPECT_EQ( EventsOf( entity ).size(), 1 );
-}
-
-TEST_F( InputSystemTest, OnlyOneSystemPerRegistry ) {
-  EXPECT_THROW( ( InputSystem{ registry, service, config } ), Failure );
+  EXPECT_EQ( EventsOf( listener ).size(), 1 );
 }
 
 // Actions
 
 TEST_F( InputSystemTest, ActionsFireOnPressAndRelease ) {
-  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputID      land   = input.NewAction( "test.land", "Test.Land" );
-  const InputLayerID layer  = input.CreateLayer();
-  const EntityID     entity = Spawn( layer, { jump, land } );
+  const InputID      jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID      land     = input.NewAction( "test.land", "Test.Land" );
+  const InputLayerID layer    = input.CreateLayer();
+  const ListenerID   listener = AddRecorder( layer, { jump, land } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, land );
 
   Press( Key::Space, 100ns );
   Pump();
   ASSERT_EQ( log.size(), 1 );
-  EXPECT_EQ( log[0].entity, entity );
+  EXPECT_EQ( log[0].listener, listener );
   EXPECT_EQ( log[0].event.input, jump );
   EXPECT_EQ( log[0].event.trigger, Trigger::Pressed );
   EXPECT_EQ( log[0].event.value, 1.0f );
@@ -329,8 +326,8 @@ TEST_F( InputSystemTest, ActionsFireOnPressAndRelease ) {
 }
 
 TEST_F( InputSystemTest, ActionsFireOnMouseButtons ) {
-  const InputID  fire   = input.NewAction( "test.fire", "Test.Fire" );
-  const EntityID entity = Spawn( input.CreateLayer(), { fire } );
+  const InputID    fire     = input.NewAction( "test.fire", "Test.Fire" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { fire } );
   input.MapAction( MouseButton::Left, Trigger::Pressed, fire );
   input.MapAction( MouseButton::Left, Trigger::Released, fire );
 
@@ -340,7 +337,7 @@ TEST_F( InputSystemTest, ActionsFireOnMouseButtons ) {
   MoveMouse( std::array<float, 2>{ 5, 0 } );
   ReleaseButton( MouseButton::Left );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f } } ) );
 
   // Button actions carry where the mouse was.
   ASSERT_EQ( log.size(), 2 );
@@ -349,8 +346,8 @@ TEST_F( InputSystemTest, ActionsFireOnMouseButtons ) {
 }
 
 TEST_F( InputSystemTest, KeyRepeatsAreNotPresses ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
 
@@ -362,13 +359,13 @@ TEST_F( InputSystemTest, KeyRepeatsAreNotPresses ) {
   Release( Key::Space );
   Release( Key::Space ); // Not held any more: ignored too.
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Released, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, OneKeyCanFireSeveralActionsAndOneActionHaveSeveralKeys ) {
-  const InputID  first  = input.NewAction( "test.first", "Test.First" );
-  const InputID  second = input.NewAction( "test.second", "Test.Second" );
-  const EntityID entity = Spawn( input.CreateLayer(), { first, second } );
+  const InputID    first    = input.NewAction( "test.first", "Test.First" );
+  const InputID    second   = input.NewAction( "test.second", "Test.Second" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { first, second } );
   input.MapAction( Key::E, Trigger::Pressed, first );
   input.MapAction( Key::E, Trigger::Pressed, second );
   input.MapAction( Key::Enter, Trigger::Pressed, first );
@@ -377,12 +374,12 @@ TEST_F( InputSystemTest, OneKeyCanFireSeveralActionsAndOneActionHaveSeveralKeys 
   Press( Key::E );
   Press( Key::Enter );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, UnmappedKeysSendNothing ) {
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
-  Spawn( input.CreateLayer(), { jump } );
+  AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   Tap( Key::A );
   EXPECT_TRUE( log.empty() );
@@ -453,7 +450,7 @@ TEST_F( InputSystemTest, IsDownDuringDispatchAsksTheService ) {
   input.MapAction( Key::Space, Trigger::Released, jump );
   input.TrackForPolling( Key::Space );
   auto seen = std::vector<bool>{};
-  Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  AddRecorder( input.CreateLayer(), { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     seen.push_back( system.IsDown( Key::Space ) );
     return CONTINUE;
   } );
@@ -468,8 +465,8 @@ TEST_F( InputSystemTest, IsDownDuringDispatchAsksTheService ) {
 // States
 
 TEST_F( InputSystemTest, StatesSumHeldValues ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   input.MapState( Key::D, move, 1.0f );
   input.MapState( Key::A, move, -1.0f );
   EXPECT_EQ( input.State( move ), 0.0f );
@@ -486,12 +483,12 @@ TEST_F( InputSystemTest, StatesSumHeldValues ) {
   Release( Key::A );
   Pump();
   EXPECT_EQ( input.State( move ), 0.0f );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StatesClampAndSendChangedOnlyWhenTheValueChanges ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   input.MapState( Key::D, move, 1.0f );
   input.MapState( Key::Right, move, 1.0f );
 
@@ -505,13 +502,13 @@ TEST_F( InputSystemTest, StatesClampAndSendChangedOnlyWhenTheValueChanges ) {
   Pump(); // Nothing new: no Changed.
   Release( Key::Right );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StatesStartAtTheirDefault ) {
-  const InputID  zoom   = input.NewState( "test.zoom", "Test.Zoom", 0.5f, 0.0f, 2.0f );
-  const InputID  low    = input.NewState( "test.low", "Test.Low", -5.0f, 0.0f, 1.0f );
-  const EntityID entity = Spawn( input.CreateLayer(), { zoom } );
+  const InputID    zoom     = input.NewState( "test.zoom", "Test.Zoom", 0.5f, 0.0f, 2.0f );
+  const InputID    low      = input.NewState( "test.low", "Test.Low", -5.0f, 0.0f, 1.0f );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { zoom } );
   input.MapState( MouseButton::Right, zoom, 1.0f );
   EXPECT_EQ( input.State( zoom ), 0.5f );
   EXPECT_EQ( input.State( low ), 0.0f ); // The default is clamped too.
@@ -521,7 +518,7 @@ TEST_F( InputSystemTest, StatesStartAtTheirDefault ) {
   Pump();
   ReleaseButton( MouseButton::Right );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { zoom, Trigger::Changed, 1.5f }, { zoom, Trigger::Changed, 0.5f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { zoom, Trigger::Changed, 1.5f }, { zoom, Trigger::Changed, 0.5f } } ) );
 }
 
 TEST_F( InputSystemTest, RemappingAKeyReplacesItsValue ) {
@@ -534,8 +531,8 @@ TEST_F( InputSystemTest, RemappingAKeyReplacesItsValue ) {
 }
 
 TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateAtTheNextPollStates ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   Press( Key::D );
   Pump();
 
@@ -546,12 +543,12 @@ TEST_F( InputSystemTest, MappingAHeldKeyChangesTheStateAtTheNextPollStates ) {
 
   Release( Key::D );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StatesChangeAtMostOncePerPollStates ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move" );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   input.MapState( Key::D, move, 1.0f );
 
   // A tap between two PollStates() is invisible to polling.
@@ -565,14 +562,14 @@ TEST_F( InputSystemTest, StatesChangeAtMostOncePerPollStates ) {
   Release( Key::D );
   Press( Key::D );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, RemappingAStateDuringItsChangedSendsNoSecondChanged ) {
   const InputID move  = input.NewState( "test.move", "Test.Move", 0.0f, -10.0f, 10.0f );
   auto          calls = 0;
   input.MapState( Key::D, move, 1.0f );
-  const EntityID entity = Spawn( input.CreateLayer(), { move }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     if ( calls++ == 0 ) system.MapState( Key::D, move, 5.0f );
     return CONTINUE;
   } );
@@ -584,15 +581,15 @@ TEST_F( InputSystemTest, RemappingAStateDuringItsChangedSendsNoSecondChanged ) {
   EXPECT_EQ( input.State( move ), 1.0f );
   Pump();
   EXPECT_EQ( input.State( move ), 5.0f );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 5.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 5.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StateChangesComeAfterTheEventsInCreationOrder ) {
-  const InputID  first  = input.NewState( "test.first", "Test.First" );
-  const InputID  second = input.NewState( "test.second", "Test.Second" );
-  const InputID  step   = input.NewAction( "test.step", "Test.Step" );
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { first, second, step, jump } );
+  const InputID    first    = input.NewState( "test.first", "Test.First" );
+  const InputID    second   = input.NewState( "test.second", "Test.Second" );
+  const InputID    step     = input.NewAction( "test.step", "Test.Step" );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { first, second, step, jump } );
   input.MapState( Key::W, second, 1.0f );
   input.MapState( Key::Up, first, 1.0f );
   input.MapAction( Key::W, Trigger::Pressed, step );
@@ -603,7 +600,7 @@ TEST_F( InputSystemTest, StateChangesComeAfterTheEventsInCreationOrder ) {
   Press( Key::Space, 20ns );
   Press( Key::Up, 30ns );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { step, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { step, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
 
   // Actions keep their platform event's time; state changes carry the time of polling.
   ASSERT_EQ( log.size(), 4 );
@@ -619,7 +616,7 @@ TEST_F( InputSystemTest, StateHandlersSeeEarlierStatesNewValuesAndLaterOnesOldVa
   input.MapState( Key::A, first, 1.0f );
   input.MapState( Key::B, second, 1.0f );
   auto seen = std::vector<std::tuple<InputID, float, float>>{};
-  Spawn( input.CreateLayer(), { first, second }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  AddRecorder( input.CreateLayer(), { first, second }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     seen.emplace_back( event.input, system.State( first ), system.State( second ) );
     return CONTINUE;
   } );
@@ -631,10 +628,10 @@ TEST_F( InputSystemTest, StateHandlersSeeEarlierStatesNewValuesAndLaterOnesOldVa
 }
 
 TEST_F( InputSystemTest, MappingDuringAStateChangeReachesStatesNotYetPolled ) {
-  const InputID  first  = input.NewState( "test.first", "Test.First" );
-  const InputID  second = input.NewState( "test.second", "Test.Second" );
-  auto           mapped = false;
-  const EntityID entity = Spawn( input.CreateLayer(), { first, second }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  const InputID    first    = input.NewState( "test.first", "Test.First" );
+  const InputID    second   = input.NewState( "test.second", "Test.Second" );
+  auto             mapped   = false;
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { first, second }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     if ( event.input != first || mapped ) return CONTINUE;
 
     mapped = true;
@@ -647,21 +644,21 @@ TEST_F( InputSystemTest, MappingDuringAStateChangeReachesStatesNotYetPolled ) {
   Press( Key::A );
   Press( Key::B );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { first, Trigger::Changed, 1.0f }, { second, Trigger::Changed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, StatesCreatedDuringPollingWaitForTheNextPollStates ) {
   const InputID move    = input.NewState( "test.move", "Test.Move" );
   auto          created = std::vector<InputID>{};
   input.MapState( Key::D, move, 1.0f );
-  const EntityID entity = Spawn( input.CreateLayer(), { move }, [&]( EntityID self, const InputEvent & event, InputSystem & system ) {
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move }, [&]( ListenerID self, const InputEvent & event, InputSystem & system ) {
     if ( event.input != move ) return CONTINUE;
 
     // Several, so the list of states grows past its capacity while the polling loop walks it.
     for ( auto i = 0; i < 8; ++i ) {
       const InputID state = system.NewState( std::format( "test.extra_{}", i ), "Test.Extra", 0.0f, -1.0f, 1.0f );
       system.MapState( Key::D, state, 1.0f );
-      system.Subscribe( self, state );
+      system.Subscribe( Listener( self ), state );
       created.push_back( state );
     }
     return CONTINUE;
@@ -669,7 +666,7 @@ TEST_F( InputSystemTest, StatesCreatedDuringPollingWaitForTheNextPollStates ) {
 
   Press( Key::D );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
   ASSERT_EQ( created.size(), 8 );
   EXPECT_EQ( input.State( created[0] ), 0.0f );
 
@@ -678,7 +675,7 @@ TEST_F( InputSystemTest, StatesCreatedDuringPollingWaitForTheNextPollStates ) {
   auto expected = Events{};
   for ( const InputID state : created )
     expected.emplace_back( state, Trigger::Changed, 1.0f );
-  EXPECT_EQ( EventsOf( entity ), expected );
+  EXPECT_EQ( EventsOf( listener ), expected );
 }
 
 TEST_F( InputSystemTest, ActionHandlersSeeStatesFromTheLatestPollStates ) {
@@ -688,7 +685,7 @@ TEST_F( InputSystemTest, ActionHandlersSeeStatesFromTheLatestPollStates ) {
   input.MapAction( Key::W, Trigger::Pressed, step );
   input.MapAction( Key::W, Trigger::Released, step );
   auto seen = std::vector<float>{};
-  Spawn( input.CreateLayer(), { step }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  AddRecorder( input.CreateLayer(), { step }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     seen.push_back( system.State( move ) );
     return CONTINUE;
   } );
@@ -803,20 +800,20 @@ TEST_F( InputSystemTest, BuiltInInputsHaveFixedNamesAndAreNotRebindable ) {
 /// Rebinding
 
 TEST_F( InputSystemTest, ActionsSharingADefaultKeyBothFire ) {
-  const InputID  use    = input.NewAction( "test.use", "Test.Use" );
-  const InputID  talk   = input.NewAction( "test.talk", "Test.Talk" );
-  const EntityID entity = Spawn( input.CreateLayer(), { use, talk } );
+  const InputID    use      = input.NewAction( "test.use", "Test.Use" );
+  const InputID    talk     = input.NewAction( "test.talk", "Test.Talk" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { use, talk } );
   input.MapAction( Key::E, Trigger::Pressed, use );
   input.MapAction( Key::E, Trigger::Pressed, talk );
 
   Press( Key::E );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { use, Trigger::Pressed, 1.0f }, { talk, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { use, Trigger::Pressed, 1.0f }, { talk, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, RebindingOneActionLeavesAnotherOnTheSameKey ) {
-  const InputID  use    = input.NewAction( "test.use", "Test.Use" );
-  const InputID  talk   = input.NewAction( "test.talk", "Test.Talk" );
-  const EntityID entity = Spawn( input.CreateLayer(), { use, talk } );
+  const InputID    use      = input.NewAction( "test.use", "Test.Use" );
+  const InputID    talk     = input.NewAction( "test.talk", "Test.Talk" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { use, talk } );
   input.MapAction( Key::E, Trigger::Pressed, use );
   input.MapAction( Key::E, Trigger::Pressed, talk );
 
@@ -827,14 +824,14 @@ TEST_F( InputSystemTest, RebindingOneActionLeavesAnotherOnTheSameKey ) {
 
   Press( Key::E );
   Press( Key::T );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { use, Trigger::Pressed, 1.0f }, { talk, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { use, Trigger::Pressed, 1.0f }, { talk, Trigger::Pressed, 1.0f } } ) );
   ASSERT_EQ( log.size(), 2 );
   EXPECT_EQ( log[0].event.input, use );
 }
 
 TEST_F( InputSystemTest, BindingAddsToTheCurrentBindingsOnly ) {
-  const InputID  fire   = input.NewAction( "test.fire", "Test.Fire" );
-  const EntityID entity = Spawn( input.CreateLayer(), { fire } );
+  const InputID    fire     = input.NewAction( "test.fire", "Test.Fire" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { fire } );
   input.MapAction( MouseButton::Left, Trigger::Pressed, fire );
   EXPECT_TRUE( input.FollowsDefaults( fire ) );
 
@@ -849,12 +846,12 @@ TEST_F( InputSystemTest, BindingAddsToTheCurrentBindingsOnly ) {
   Press( Key::F );
   Release( Key::F );
   PressButton( MouseButton::Left );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f }, { fire, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { fire, Trigger::Pressed, 1.0f }, { fire, Trigger::Released, 0.0f }, { fire, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, UnbindingRemovesBothTriggersOfTheControl ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
   input.MapAction( Key::W, Trigger::Pressed, jump );
@@ -866,12 +863,12 @@ TEST_F( InputSystemTest, UnbindingRemovesBothTriggersOfTheControl ) {
   Press( Key::Space );
   Release( Key::Space );
   Press( Key::W );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, ClearingLeavesAnInputUnboundUntilReset ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
   input.ClearBindings( jump );
@@ -894,7 +891,7 @@ TEST_F( InputSystemTest, ClearingLeavesAnInputUnboundUntilReset ) {
   Release( Key::W );
   Press( Key::Space );
   Press( Key::W );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, InputsBoundToFindsInputsSharingAControl ) {
@@ -955,8 +952,8 @@ TEST_F( InputSystemTest, DefaultBindingsCompareInAnyOrder ) {
 }
 
 TEST_F( InputSystemTest, StateBindingsCarryValuesAndKeepPollingRight ) {
-  const InputID  move   = input.NewState( "test.move", "Test.Move", 0.0f, -10.0f, 10.0f );
-  const EntityID entity = Spawn( input.CreateLayer(), { move } );
+  const InputID    move     = input.NewState( "test.move", "Test.Move", 0.0f, -10.0f, 10.0f );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { move } );
   input.MapState( Key::D, move, 1.0f );
   input.MapState( Key::A, move, -1.0f );
 
@@ -986,7 +983,7 @@ TEST_F( InputSystemTest, StateBindingsCarryValuesAndKeepPollingRight ) {
   input.ClearBindings( move );
   Pump();
   EXPECT_EQ( input.State( move ), 0.0f );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 2.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, -3.0f }, { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 2.0f }, { move, Trigger::Changed, -1.0f }, { move, Trigger::Changed, -3.0f }, { move, Trigger::Changed, 0.0f } } ) );
 
   // A state's later defaults are registered for polling even while they are not bound.
   input.MapState( Key::S, move, -1.0f );
@@ -1000,8 +997,8 @@ TEST_F( InputSystemTest, BindingChangesDuringDispatchApplyAfterTheEvent ) {
   const InputID move   = input.NewState( "test.move", "Test.Move" );
   input.MapAction( Key::Space, Trigger::Pressed, first );
   input.MapAction( Key::Space, Trigger::Pressed, second );
-  auto           seen   = std::vector<size_t>{};
-  const EntityID entity = Spawn( input.CreateLayer(), { first, second, move }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  auto             seen     = std::vector<size_t>{};
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { first, second, move }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     if ( event.input != first || !seen.empty() ) return CONTINUE;
 
     system.Unbind( second, Key::Space );
@@ -1015,7 +1012,7 @@ TEST_F( InputSystemTest, BindingChangesDuringDispatchApplyAfterTheEvent ) {
   // second was unbound while Space's actions were going out, but still fires for this press.
   Press( Key::Space );
   EXPECT_EQ( seen, ( std::vector<size_t>{ 1, 0 } ) );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } } ) );
   EXPECT_EQ( std::vector<ActionBinding>( std::from_range, input.ActionBindings( second ) ), ( std::vector<ActionBinding>{ { Key::Q, Trigger::Pressed } } ) );
 
   // From the next platform event and poll, the new bindings count.
@@ -1024,7 +1021,7 @@ TEST_F( InputSystemTest, BindingChangesDuringDispatchApplyAfterTheEvent ) {
   Release( Key::Space );
   Press( Key::Space );
   Press( Key::Q );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { move, Trigger::Changed, 1.0f }, { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { move, Trigger::Changed, 1.0f }, { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, ResettingDuringDispatchAppliesAfterTheEvent ) {
@@ -1033,8 +1030,8 @@ TEST_F( InputSystemTest, ResettingDuringDispatchAppliesAfterTheEvent ) {
   input.ClearBindings( jump );
   input.MapAction( Key::W, Trigger::Pressed, jump );
   input.Bind( jump, ActionBinding{ .control = Key::W } );
-  auto           followed = std::vector<bool>{};
-  const EntityID entity   = Spawn( input.CreateLayer(), { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  auto             followed = std::vector<bool>{};
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     system.ResetAllBindings();
     followed.push_back( system.FollowsDefaults( jump ) );
     return CONTINUE;
@@ -1044,7 +1041,7 @@ TEST_F( InputSystemTest, ResettingDuringDispatchAppliesAfterTheEvent ) {
   EXPECT_EQ( followed, ( std::vector<bool>{ false } ) );
   EXPECT_TRUE( input.FollowsDefaults( jump ) );
   Press( Key::Space );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, RebindingMisuseFails ) {
@@ -1076,135 +1073,130 @@ TEST_F( InputSystemTest, RebindingMisuseFails ) {
   EXPECT_TRUE( input.ActionBindings( action ).empty() );
 }
 
-// Components and subscriptions
+// Listeners and subscriptions
 
-TEST_F( InputSystemTest, EventsOnlyReachSubscribedComponents ) {
+TEST_F( InputSystemTest, EventsOnlyReachSubscribedListeners ) {
   const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
   const InputID      duck  = input.NewAction( "test.duck", "Test.Duck" );
   const InputLayerID layer = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::C, Trigger::Pressed, duck );
 
-  auto       jumper   = std::make_unique<MockInputComponent>();
-  auto       ducker   = std::make_unique<MockInputComponent>();
-  const auto jumperID = registry.CreateEntity();
-  const auto duckerID = registry.CreateEntity();
-  EXPECT_CALL( *jumper, OnInputEvent( jumperID, ::testing::Field( &InputEvent::input, jump ), ::testing::Ref( input ) ) ).WillOnce( ::testing::Return( CONTINUE ) );
-  EXPECT_CALL( *ducker, OnInputEvent ).Times( 0 );
-  input.AddComponent( layer, jumperID, std::move( jumper ), { jump } );
-  input.AddComponent( layer, duckerID, std::move( ducker ), { duck } );
+  auto jumper = MockInputListener{};
+  auto ducker = MockInputListener{};
+  EXPECT_CALL( jumper, OnInputEvent( ::testing::Field( &InputEvent::input, jump ), ::testing::Ref( input ) ) ).WillOnce( ::testing::Return( CONTINUE ) );
+  EXPECT_CALL( ducker, OnInputEvent ).Times( 0 );
+  input.AddListener( layer, jumper, { jump } );
+  input.AddListener( layer, ducker, { duck } );
 
   Tap( Key::Space );
+  input.RemoveListener( jumper );
+  input.RemoveListener( ducker );
 }
 
 TEST_F( InputSystemTest, SubscribeAndUnsubscribe ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputID  duck   = input.NewAction( "test.duck", "Test.Duck" );
-  const EntityID entity = Spawn( input.CreateLayer(), {} );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID    duck     = input.NewAction( "test.duck", "Test.Duck" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), {} );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::C, Trigger::Pressed, duck );
-  EXPECT_FALSE( input.IsSubscribed( entity, jump ) );
+  EXPECT_FALSE( input.IsSubscribed( Listener( listener ), jump ) );
 
-  input.Subscribe( entity, jump );
-  input.Subscribe( entity, jump ); // Already subscribed: nothing happens.
-  EXPECT_TRUE( input.IsSubscribed( entity, jump ) );
-  EXPECT_FALSE( input.IsSubscribed( entity, duck ) );
+  input.Subscribe( Listener( listener ), jump );
+  input.Subscribe( Listener( listener ), jump ); // Already subscribed: nothing happens.
+  EXPECT_TRUE( input.IsSubscribed( Listener( listener ), jump ) );
+  EXPECT_FALSE( input.IsSubscribed( Listener( listener ), duck ) );
   Tap( Key::Space );
   Tap( Key::C );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
 
-  input.Unsubscribe( entity, jump );
-  input.Unsubscribe( entity, jump ); // Not subscribed: nothing happens.
-  EXPECT_FALSE( input.IsSubscribed( entity, jump ) );
+  input.Unsubscribe( Listener( listener ), jump );
+  input.Unsubscribe( Listener( listener ), jump ); // Not subscribed: nothing happens.
+  EXPECT_FALSE( input.IsSubscribed( Listener( listener ), jump ) );
   Tap( Key::Space );
   EXPECT_EQ( log.size(), 1 );
 }
 
 TEST_F( InputSystemTest, DuplicateSubscriptionsCountOnce ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, jump } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump, jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   Tap( Key::Space );
-  EXPECT_EQ( EventsOf( entity ).size(), 1 );
+  EXPECT_EQ( EventsOf( listener ).size(), 1 );
 }
 
-TEST_F( InputSystemTest, ComponentMisuseFails ) {
-  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID layer  = input.CreateLayer();
-  const EntityID     entity = registry.CreateEntity();
-  const EntityID     bare   = registry.CreateEntity();
-  const EntityID     dead   = registry.CreateEntity();
-  registry.DestroyEntity( dead );
+TEST_F( InputSystemTest, ListenerMisuseFails ) {
+  const InputID      jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID layer    = input.CreateLayer();
+  const ListenerID   listener = NewRecorder();
+  const ListenerID   bare     = NewRecorder();
 
-  EXPECT_THROW( input.AddComponent( layer, entity, nullptr, { jump } ), Failure );
-  EXPECT_THROW( input.AddComponent( 999, entity, MakeRecorder(), { jump } ), Failure );
-  EXPECT_THROW( input.AddComponent( layer, entity, MakeRecorder(), { 999 } ), Failure );
-  EXPECT_THROW( input.AddComponent( layer, dead, MakeRecorder(), { jump } ), Failure );
-  EXPECT_FALSE( input.HasComponent( entity ) );
+  EXPECT_THROW( input.AddListener( 999, Listener( listener ), { jump } ), Failure );
+  EXPECT_THROW( input.AddListener( layer, Listener( listener ), { 999 } ), Failure );
+  EXPECT_FALSE( input.HasListener( Listener( listener ) ) );
 
-  input.AddComponent( layer, entity, MakeRecorder(), { jump } );
-  EXPECT_TRUE( input.HasComponent( entity ) );
-  EXPECT_NE( input.FindComponent( entity ), nullptr );
-  EXPECT_THROW( input.AddComponent( layer, entity, MakeRecorder(), { jump } ), Failure );
+  input.AddListener( layer, Listener( listener ), { jump } );
+  EXPECT_TRUE( input.HasListener( Listener( listener ) ) );
 
-  EXPECT_THROW( input.RemoveComponent( bare ), Failure );
-  EXPECT_THROW( input.Subscribe( bare, jump ), Failure );
-  EXPECT_THROW( input.Unsubscribe( bare, jump ), Failure );
-  EXPECT_THROW( input.Subscribe( entity, 999 ), Failure );
-  EXPECT_FAILURE( input.IsSubscribed( entity, 999 ) );
-  EXPECT_FALSE( input.IsSubscribed( bare, jump ) );
-  EXPECT_EQ( input.FindComponent( bare ), nullptr );
+  EXPECT_THROW( input.RemoveListener( Listener( bare ) ), Failure );
+  EXPECT_THROW( input.Subscribe( Listener( bare ), jump ), Failure );
+  EXPECT_THROW( input.Unsubscribe( Listener( bare ), jump ), Failure );
+  EXPECT_THROW( input.Subscribe( Listener( listener ), 999 ), Failure );
+  EXPECT_FAILURE( input.IsSubscribed( Listener( listener ), 999 ) );
+  EXPECT_FALSE( input.IsSubscribed( Listener( bare ), jump ) );
+  EXPECT_FALSE( input.HasListener( Listener( bare ) ) );
 }
 
-TEST_F( InputSystemTest, RemoveComponentDeletesItAtOnce ) {
-  const InputID jump    = input.NewAction( "test.jump", "Test.Jump" );
-  auto          deleted = false;
+TEST_F( InputSystemTest, AListenerIsRegisteredOnceInOneLayer ) {
+  const InputID      jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID top      = input.CreateLayer();
+  const InputLayerID bottom   = input.CreateLayer();
+  const ListenerID   listener = AddRecorder( top, { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump }, {}, &deleted );
 
-  input.RemoveComponent( entity );
-  EXPECT_TRUE( deleted );
-  EXPECT_FALSE( input.HasComponent( entity ) );
-  EXPECT_TRUE( registry.IsAlive( entity ) );
+  EXPECT_THROW( input.AddListener( top, Listener( listener ), { jump } ), Failure );
+  EXPECT_THROW( input.AddListener( bottom, Listener( listener ), { jump } ), Failure );
+  Tap( Key::Space );
+  EXPECT_EQ( EventsOf( listener ).size(), 1 );
+
+  // Adding it again during dispatch fails when applied, once the event has been delivered.
+  const ListenerID adder = AddRecorder( bottom, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    system.AddListener( bottom, Listener( listener ), { jump } );
+    return CONTINUE;
+  } );
+  EXPECT_THROW( Press( Key::Space ), Failure );
+  EXPECT_EQ( EventsOf( listener ).size(), 2 );
+  EXPECT_EQ( EventsOf( adder ).size(), 1 );
+}
+
+TEST_F( InputSystemTest, RemoveListenerStopsItsEventsAtOnce ) {
+  const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump } );
+
+  input.RemoveListener( Listener( listener ) );
+  EXPECT_FALSE( input.HasListener( Listener( listener ) ) );
+  EXPECT_FALSE( input.IsSubscribed( Listener( listener ), jump ) );
   Tap( Key::Space );
   EXPECT_TRUE( log.empty() );
 
-  // The entity can be given a new component afterwards.
-  input.AddComponent( input.CreateLayer(), entity, MakeRecorder(), { jump } );
+  // It can be registered again afterwards, in any layer.
+  input.AddListener( input.CreateLayer(), Listener( listener ), { jump } );
   Tap( Key::Space );
-  EXPECT_EQ( EventsOf( entity ).size(), 1 );
+  EXPECT_EQ( EventsOf( listener ).size(), 1 );
 }
 
-TEST_F( InputSystemTest, DestroyingAnEntityDeletesItsComponent ) {
-  const InputID      jump    = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID layer   = input.CreateLayer();
-  auto               deleted = false;
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID entity = Spawn( layer, { jump }, {}, &deleted );
-
-  registry.DestroyEntity( entity );
-  EXPECT_TRUE( deleted );
-  EXPECT_FALSE( registry.IsAlive( entity ) );
-
-  // The reused index belongs to a new entity, which must not inherit the old subscriptions.
-  const EntityID newcomer = registry.CreateEntity();
-  EXPECT_EQ( skye::EntityRegistry::IndexOf( newcomer ), skye::EntityRegistry::IndexOf( entity ) );
-  input.AddComponent( layer, newcomer, MakeRecorder(), {} );
-  Tap( Key::Space );
-  EXPECT_TRUE( log.empty() );
-}
-
-TEST_F( InputSystemTest, DestroyingTheSystemDeletesRemainingComponents ) {
-  // The fixture's system already uses the fixture's registry.
-  auto deleted       = false;
-  auto otherRegistry = skye::EntityRegistry{};
-  auto otherConfig   = skye::ConfigManager{ storage };
+TEST_F( InputSystemTest, TheSystemNeverDeletesItsListeners ) {
+  const ListenerID listener    = NewRecorder();
+  auto             otherConfig = skye::ConfigManager{ storage };
   {
-    auto           system = InputSystem{ otherRegistry, service, otherConfig };
-    const EntityID entity = otherRegistry.CreateEntity();
-    system.AddComponent( system.CreateLayer(), entity, MakeRecorder( {}, &deleted ), {} );
+    auto system = InputSystem{ service, otherConfig };
+    system.AddListener( system.CreateLayer(), Listener( listener ), {} );
   }
-  EXPECT_TRUE( deleted );
+
+  // Still usable: the system only borrowed it.
+  EXPECT_EQ( Listener( listener ).OnInputEvent( InputEvent{}, input ), CONTINUE );
+  EXPECT_EQ( log.size(), 1 );
 }
 
 // Layers
@@ -1214,12 +1206,12 @@ TEST_F( InputSystemTest, LayersDefaultToCreationOrder ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID low  = Spawn( bottom, { jump } );
-  const EntityID high = Spawn( top, { jump } );
+  const ListenerID low  = AddRecorder( bottom, { jump } );
+  const ListenerID high = AddRecorder( top, { jump } );
 
   EXPECT_EQ( std::vector<InputLayerID>( input.LayerOrder().begin(), input.LayerOrder().end() ), ( std::vector<InputLayerID>{ top, bottom } ) );
   Tap( Key::Space );
-  EXPECT_EQ( Recipients(), ( std::vector<EntityID>{ high, low } ) );
+  EXPECT_EQ( Recipients(), ( std::vector<ListenerID>{ high, low } ) );
 }
 
 TEST_F( InputSystemTest, SetLayerOrderChangesPriority ) {
@@ -1228,20 +1220,20 @@ TEST_F( InputSystemTest, SetLayerOrderChangesPriority ) {
   const InputLayerID second = input.CreateLayer();
   const InputLayerID third  = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID a = Spawn( first, { jump } );
-  const EntityID b = Spawn( second, { jump } );
-  const EntityID c = Spawn( third, { jump } );
+  const ListenerID a = AddRecorder( first, { jump } );
+  const ListenerID b = AddRecorder( second, { jump } );
+  const ListenerID c = AddRecorder( third, { jump } );
 
   input.SetLayerOrder( { third, first, second } );
   Tap( Key::Space );
-  EXPECT_EQ( Recipients(), ( std::vector<EntityID>{ c, a, b } ) );
+  EXPECT_EQ( Recipients(), ( std::vector<ListenerID>{ c, a, b } ) );
 
   // Layers created afterwards go last.
   const InputLayerID fourth = input.CreateLayer();
-  const EntityID     d      = Spawn( fourth, { jump } );
+  const ListenerID   d      = AddRecorder( fourth, { jump } );
   log.clear();
   Tap( Key::Space );
-  EXPECT_EQ( Recipients(), ( std::vector<EntityID>{ c, a, b, d } ) );
+  EXPECT_EQ( Recipients(), ( std::vector<ListenerID>{ c, a, b, d } ) );
 }
 
 TEST_F( InputSystemTest, SetLayerOrderMustListEveryLayerOnce ) {
@@ -1267,9 +1259,9 @@ TEST_F( InputSystemTest, ConsumingStopsLowerLayersButNotTheSameLayer ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID consumer = Spawn( top, { jump }, CONSUME );
-  const EntityID sibling  = Spawn( top, { jump } );
-  const EntityID below    = Spawn( bottom, { jump } );
+  const ListenerID consumer = AddRecorder( top, { jump }, CONSUME );
+  const ListenerID sibling  = AddRecorder( top, { jump } );
+  const ListenerID below    = AddRecorder( bottom, { jump } );
 
   Tap( Key::Space );
   EXPECT_EQ( EventsOf( consumer ).size(), 1 );
@@ -1284,8 +1276,8 @@ TEST_F( InputSystemTest, ConsumingOnlyAffectsTheConsumedEvent ) {
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::C, Trigger::Pressed, duck );
-  Spawn( top, { jump }, CONSUME );
-  const EntityID below = Spawn( bottom, { jump, duck } );
+  AddRecorder( top, { jump }, CONSUME );
+  const ListenerID below = AddRecorder( bottom, { jump, duck } );
 
   Tap( Key::Space );
   Tap( Key::C );
@@ -1297,8 +1289,8 @@ TEST_F( InputSystemTest, LayersWithoutSubscribersDoNotConsume ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  Spawn( top, {}, CONSUME );
-  const EntityID below = Spawn( bottom, { jump } );
+  AddRecorder( top, {}, CONSUME );
+  const ListenerID below = AddRecorder( bottom, { jump } );
 
   Tap( Key::Space );
   EXPECT_EQ( EventsOf( below ).size(), 1 );
@@ -1311,18 +1303,18 @@ TEST_F( InputSystemTest, SubscribeDuringDispatchAppliesAfterTheEvent ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID late = Spawn( bottom, {} );
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
-    if ( system.IsSubscribed( late, jump ) ) return CONTINUE;
+  const ListenerID late = AddRecorder( bottom, {} );
+  AddRecorder( top, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    if ( system.IsSubscribed( Listener( late ), jump ) ) return CONTINUE;
 
-    system.Subscribe( late, jump );
-    EXPECT_FALSE( system.IsSubscribed( late, jump ) );
+    system.Subscribe( Listener( late ), jump );
+    EXPECT_FALSE( system.IsSubscribed( Listener( late ), jump ) );
     return CONTINUE;
   } );
 
   Tap( Key::Space );
   EXPECT_TRUE( EventsOf( late ).empty() );
-  EXPECT_TRUE( input.IsSubscribed( late, jump ) );
+  EXPECT_TRUE( input.IsSubscribed( Listener( late ), jump ) );
 
   Tap( Key::Space );
   EXPECT_EQ( EventsOf( late ).size(), 1 );
@@ -1333,9 +1325,9 @@ TEST_F( InputSystemTest, UnsubscribeDuringDispatchAppliesAfterTheEvent ) {
   const InputLayerID top    = input.CreateLayer();
   const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID leaving = Spawn( bottom, { jump } );
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
-    system.Unsubscribe( leaving, jump );
+  const ListenerID leaving = AddRecorder( bottom, { jump } );
+  AddRecorder( top, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    system.Unsubscribe( Listener( leaving ), jump );
     return CONTINUE;
   } );
 
@@ -1345,63 +1337,166 @@ TEST_F( InputSystemTest, UnsubscribeDuringDispatchAppliesAfterTheEvent ) {
   EXPECT_EQ( EventsOf( leaving ).size(), 1 );
 }
 
-TEST_F( InputSystemTest, AddAndRemoveComponentDuringDispatchApplyAfterTheEvent ) {
-  const InputID      jump    = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID top     = input.CreateLayer();
-  const InputLayerID bottom  = input.CreateLayer();
-  const EntityID     added   = registry.CreateEntity();
-  auto               deleted = false;
+TEST_F( InputSystemTest, AddListenerDuringDispatchAppliesAfterTheEvent ) {
+  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID top    = input.CreateLayer();
+  const InputLayerID bottom = input.CreateLayer();
+  const ListenerID   added  = NewRecorder();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID removed = Spawn( bottom, { jump }, {}, &deleted );
 
   auto calls = 0;
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  AddRecorder( top, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     if ( calls++ > 0 ) return CONTINUE;
 
-    system.AddComponent( bottom, added, MakeRecorder(), { jump } );
-    system.RemoveComponent( removed );
-    EXPECT_FALSE( system.HasComponent( added ) );
-    EXPECT_TRUE( system.HasComponent( removed ) );
+    system.AddListener( bottom, Listener( added ), { jump } );
+    EXPECT_FALSE( system.HasListener( Listener( added ) ) );
     return CONTINUE;
   } );
 
-  // A removed component still receives the event during which it was removed.
   Tap( Key::Space );
-  EXPECT_EQ( EventsOf( removed ).size(), 1 );
   EXPECT_TRUE( EventsOf( added ).empty() );
-  EXPECT_TRUE( deleted );
-  EXPECT_TRUE( input.HasComponent( added ) );
-  EXPECT_FALSE( input.HasComponent( removed ) );
+  EXPECT_TRUE( input.HasListener( Listener( added ) ) );
 
   Tap( Key::Space );
-  EXPECT_EQ( EventsOf( removed ).size(), 1 );
   EXPECT_EQ( EventsOf( added ).size(), 1 );
 }
 
-TEST_F( InputSystemTest, ComponentsCanRemoveAndReplaceThemselves ) {
-  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID layer = input.CreateLayer();
-  auto               first = false;
+TEST_F( InputSystemTest, AListenerRemovedDuringDispatchReceivesNothingMore ) {
+  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID top    = input.CreateLayer();
+  const InputLayerID bottom = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const auto replace = [&]( EntityID self, const InputEvent &, InputSystem & system ) {
-    system.RemoveComponent( self );
-    system.AddComponent( layer, self, MakeRecorder(), { jump } );
+  const ListenerID removed = AddRecorder( bottom, { jump } );
+
+  auto calls = 0;
+  AddRecorder( top, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    if ( calls++ > 0 ) return CONTINUE;
+
+    // Its registration changes after the event, but it is silenced at once.
+    system.RemoveListener( Listener( removed ) );
+    EXPECT_TRUE( system.HasListener( Listener( removed ) ) );
     return CONTINUE;
-  };
-  const EntityID entity = Spawn( layer, { jump }, replace, &first );
+  } );
 
   Tap( Key::Space );
-  EXPECT_TRUE( first );
+  EXPECT_TRUE( EventsOf( removed ).empty() );
+  EXPECT_FALSE( input.HasListener( Listener( removed ) ) );
+
   Tap( Key::Space );
-  EXPECT_EQ( EventsOf( entity ).size(), 2 );
+  EXPECT_TRUE( EventsOf( removed ).empty() );
+}
+
+TEST_F( InputSystemTest, ARemovedListenerCanBeDestroyedDuringDispatch ) {
+  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID      move   = input.NewState( "test.move", "Test.Move" );
+  const InputLayerID top    = input.CreateLayer();
+  const InputLayerID bottom = input.CreateLayer();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapState( Key::Space, move, 1.0f );
+  const ListenerID victim = AddRecorder( bottom, { jump, move } );
+  const ListenerID other  = AddRecorder( bottom, { move } );
+
+  // Removes and destroys the lower layer's listener, which ASan would flag if it were called afterwards.
+  AddRecorder( top, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    if ( !listeners[victim] ) return CONTINUE;
+
+    system.RemoveListener( Listener( victim ) );
+    listeners[victim].reset();
+    return CONTINUE;
+  } );
+
+  Press( Key::Space );
+  Pump();
+  EXPECT_TRUE( EventsOf( victim ).empty() );
+  EXPECT_EQ( EventsOf( other ), ( Events{ { move, Trigger::Changed, 1.0f } } ) );
+}
+
+TEST_F( InputSystemTest, ListenersInOneLayerCanRemoveEachOtherDuringDispatch ) {
+  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID layer = input.CreateLayer();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+
+  // Whichever of the two runs first removes and destroys the other, so exactly one receives the event.
+  auto ids   = std::vector<ListenerID>( 2 );
+  auto rival = [&]( size_t other ) {
+    return [&, other]( ListenerID, const InputEvent &, InputSystem & system ) {
+      if ( listeners[ids[other]] ) {
+        system.RemoveListener( Listener( ids[other] ) );
+        listeners[ids[other]].reset();
+      }
+      return CONTINUE;
+    };
+  };
+  ids[0] = AddRecorder( layer, { jump }, rival( 1 ) );
+  ids[1] = AddRecorder( layer, { jump }, rival( 0 ) );
+
+  Tap( Key::Space );
+  EXPECT_EQ( log.size(), 1 );
+  EXPECT_NE( listeners[ids[0]] == nullptr, listeners[ids[1]] == nullptr );
+}
+
+TEST_F( InputSystemTest, ListenersCanMoveThemselvesToAnotherLayer ) {
+  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const InputLayerID top    = input.CreateLayer();
+  const InputLayerID bottom = input.CreateLayer();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+
+  // Moves itself from the bottom layer to the top one, the first time: its consuming neighbour in the bottom layer no
+  // longer stops it, and still receives the event that moved it.
+  auto       moved = false;
+  const auto move  = [&]( ListenerID self, const InputEvent &, InputSystem & system ) {
+    if ( moved ) return CONTINUE;
+
+    moved = true;
+    system.RemoveListener( Listener( self ) );
+    system.AddListener( top, Listener( self ), { jump } );
+    return CONTINUE;
+  };
+  const ListenerID mover    = AddRecorder( bottom, { jump }, move );
+  const ListenerID consumer = AddRecorder( bottom, { jump }, CONSUME );
+
+  Tap( Key::Space );
+  EXPECT_EQ( EventsOf( consumer ).size(), 1 );
+  EXPECT_TRUE( input.HasListener( Listener( mover ) ) );
+
+  log.clear();
+  Tap( Key::Space );
+  EXPECT_EQ( Recipients(), ( std::vector<ListenerID>{ mover, consumer } ) );
+}
+
+TEST_F( InputSystemTest, CallsAboutAListenerDuringDispatchApplyInCallOrder ) {
+  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID      duck  = input.NewAction( "test.duck", "Test.Duck" );
+  const InputLayerID layer = input.CreateLayer();
+  const ListenerID   added = NewRecorder();
+  input.MapAction( Key::Space, Trigger::Pressed, jump );
+  input.MapAction( Key::C, Trigger::Pressed, duck );
+
+  // Subscribing a listener that only an earlier deferred call registers works, as it is checked when applied.
+  auto calls = 0;
+  AddRecorder( layer, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
+    if ( calls++ > 0 ) return CONTINUE;
+
+    system.AddListener( layer, Listener( added ), {} );
+    system.Subscribe( Listener( added ), duck );
+    system.Subscribe( Listener( added ), jump );
+    system.Unsubscribe( Listener( added ), jump );
+    return CONTINUE;
+  } );
+
+  EXPECT_NO_THROW( Tap( Key::Space ) );
+  EXPECT_TRUE( input.IsSubscribed( Listener( added ), duck ) );
+  EXPECT_FALSE( input.IsSubscribed( Listener( added ), jump ) );
+  Tap( Key::C );
+  EXPECT_EQ( EventsOf( added ), ( Events{ { duck, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, MappingDuringDispatchAppliesAfterTheEvent ) {
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
   const InputID move = input.NewState( "test.move", "Test.Move" );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  auto           mapped = false;
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, move }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  auto             mapped   = false;
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump, move }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     if ( event.input != jump || mapped ) return CONTINUE;
 
     mapped = true;
@@ -1414,10 +1509,10 @@ TEST_F( InputSystemTest, MappingDuringDispatchAppliesAfterTheEvent ) {
   Press( Key::Space );
   Press( Key::Enter );
   Press( Key::D );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f } } ) );
 
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { jump, Trigger::Pressed, 1.0f }, { move, Trigger::Changed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, APlatformEventsActionsAreDeliveredOneAtATimeInBindingOrder ) {
@@ -1429,9 +1524,9 @@ TEST_F( InputSystemTest, APlatformEventsActionsAreDeliveredOneAtATimeInBindingOr
   input.MapAction( Key::E, Trigger::Pressed, first );
   input.MapAction( Key::E, Trigger::Released, first );
   input.MapAction( Key::E, Trigger::Pressed, third );
-  const EntityID late    = Spawn( layer, {} );
-  const EntityID watcher = Spawn( layer, { first, second, third }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
-    if ( event.input == second ) system.Subscribe( late, third );
+  const ListenerID late    = AddRecorder( layer, {} );
+  const ListenerID watcher = AddRecorder( layer, { first, second, third }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
+    if ( event.input == second ) system.Subscribe( Listener( late ), third );
     return CONTINUE;
   } );
 
@@ -1447,15 +1542,15 @@ TEST_F( InputSystemTest, MappingAnActionDuringAPlatformEventsDeliveryFiresFromTh
   const InputID second = input.NewAction( "test.second", "Test.Second" );
   input.MapAction( Key::Space, Trigger::Pressed, first );
   input.MapAction( Key::Space, Trigger::Pressed, second );
-  auto           added  = std::vector<InputID>{};
-  const EntityID entity = Spawn( input.CreateLayer(), { first, second }, [&]( EntityID self, const InputEvent & event, InputSystem & system ) {
+  auto             added    = std::vector<InputID>{};
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { first, second }, [&]( ListenerID self, const InputEvent & event, InputSystem & system ) {
     if ( event.input != first || !added.empty() ) return CONTINUE;
 
     // Several, so Space's bindings grow past their capacity while they are being walked.
     for ( auto i = 0; i < 8; ++i ) {
       const InputID action = system.NewAction( std::format( "test.extra_{}", i ), "Test.Extra" );
       system.MapAction( Key::Space, Trigger::Pressed, action );
-      system.Subscribe( self, action );
+      system.Subscribe( Listener( self ), action );
       added.push_back( action );
     }
     return CONTINUE;
@@ -1470,22 +1565,22 @@ TEST_F( InputSystemTest, MappingAnActionDuringAPlatformEventsDeliveryFiresFromTh
   auto expected = Events{ { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f }, { first, Trigger::Pressed, 1.0f }, { second, Trigger::Pressed, 1.0f } };
   for ( const InputID action : added )
     expected.emplace_back( action, Trigger::Pressed, 1.0f );
-  EXPECT_EQ( EventsOf( entity ), expected );
+  EXPECT_EQ( EventsOf( listener ), expected );
 }
 
 TEST_F( InputSystemTest, LayerChangesDuringDispatchApplyAfterTheEvent ) {
   const InputID      jump = input.NewAction( "test.jump", "Test.Jump" );
   const InputLayerID base = input.CreateLayer();
   input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID popup  = registry.CreateEntity();
-  auto           opened = false;
-  Spawn( base, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
+  const ListenerID popup  = NewRecorder( CONSUME );
+  auto             opened = false;
+  AddRecorder( base, { jump }, [&]( ListenerID, const InputEvent &, InputSystem & system ) {
     if ( opened ) return CONTINUE;
 
     opened                   = true;
     const InputLayerID layer = system.CreateLayer();
     system.SetLayerOrder( { layer, base } );
-    system.AddComponent( layer, popup, MakeRecorder( CONSUME ), { jump } );
+    system.AddListener( layer, Listener( popup ), { jump } );
     EXPECT_EQ( system.LayerOrder().size(), 1 );
     return CONTINUE;
   } );
@@ -1497,32 +1592,7 @@ TEST_F( InputSystemTest, LayerChangesDuringDispatchApplyAfterTheEvent ) {
   // The new top layer consumes the event before the base layer sees it.
   log.clear();
   Tap( Key::Space );
-  EXPECT_EQ( Recipients(), ( std::vector<EntityID>{ popup } ) );
-}
-
-TEST_F( InputSystemTest, DeferredCallsForAnEntityDestroyedFirstAreDropped ) {
-  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID top    = input.CreateLayer();
-  const InputLayerID bottom = input.CreateLayer();
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID doomed = Spawn( bottom, {} );
-  const EntityID fresh  = registry.CreateEntity();
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
-    if ( !registry.IsAlive( doomed ) ) return CONTINUE;
-
-    system.Subscribe( doomed, jump );
-    system.RemoveComponent( doomed );
-    system.AddComponent( bottom, fresh, MakeRecorder(), { jump } );
-    registry.DestroyEntity( doomed );
-    registry.DestroyEntity( fresh );
-    return CONTINUE;
-  } );
-
-  EXPECT_NO_THROW( Tap( Key::Space ) );
-  EXPECT_FALSE( registry.IsAlive( fresh ) );
-  Tap( Key::Space );
-  EXPECT_TRUE( EventsOf( doomed ).empty() );
-  EXPECT_TRUE( EventsOf( fresh ).empty() );
+  EXPECT_EQ( Recipients(), ( std::vector<ListenerID>{ popup } ) );
 }
 
 TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
@@ -1540,7 +1610,7 @@ TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
       ++failures;
     }
   };
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, duck, input.Quit() }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump, duck, input.Quit() }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     if ( event.input != jump ) return CONTINUE;
 
     // Every callback fails, even for events that would deliver nothing.
@@ -1563,13 +1633,13 @@ TEST_F( InputSystemTest, PollingOrHandlingAnEventDuringDispatchFails ) {
   Press( Key::Space );
   EXPECT_EQ( attempts, 12 );
   EXPECT_EQ( failures, 12 );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f } } ) );
 
   // The system is not left in dispatch.
   Release( Key::C );
   Press( Key::C );
   Pump();
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { duck, Trigger::Pressed, 1.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { jump, Trigger::Pressed, 1.0f }, { duck, Trigger::Pressed, 1.0f } } ) );
 }
 
 TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
@@ -1577,7 +1647,7 @@ TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
   const InputID duck = input.NewAction( "test.duck", "Test.Duck" );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::C, Trigger::Pressed, duck );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, duck }, [&]( EntityID, const InputEvent & event, InputSystem & ) {
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump, duck }, [&]( ListenerID, const InputEvent & event, InputSystem & ) {
     if ( event.input == jump ) skye::util::Fail( "Handler failure." );
     return CONTINUE;
   } );
@@ -1585,176 +1655,10 @@ TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
   EXPECT_THROW( Press( Key::Space ), Failure );
 
   // Not stuck in dispatch: changes apply at once and later events are delivered.
-  input.Unsubscribe( entity, jump );
-  EXPECT_FALSE( input.IsSubscribed( entity, jump ) );
+  input.Unsubscribe( Listener( listener ), jump );
+  EXPECT_FALSE( input.IsSubscribed( Listener( listener ), jump ) );
   Tap( Key::C );
-  EXPECT_EQ( EventsOf( entity ).back(), ( std::tuple{ duck, Trigger::Pressed, 1.0f } ) );
-}
-
-// Destroying entities during dispatch
-
-TEST_F( InputSystemTest, DestroyingAnotherEntityDuringDispatchStopsItsEvents ) {
-  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID layer = input.CreateLayer();
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-
-  // Whichever of the two runs first destroys the other, so exactly one receives the event.
-  auto ids   = std::vector<EntityID>( 2 );
-  auto rival = [&]( size_t other ) {
-    return [&, other]( EntityID, const InputEvent &, InputSystem & ) {
-      if ( registry.IsAlive( ids[other] ) ) registry.DestroyEntity( ids[other] );
-      return CONTINUE;
-    };
-  };
-  auto deletedFirst  = false;
-  auto deletedSecond = false;
-  ids[0]             = Spawn( layer, { jump }, rival( 1 ), &deletedFirst );
-  ids[1]             = Spawn( layer, { jump }, rival( 0 ), &deletedSecond );
-
-  Tap( Key::Space );
-  EXPECT_EQ( log.size(), 1 );
-  EXPECT_NE( deletedFirst, deletedSecond );
-  EXPECT_NE( registry.IsAlive( ids[0] ), registry.IsAlive( ids[1] ) );
-}
-
-TEST_F( InputSystemTest, DestroyingALowerLayerEntityDuringDispatchStopsItsEvents ) {
-  const InputID      jump    = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID top     = input.CreateLayer();
-  const InputLayerID bottom  = input.CreateLayer();
-  auto               deleted = false;
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-  const EntityID victim = Spawn( bottom, { jump }, {}, &deleted );
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & ) {
-    registry.DestroyEntity( victim );
-    EXPECT_FALSE( deleted ); // Deleted only once the dispatch ends.
-    return CONTINUE;
-  } );
-
-  Tap( Key::Space );
-  EXPECT_TRUE( EventsOf( victim ).empty() );
-  EXPECT_TRUE( deleted );
-}
-
-// Without generations (Release builds), a destroyed entity's ID is handed out again, so these tests must pass there:
-// the system cannot ask whether an ID is still the entity it meant.
-
-TEST_F( InputSystemTest, ANewEntityInADestroyedEntitysSlotDoesNotReceiveItsEvent ) {
-  const InputID      jump  = input.NewAction( "test.jump", "Test.Jump" );
-  const InputLayerID layer = input.CreateLayer();
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-
-  // Runs first, destroying the entity that would run second and putting a new one in its slot.
-  auto replacement = EntityID{ 0 };
-  auto replaced    = EntityID{ 0 };
-  auto done        = false;
-  Spawn( layer, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
-    if ( done ) return CONTINUE;
-
-    done = true;
-    registry.DestroyEntity( replaced );
-    replacement = registry.CreateEntity();
-    system.AddComponent( layer, replacement, MakeRecorder(), { jump } );
-    return CONTINUE;
-  } );
-  replaced = Spawn( layer, { jump } );
-
-  Tap( Key::Space );
-  EXPECT_EQ( log.size(), 1 );
-  EXPECT_TRUE( EventsOf( replacement ).empty() );
-
-  // The new entity's own component takes part from the next event.
-  Tap( Key::Space );
-  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
-}
-
-TEST_F( InputSystemTest, DeferredCallsAboutADestroyedEntityDoNotReachANewEntityInItsSlot ) {
-  const InputID      jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputID      duck   = input.NewAction( "test.duck", "Test.Duck" );
-  const InputLayerID top    = input.CreateLayer();
-  const InputLayerID bottom = input.CreateLayer();
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-  input.MapAction( Key::C, Trigger::Pressed, duck );
-  const EntityID doomed = Spawn( bottom, {} );
-
-  // Queues calls about the entity, destroys it, and gives a new entity, in the same slot without generations, a
-  // component. The queued calls must not run against the new entity, whether or not they could be told apart.
-  auto replacement = EntityID{ 0 };
-  auto done        = false;
-  Spawn( top, { jump }, [&]( EntityID, const InputEvent &, InputSystem & system ) {
-    if ( done ) return CONTINUE;
-
-    done = true;
-    system.Subscribe( doomed, duck );
-    system.Unsubscribe( doomed, jump );
-    system.RemoveComponent( doomed );
-    registry.DestroyEntity( doomed );
-    replacement = registry.CreateEntity();
-    system.AddComponent( bottom, replacement, MakeRecorder(), { jump } );
-    return CONTINUE;
-  } );
-
-  EXPECT_NO_THROW( Press( Key::Space ) );
-  ASSERT_TRUE( done );
-  EXPECT_TRUE( input.HasComponent( replacement ) );
-  EXPECT_TRUE( input.IsSubscribed( replacement, jump ) );
-  EXPECT_FALSE( input.IsSubscribed( replacement, duck ) );
-
-  // Still subscribed to jump, and the system carries on working with it.
-  Release( Key::Space );
-  Press( Key::Space );
-  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
-  Tap( Key::C );
-  EXPECT_EQ( EventsOf( replacement ).size(), 1 );
-}
-
-// Destroys its own entity, then keeps using its own members: ASan flags this if the object is deleted too early.
-class SelfDestroyingComponent final : public InputComponent {
-private:
-  skye::EntityRegistry & registry_;
-  bool &                 deleted_;
-  int                    calls_{ 0 };
-
-public:
-  explicit SelfDestroyingComponent( skye::EntityRegistry & registry, bool & deleted )
-    : registry_{ registry }
-    , deleted_{ deleted } {}
-
-  ~SelfDestroyingComponent() override {
-    deleted_ = true;
-  }
-
-  InputHandlerResult OnInputEvent( EntityID self, const InputEvent &, InputSystem & ) override {
-    registry_.DestroyEntity( self );
-    ++calls_;
-    EXPECT_FALSE( deleted_ );
-    EXPECT_FALSE( registry_.IsAlive( self ) );
-    EXPECT_EQ( calls_, 1 );
-    return InputHandlerResult::Consume;
-  }
-};
-
-TEST_F( InputSystemTest, AHandlerCanDestroyItsOwnEntity ) {
-  const InputID      jump    = input.NewAction( "test.jump", "Test.Jump" );
-  const InputID      move    = input.NewState( "test.move", "Test.Move" );
-  const InputLayerID top     = input.CreateLayer();
-  const InputLayerID bottom  = input.CreateLayer();
-  auto               deleted = false;
-  input.MapAction( Key::Space, Trigger::Pressed, jump );
-  input.MapState( Key::Space, move, 1.0f );
-
-  const EntityID self = registry.CreateEntity();
-  input.AddComponent( top, self, std::make_unique<SelfDestroyingComponent>( registry, deleted ), { jump, move } );
-  const EntityID below = Spawn( bottom, { jump, move } );
-
-  // Pressing Space fires the action and then, at PollStates(), a state change: the self-destroying component gets the
-  // first and consumes it, but not the second.
-  Press( Key::Space );
-  Pump();
-  Release( Key::Space );
-  Pump();
-  EXPECT_TRUE( deleted );
-  EXPECT_FALSE( registry.IsAlive( self ) );
-  EXPECT_EQ( EventsOf( below ), ( Events{ { move, Trigger::Changed, 1.0f }, { move, Trigger::Changed, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ).back(), ( std::tuple{ duck, Trigger::Pressed, 1.0f } ) );
 }
 
 // Built-in inputs
@@ -1778,7 +1682,7 @@ TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
 }
 
 TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
-  const EntityID entity = Spawn( input.CreateLayer(), { input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowCloseRequested(), input.WindowResized(), input.WindowFocus() } );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { input.MouseMotion(), input.MouseWheel(), input.TextInput(), input.Quit(), input.WindowCloseRequested(), input.WindowResized(), input.WindowFocus() } );
 
   service.SetMousePosition( std::array<float, 2>{ 100, 50 } );
   MoveMouse( std::array<float, 2>{ 10, -5 }, 1ns, 11 );
@@ -1793,7 +1697,7 @@ TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
 
   ASSERT_EQ( log.size(), 8 );
   for ( const Delivery & delivery : log ) {
-    EXPECT_EQ( delivery.entity, entity );
+    EXPECT_EQ( delivery.listener, listener );
     EXPECT_EQ( delivery.event.trigger, Trigger::Occurred );
   }
 
@@ -1828,9 +1732,9 @@ TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
 }
 
 TEST_F( InputSystemTest, ActionsCarryTheirEventsWindow ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const InputID  fire   = input.NewAction( "test.fire", "Test.Fire" );
-  const EntityID entity = Spawn( input.CreateLayer(), { jump, fire } );
+  const InputID    jump     = input.NewAction( "test.jump", "Test.Jump" );
+  const InputID    fire     = input.NewAction( "test.fire", "Test.Fire" );
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { jump, fire } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
   input.MapAction( Key::Space, Trigger::Released, jump );
   input.MapAction( MouseButton::Left, Trigger::Pressed, fire );
@@ -1839,7 +1743,7 @@ TEST_F( InputSystemTest, ActionsCarryTheirEventsWindow ) {
   Release( Key::Space, 2ns );
   PressButton( MouseButton::Left, 3ns, 6 );
   ASSERT_EQ( log.size(), 3 );
-  EXPECT_EQ( log[0].entity, entity );
+  EXPECT_EQ( log[0].listener, listener );
   EXPECT_EQ( log[0].event.window, 5u );
   EXPECT_EQ( log[1].event.window, 0u );
   EXPECT_EQ( log[2].event.input, fire );
@@ -1847,8 +1751,8 @@ TEST_F( InputSystemTest, ActionsCarryTheirEventsWindow ) {
 }
 
 TEST_F( InputSystemTest, WindowCloseRequestsAreNotQuits ) {
-  auto           closed = std::vector<WindowID>{};
-  const EntityID entity = Spawn( input.CreateLayer(), { input.Quit(), input.WindowCloseRequested() }, [&]( EntityID, const InputEvent & event, InputSystem & system ) {
+  auto             closed   = std::vector<WindowID>{};
+  const ListenerID listener = AddRecorder( input.CreateLayer(), { input.Quit(), input.WindowCloseRequested() }, [&]( ListenerID, const InputEvent & event, InputSystem & system ) {
     if ( event.input == system.WindowCloseRequested() ) closed.push_back( event.window );
     return CONTINUE;
   } );
@@ -1856,16 +1760,16 @@ TEST_F( InputSystemTest, WindowCloseRequestsAreNotQuits ) {
   RequestWindowClose( 3 );
   RequestWindowClose( 4 );
   EXPECT_EQ( closed, ( std::vector<WindowID>{ 3, 4 } ) );
-  EXPECT_EQ( EventsOf( entity ), ( Events{ { input.WindowCloseRequested(), Trigger::Occurred, 0.0f }, { input.WindowCloseRequested(), Trigger::Occurred, 0.0f } } ) );
+  EXPECT_EQ( EventsOf( listener ), ( Events{ { input.WindowCloseRequested(), Trigger::Occurred, 0.0f }, { input.WindowCloseRequested(), Trigger::Occurred, 0.0f } } ) );
 
   RequestQuit();
   EXPECT_EQ( closed.size(), 2 );
-  EXPECT_EQ( EventsOf( entity ).back(), ( std::tuple{ input.Quit(), Trigger::Occurred, 0.0f } ) );
+  EXPECT_EQ( EventsOf( listener ).back(), ( std::tuple{ input.Quit(), Trigger::Occurred, 0.0f } ) );
 }
 
 TEST_F( InputSystemTest, TextIsAViewValidDuringTheCallback ) {
   auto seen = std::vector<std::string>{};
-  Spawn( input.CreateLayer(), { input.TextInput() }, [&]( EntityID, const InputEvent & event, InputSystem & ) {
+  AddRecorder( input.CreateLayer(), { input.TextInput() }, [&]( ListenerID, const InputEvent & event, InputSystem & ) {
     seen.emplace_back( event.text );
     return CONTINUE;
   } );
@@ -1878,9 +1782,9 @@ TEST_F( InputSystemTest, TextIsAViewValidDuringTheCallback ) {
 }
 
 TEST_F( InputSystemTest, BuiltInInputsReachOnlySubscribers ) {
-  const InputID  jump   = input.NewAction( "test.jump", "Test.Jump" );
-  const EntityID typist = Spawn( input.CreateLayer(), { input.TextInput() } );
-  const EntityID jumper = Spawn( input.CreateLayer(), { jump } );
+  const InputID    jump   = input.NewAction( "test.jump", "Test.Jump" );
+  const ListenerID typist = AddRecorder( input.CreateLayer(), { input.TextInput() } );
+  const ListenerID jumper = AddRecorder( input.CreateLayer(), { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
   MoveMouse( std::array<float, 2>{ 1, 1 } );
@@ -1894,8 +1798,8 @@ TEST_F( InputSystemTest, BuiltInInputsReachOnlySubscribers ) {
 TEST_F( InputSystemTest, QuitGoesThroughTheLayers ) {
   const InputLayerID menu     = input.CreateLayer();
   const InputLayerID game     = input.CreateLayer();
-  const EntityID     gameSide = Spawn( game, { input.Quit() } );
-  const EntityID     confirm  = Spawn( menu, { input.Quit() }, CONSUME );
+  const ListenerID   gameSide = AddRecorder( game, { input.Quit() } );
+  const ListenerID   confirm  = AddRecorder( menu, { input.Quit() }, CONSUME );
 
   // A top layer can catch the quit request, for example to ask for confirmation first.
   RequestQuit();
@@ -1903,7 +1807,7 @@ TEST_F( InputSystemTest, QuitGoesThroughTheLayers ) {
   EXPECT_EQ( EventsOf( confirm ).size(), 1 );
   EXPECT_TRUE( EventsOf( gameSide ).empty() );
 
-  input.Unsubscribe( confirm, input.Quit() );
+  input.Unsubscribe( Listener( confirm ), input.Quit() );
   RequestQuit();
   Pump();
   EXPECT_EQ( EventsOf( gameSide ).size(), 1 );

@@ -24,7 +24,7 @@ enum class Trigger : uint8_t {
   Occurred
 };
 
-// One input event delivered to input components. Small and trivially copyable; text is a view, not a copy.
+// One input event delivered to input listeners. Small and trivially copyable; text is a view, not a copy.
 struct InputEvent {
   InputID                  input   = 0;
   Trigger                  trigger = Trigger::Pressed;

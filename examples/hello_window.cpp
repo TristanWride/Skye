@@ -30,25 +30,8 @@ constexpr std::array<uint32_t, 6>             SQUARE_INDICES   = { 0, 1, 2, 2, 1
 constexpr std::array<std::array<float, 2>, 3> TRIANGLE_POSITIONS = { { { 0, 1 }, { -1, -1 }, { 1, -1 } } };
 constexpr std::array<uint32_t, 3>             TRIANGLE_INDICES   = { 0, 1, 2 };
 
-// Notes when the user asks to close the window or to quit.
-class CloseComponent final : public skye::input::InputComponent {
-private:
-  skye::WindowID window_;
-  bool &         closing_;
-
-public:
-  explicit CloseComponent( skye::WindowID window, bool & closing )
-    : window_{ window }
-    , closing_{ closing } {}
-
-  skye::input::InputHandlerResult OnInputEvent( skye::EntityID, const skye::input::InputEvent & event, skye::input::InputSystem & input ) override {
-    if ( event.input == input.Quit() || ( event.input == input.WindowCloseRequested() && event.window == window_ ) )
-      closing_ = true;
-    return skye::input::InputHandlerResult::Continue;
-  }
-};
-
-class HelloWindow final : public skye::App {
+// Listens for the user asking to close the window or to quit, and stops when they do.
+class HelloWindow final : public skye::App, public skye::input::InputListener {
 private:
   skye::AppContext & context_;
   skye::WindowID     window_;
@@ -69,7 +52,7 @@ public:
     , rectangle_{ context.registry.CreateEntity() }
     , arrow_{ context.registry.CreateEntity() } {
     skye::input::InputSystem & input = context_.input;
-    input.AddComponent( input.CreateLayer(), camera_, std::make_unique<CloseComponent>( window_, closing_ ), { input.Quit(), input.WindowCloseRequested() } );
+    input.AddListener( input.CreateLayer(), *this, { input.Quit(), input.WindowCloseRequested() } );
 
     // The camera shows 100 window coordinates per world unit. The rectangle is the square scaled to 3 x 2; the
     // triangle is drawn over it, on a higher layer.
@@ -82,6 +65,7 @@ public:
   }
 
   ~HelloWindow() override {
+    context_.input.RemoveListener( *this );
     for ( const skye::EntityID entity : { camera_, rectangle_, arrow_ } )
       context_.registry.DestroyEntity( entity );
     context_.render.DestroyMesh( square_ );
@@ -91,6 +75,12 @@ public:
 
   skye::AppResult Iterate( const skye::FrameTime & ) override {
     return closing_ ? skye::AppResult::Success : skye::AppResult::Continue;
+  }
+
+  skye::input::InputHandlerResult OnInputEvent( const skye::input::InputEvent & event, skye::input::InputSystem & input ) override {
+    if ( event.input == input.Quit() || ( event.input == input.WindowCloseRequested() && event.window == window_ ) )
+      closing_ = true;
+    return skye::input::InputHandlerResult::Continue;
   }
 };
 

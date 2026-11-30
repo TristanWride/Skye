@@ -1,6 +1,4 @@
 #include "skye/Config.hpp"
-#include "skye/Entity.hpp"
-#include "skye/EntityID.hpp"
 #include "skye/IDConfig.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
@@ -450,15 +448,15 @@ TEST_F( SDLInputServiceTest, MouseFocusWindowMapsSDLsMouseFocus ) {
 namespace {
 
 // Logs the events it receives.
-class LoggingComponent final : public skye::input::InputComponent {
+class LoggingListener final : public skye::input::InputListener {
 private:
   std::vector<skye::input::InputEvent> & log_;
 
 public:
-  explicit LoggingComponent( std::vector<skye::input::InputEvent> & log )
+  explicit LoggingListener( std::vector<skye::input::InputEvent> & log )
     : log_{ log } {}
 
-  skye::input::InputHandlerResult OnInputEvent( skye::EntityID, const skye::input::InputEvent & event, skye::input::InputSystem & ) override {
+  skye::input::InputHandlerResult OnInputEvent( const skye::input::InputEvent & event, skye::input::InputSystem & ) override {
     log_.push_back( event );
     return skye::input::InputHandlerResult::Continue;
   }
@@ -469,15 +467,15 @@ public:
 TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
   // States and IsDown() poll SDL's device state, which only SDL's own event pumping updates, so only events are driven
   // here.
-  const WindowID window   = windows->OpenWindow( WindowDesc{} );
-  auto           registry = skye::EntityRegistry{};
-  auto           storage  = skye::testing::MockStorage{};
-  auto           config   = skye::ConfigManager{ storage };
-  auto           input    = skye::input::InputSystem{ registry, *service, config };
-  const auto     jump     = input.NewAction( "test.jump", "Test.Jump" );
-  auto           log      = std::vector<skye::input::InputEvent>{};
+  const WindowID window  = windows->OpenWindow( WindowDesc{} );
+  auto           storage = skye::testing::MockStorage{};
+  auto           config  = skye::ConfigManager{ storage };
+  auto           input   = skye::input::InputSystem{ *service, config };
+  const auto     jump    = input.NewAction( "test.jump", "Test.Jump" );
+  auto           log     = std::vector<skye::input::InputEvent>{};
+  auto           logger  = LoggingListener{ log };
   input.MapAction( Key::Space, skye::input::Trigger::Pressed, jump );
-  input.AddComponent( input.CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { jump, input.Quit(), input.WindowCloseRequested() } );
+  input.AddListener( input.CreateLayer(), logger, { jump, input.Quit(), input.WindowCloseRequested() } );
 
   service->HandleEvent( InWindow( KeyEvent( SDL_SCANCODE_SPACE, true ), SDLIDOf( window ) ), skye::testing::InputDriver::EventHandler( input ) );
   service->HandleEvent( KeyEvent( SDL_SCANCODE_SPACE, true, 1, true ), skye::testing::InputDriver::EventHandler( input ) );

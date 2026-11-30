@@ -50,7 +50,7 @@ private:
   ConfigManager                        config_{ storage_ };
   window::SDLWindowManager             windows_; // Initialises SDL's video subsystem, making this the main thread.
   input::SDLInputService               service_{ windows_ };
-  input::InputSystem                   input_{ registry_, service_, config_ };
+  input::InputSystem                   input_{ service_, config_ };
   std::unique_ptr<gfx::RenderSystem2D> render_; // The saved choice among the SDL layer's; reads its saved options itself.
   AppContext                           context_;
   std::unique_ptr<App>                 app_;

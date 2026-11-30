@@ -11,11 +11,8 @@
 
 namespace skye::input {
 
-InputSystem::InputSystem( EntityRegistry & registry, InputService & service, ConfigManager & config )
-  : registry_{ registry }
-  , service_{ service }
-  , entries_{ registry, [this]( EntityID entity, Entry & entry ) { OnEntryReleased( entity, entry ); } }
-  , pending_{ registry, [this]( EntityID entity, PendingMark & ) { CancelCalls( entity ); } }
+InputSystem::InputSystem( InputService & service, ConfigManager & config )
+  : service_{ service }
   , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
   , texts_( 1 )
   , layers_( 1 )
@@ -36,8 +33,6 @@ InputSystem::InputSystem( EntityRegistry & registry, InputService & service, Con
   // After the built-in inputs, so entries naming them can be recognised and skipped.
   LoadConfig();
 }
-
-InputSystem::~InputSystem() = default;
 
 InputID InputSystem::NewAction( std::string_view name, std::string_view description ) {
   const InputID action = NewInput( Input{ .kind = InputKind::Action }, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
@@ -291,80 +286,44 @@ std::span<const InputLayerID> InputSystem::LayerOrder() const noexcept {
   return layerOrder_;
 }
 
-void InputSystem::AddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::span<const InputID> subscribed ) {
+void InputSystem::AddListener( InputLayerID layer, InputListener & listener, std::span<const InputID> subscribed ) {
   CheckLayer( layer );
-  if ( !component )
-    util::Fail( "Entity {:d} cannot be given a null input component.", entity );
-
-  if ( !registry_.IsAlive( entity ) )
-    util::Fail( "Entity {:d} is not alive and cannot be given an input component.", entity );
-
   for ( const InputID input : subscribed )
     CheckInput( input );
 
-  RunOrDefer( [this, layer, entity, component = std::move( component ), inputs = std::vector<InputID>( subscribed.begin(), subscribed.end() )]() mutable {
-    ApplyAddComponent( layer, entity, std::move( component ), std::move( inputs ) );
-  },
-              entity );
+  RunOrDefer( [this, layer, &listener, inputs = std::vector<InputID>( subscribed.begin(), subscribed.end() )]() mutable {
+    ApplyAddListener( layer, listener, std::move( inputs ) );
+  } );
 }
 
-void InputSystem::AddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::initializer_list<InputID> subscribed ) {
-  AddComponent( layer, entity, std::move( component ), std::span<const InputID>( subscribed.begin(), subscribed.size() ) );
+void InputSystem::AddListener( InputLayerID layer, InputListener & listener, std::initializer_list<InputID> subscribed ) {
+  AddListener( layer, listener, std::span<const InputID>( subscribed.begin(), subscribed.size() ) );
 }
 
-void InputSystem::RemoveComponent( EntityID entity ) {
-  if ( !HasComponent( entity ) )
-    util::Fail( "Entity {:d} has no input component to remove.", entity );
-
-  RunOrDefer( [this, entity] {
-    // Already gone if an earlier call removed it. An entity destroyed first has its calls cancelled instead.
-    if ( !HasComponent( entity ) ) return;
-
-    Unlink( entity, entries_.GetForEntity( entity ) );
-    entries_.Destroy( entity );
-  },
-              entity );
+void InputSystem::RemoveListener( InputListener & listener ) {
+  // Silenced at once, as its owner may destroy it as soon as this returns; the rest waits for the event to end.
+  if ( dispatching_ ) removed_.push_back( &listener );
+  RunOrDefer( [this, &listener] { ApplyRemoveListener( listener ); } );
 }
 
-bool InputSystem::HasComponent( EntityID entity ) const {
-  return registry_.HasComponent<Entry>( entity );
+bool InputSystem::HasListener( const InputListener & listener ) const {
+  return FindRegistration( listener ) != listeners_.end();
 }
 
-InputComponent * InputSystem::FindComponent( EntityID entity ) const {
-  const std::optional<ComponentID> componentID = registry_.FindComponent<Entry>( entity );
-  if ( !componentID ) return nullptr;
-
-  return entries_.Get( *componentID ).component.get();
-}
-
-void InputSystem::Subscribe( EntityID entity, InputID input ) {
+void InputSystem::Subscribe( InputListener & listener, InputID input ) {
   CheckInput( input );
-  if ( !registry_.IsAlive( entity ) )
-    util::Fail( "Entity {:d} is not alive and cannot subscribe to input {:d}.", entity, input );
-
-  if ( !dispatching_ && !HasComponent( entity ) )
-    util::Fail( "Entity {:d} has no input component to subscribe to input {:d}.", entity, input );
-
-  RunOrDefer( [this, entity, input] { ApplySubscribe( entity, input ); }, entity );
+  RunOrDefer( [this, &listener, input] { ApplySubscribe( listener, input ); } );
 }
 
-void InputSystem::Unsubscribe( EntityID entity, InputID input ) {
+void InputSystem::Unsubscribe( InputListener & listener, InputID input ) {
   CheckInput( input );
-  if ( !registry_.IsAlive( entity ) )
-    util::Fail( "Entity {:d} is not alive and cannot unsubscribe from input {:d}.", entity, input );
-
-  if ( !dispatching_ && !HasComponent( entity ) )
-    util::Fail( "Entity {:d} has no input component to unsubscribe from input {:d}.", entity, input );
-
-  RunOrDefer( [this, entity, input] { ApplyUnsubscribe( entity, input ); }, entity );
+  RunOrDefer( [this, &listener, input] { ApplyUnsubscribe( listener, input ); } );
 }
 
-bool InputSystem::IsSubscribed( EntityID entity, InputID input ) const {
+bool InputSystem::IsSubscribed( const InputListener & listener, InputID input ) const {
   CheckInput( input );
-  const std::optional<ComponentID> componentID = registry_.FindComponent<Entry>( entity );
-  if ( !componentID ) return false;
-
-  return std::ranges::contains( entries_.Get( *componentID ).subscribed, input );
+  const auto registration = FindRegistration( listener );
+  return registration != listeners_.end() && std::ranges::contains( registration->subscribed, input );
 }
 
 PlatformEventHandler & InputSystem::EventHandler( PlatformKey ) noexcept {
@@ -577,17 +536,11 @@ void InputSystem::BeginPlatformEvent() {
   ApplyDeferred();
 }
 
-void InputSystem::RunOrDefer( std::move_only_function<void()> call, std::optional<EntityID> entity ) {
-  if ( !dispatching_ ) {
+void InputSystem::RunOrDefer( DeferredCall call ) {
+  if ( dispatching_ )
+    deferred_.push_back( std::move( call ) );
+  else
     call();
-    return;
-  }
-
-  // The entity is validated by the caller, so it is alive now. Its mark is released with it, cancelling the call.
-  if ( entity && !registry_.HasComponent<PendingMark>( *entity ) )
-    pending_.Create( *entity, PendingMark{} );
-
-  deferred_.push_back( DeferredCall{ .entity = entity, .run = std::move( call ) } );
 }
 
 void InputSystem::ApplyDeferred() {
@@ -596,38 +549,16 @@ void InputSystem::ApplyDeferred() {
   // Moved out first so a call that fails cannot leave the rest to run again later.
   auto calls = std::move( deferred_ );
   deferred_.clear();
-
-  // Whatever happens, the entities' marks go once their calls are done, and the calls are no longer applying.
-  struct Finish {
-    InputSystem &               system;
-    std::vector<DeferredCall> & calls;
-
-    ~Finish() {
-      system.applying_ = nullptr;
-      for ( const DeferredCall & call : calls ) {
-        if ( call.entity && system.registry_.HasComponent<PendingMark>( *call.entity ) )
-          system.pending_.Destroy( *call.entity );
-      }
-    }
-  };
-  applying_         = &calls;
-  const auto finish = Finish{ *this, calls };
-
   for ( DeferredCall & call : calls )
-    if ( call.run ) call.run();
+    call();
 }
 
-void InputSystem::CancelCalls( EntityID entity ) {
-  // Cancelled rather than erased, as a call may be running in the list being applied.
-  const auto cancel = [&]( std::vector<DeferredCall> & calls ) {
-    for ( DeferredCall & call : calls )
-      if ( call.entity == entity ) {
-        call.entity.reset();
-        call.run = nullptr;
-      }
-  };
-  cancel( deferred_ );
-  if ( applying_ != nullptr ) cancel( *applying_ );
+InputSystem::Registration & InputSystem::RegistrationOf( const InputListener & listener, std::string_view action ) {
+  const auto registration = FindRegistration( listener );
+  if ( registration == listeners_.end() )
+    util::Fail( "The listener is not registered, so it cannot {}.", action );
+
+  return *registration;
 }
 
 void InputSystem::CheckBinding( InputID action, const ActionBinding & binding ) const {
@@ -764,60 +695,44 @@ float InputSystem::RecomputeState( InputID state ) {
   return data.value;
 }
 
-void InputSystem::ApplyAddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::vector<InputID> subscribed ) {
-  if ( HasComponent( entity ) )
-    util::Fail( "Entity {:d} already has an input component.", entity );
+void InputSystem::ApplyAddListener( InputLayerID layer, InputListener & listener, std::vector<InputID> subscribed ) {
+  if ( HasListener( listener ) )
+    util::Fail( "The listener is already registered: a listener belongs to one layer, once." );
 
   std::ranges::sort( subscribed );
   const auto duplicates = std::ranges::unique( subscribed );
   subscribed.erase( duplicates.begin(), duplicates.end() );
 
-  const ComponentID componentID = entries_.Create( entity, Entry{ .component = std::move( component ), .layer = layer, .subscribed = std::move( subscribed ) } );
-  for ( const InputID input : entries_.Get( componentID ).subscribed )
-    SubscribersOf( layer, input ).push_back( entity );
+  for ( const InputID input : subscribed )
+    SubscribersOf( layer, input ).push_back( &listener );
+  listeners_.push_back( Registration{ .listener = &listener, .layer = layer, .subscribed = std::move( subscribed ) } );
 }
 
-void InputSystem::ApplySubscribe( EntityID entity, InputID input ) {
-  if ( !HasComponent( entity ) )
-    util::Fail( "Entity {:d} has no input component to subscribe to input {:d}.", entity, input );
+void InputSystem::ApplyRemoveListener( const InputListener & listener ) {
+  const Registration & registration = RegistrationOf( listener, "be removed" );
+  for ( const InputID input : registration.subscribed )
+    std::erase( SubscribersOf( registration.layer, input ), &listener );
 
-  Entry & entry = entries_.GetForEntity( entity );
-  if ( std::ranges::contains( entry.subscribed, input ) ) return;
-
-  entry.subscribed.push_back( input );
-  SubscribersOf( entry.layer, input ).push_back( entity );
+  listeners_.erase( FindRegistration( listener ) );
 }
 
-void InputSystem::ApplyUnsubscribe( EntityID entity, InputID input ) {
-  if ( !HasComponent( entity ) )
-    util::Fail( "Entity {:d} has no input component to unsubscribe from input {:d}.", entity, input );
+void InputSystem::ApplySubscribe( InputListener & listener, InputID input ) {
+  Registration & registration = RegistrationOf( listener, "subscribe" );
+  if ( std::ranges::contains( registration.subscribed, input ) ) return;
 
-  Entry & entry = entries_.GetForEntity( entity );
-  if ( std::erase( entry.subscribed, input ) == 0 ) return;
-
-  std::erase( SubscribersOf( entry.layer, input ), entity );
+  registration.subscribed.push_back( input );
+  SubscribersOf( registration.layer, input ).push_back( &listener );
 }
 
-void InputSystem::Unlink( EntityID entity, const Entry & entry ) {
-  for ( const InputID input : entry.subscribed )
-    std::erase( SubscribersOf( entry.layer, input ), entity );
+void InputSystem::ApplyUnsubscribe( const InputListener & listener, InputID input ) {
+  Registration & registration = RegistrationOf( listener, "unsubscribe" );
+  if ( std::erase( registration.subscribed, input ) == 0 ) return;
+
+  std::erase( SubscribersOf( registration.layer, input ), &listener );
 }
 
-void InputSystem::OnEntryReleased( EntityID entity, Entry & entry ) {
-  Unlink( entity, entry );
-
-  // The current event's recipients are a snapshot, so the entity must be taken out of it: asking whether the entity is
-  // alive could not tell it from a new one in the same slot.
-  std::ranges::replace( recipients_, std::optional<EntityID>{ entity }, std::optional<EntityID>{} );
-
-  // The component may be the one whose OnInputEvent is running (it destroyed its own entity), so it must outlive
-  // the dispatch.
-  if ( dispatching_ )
-    released_.push_back( std::move( entry.component ) );
-}
-
-std::vector<EntityID> & InputSystem::SubscribersOf( InputLayerID layer, InputID input ) {
-  std::vector<std::vector<EntityID>> & subscribers = layers_[layer].subscribers;
+std::vector<InputListener *> & InputSystem::SubscribersOf( InputLayerID layer, InputID input ) {
+  std::vector<std::vector<InputListener *>> & subscribers = layers_[layer].subscribers;
   if ( input >= subscribers.size() )
     subscribers.resize( input + 1 );
 
@@ -845,7 +760,7 @@ void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> 
 
 void InputSystem::Dispatch( const InputEvent & event ) {
   {
-    // Ends the dispatch even if a handler throws, deleting the components destroyed during it.
+    // Ends the dispatch even if a listener throws.
     struct DispatchScope {
       InputSystem & system;
 
@@ -859,29 +774,23 @@ void InputSystem::Dispatch( const InputEvent & event ) {
 
       ~DispatchScope() {
         system.dispatching_ = false;
-        system.released_.clear();
+        system.removed_.clear();
       }
     };
 
     const auto scope = DispatchScope{ *this };
 
-    // layerOrder_ and layers_ only change through deferred calls, so they are stable here. Each layer's subscribers
-    // are copied before any handler runs, because destroying an entity unlinks it from them.
+    // layerOrder_, layers_ and the subscriber lists only change through deferred calls, so they are stable here and
+    // need no copy. A listener removed during the dispatch may already be destroyed, so it is skipped.
     for ( const InputLayerID layer : layerOrder_ ) {
-      const std::vector<std::vector<EntityID>> & subscribers = layers_[layer].subscribers;
-      if ( event.input >= subscribers.size() || subscribers[event.input].empty() ) continue;
+      const std::vector<std::vector<InputListener *>> & subscribers = layers_[layer].subscribers;
+      if ( event.input >= subscribers.size() ) continue;
 
-      recipients_.assign( subscribers[event.input].begin(), subscribers[event.input].end() );
       auto consumed = false;
-      for ( const std::optional<EntityID> & recipient : recipients_ ) {
-        // Emptied by OnEntryReleased() if an earlier handler destroyed the entity during this dispatch.
-        if ( !recipient ) continue;
+      for ( InputListener * const listener : subscribers[event.input] ) {
+        if ( std::ranges::contains( removed_, listener ) ) continue;
 
-        const EntityID   entity    = *recipient;
-        InputComponent * component = FindComponent( entity );
-        if ( component == nullptr ) continue;
-
-        if ( component->OnInputEvent( entity, event, *this ) == InputHandlerResult::Consume )
+        if ( listener->OnInputEvent( event, *this ) == InputHandlerResult::Consume )
           consumed = true;
       }
 

@@ -1,9 +1,6 @@
 #pragma once
 
-#include "skye/ComponentStorage.hpp"
 #include "skye/Config.hpp"
-#include "skye/Entity.hpp"
-#include "skye/EntityID.hpp"
 #include "skye/IDAllocator.hpp"
 #include "skye/MenuText.hpp"
 #include "skye/WindowID.hpp"
@@ -15,6 +12,7 @@
 #include "skye/input/PlatformKey.hpp"
 #include "skye/input/SavedBindings.hpp"
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <cstddef>
@@ -22,7 +20,6 @@
 #include <expected>
 #include <functional>
 #include <initializer_list>
-#include <memory>
 #include <optional>
 #include <span>
 #include <string>
@@ -33,22 +30,25 @@ namespace skye::input {
 
 class InputSystem;
 
-// What an input component did with an event.
+// What an input listener did with an event.
 enum class InputHandlerResult : uint8_t {
   Continue, // Let the event go on to lower layers.
   Consume,  // Stop the event at this layer (the rest of this layer still gets it).
 };
 
-// Base class for an entity's input handling. Game code subclasses it and hands it to InputSystem::AddComponent().
-class InputComponent {
+// Receives input events. A system that handles input implements it and registers itself with
+// InputSystem::AddListener(), usually in its constructor, and removes itself with RemoveListener() before it is
+// destroyed, usually in its destructor. Entities have no input handling of their own: the system that owns their
+// behaviour receives the input and acts on them.
+class InputListener {
 public:
-  virtual ~InputComponent() = default;
+  virtual ~InputListener() = default;
 
-  // Handles one event for an input this component is subscribed to. See InputSystem for what it may do.
-  virtual InputHandlerResult OnInputEvent( EntityID self, const InputEvent & event, InputSystem & input ) = 0;
+  // Handles one event for an input this listener is subscribed to. See InputSystem for what it may do.
+  virtual InputHandlerResult OnInputEvent( const InputEvent & event, InputSystem & input ) = 0;
 };
 
-// Turns platform events from an InputService into input events, and delivers them to input components as they
+// Turns platform events from an InputService into input events, and delivers them to input listeners as they
 // happen. Nothing is buffered: events are pushed in, and each platform event's input events are delivered before the
 // call that handed it over returns. The platform layer (Skye's app runner, never game code) drives it, which the
 // PlatformKey passkey enforces:
@@ -105,28 +105,27 @@ public:
 // an event that state may already be ahead of the event being delivered. IsDown() needs the key or button registered
 // through MapState() or TrackForPolling(). Cursor mode and text input are per window and go to the service.
 //
-// Layers: every input component belongs to one layer. Events visit layers in priority order, highest first: creation
-// order until SetLayerOrder() is called, and layers created later go last. Within a layer, every component subscribed
-// to the event's input receives it, in unspecified order. If any of them returns Consume, the rest of that layer still
-// receives the event but lower layers do not.
+// Layers: every input listener belongs to exactly one layer. Events visit layers in priority order, highest first:
+// creation order until SetLayerOrder() is called, and layers created later go last. Within a layer, every listener
+// subscribed to the event's input receives it, in unspecified order. If any of them returns Consume, the rest of that
+// layer still receives the event but lower layers do not. A system that needs different handling in different modes
+// (a menu open or not, say) registers once and routes internally, consuming what it handles.
 //
 // Dispatch: events are delivered as they are produced and never kept afterwards. A platform event's actions go out
 // one by one in mapping order. PollStates() polls the states in the order they were created, delivering each
 // state's Changed as soon as it is polled, so during a state's Changed, State() returns the new values of states
 // created before it and the previous ones of states created after it; while a platform event is handled, State()
 // returns the values from the latest PollStates(). Each input event is delivered to every layer before the next.
-// Inside OnInputEvent, handlers may change their own data, queue EventSystem events, call the queries below and
-// destroy entities through the registry:
-// - A destroyed entity's component receives no further events. Its object is deleted only once the current event's
-//   dispatch ends, so a handler may destroy its own entity and keep running until it returns.
-// - AddComponent, RemoveComponent, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction, MapState and the
+// Inside OnInputEvent, listeners may change their own data and anything outside the input system (entities, say),
+// queue EventSystem events and call the queries below:
+// - AddListener, RemoveListener, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction, MapState and the
 //   binding changes (Bind, Unbind, ClearBindings, ResetBindings, ResetAllBindings) are deferred: they are checked when
 //   called, then applied in call order once the current input event has been delivered, before the next one. Until
-//   then the current event carries on as if they had not been called (a component removed by RemoveComponent can
-//   still receive it), and IsSubscribed(), HasComponent() and the binding queries report the old state. CreateLayer()
-//   returns the new ID at once, usable in other deferred calls. Deferred calls about an entity that is destroyed
-//   before they are applied are cancelled when it is destroyed, so they never reach a new entity that gets its ID
-//   (which, without generations, cannot be told from it).
+//   then the current event carries on as if they had not been called, and IsSubscribed(), HasListener() and the
+//   binding queries report the old state. The one exception: a listener removed by RemoveListener() receives nothing
+//   more from the moment it is removed, not even the rest of the current event, so its owner may destroy it as soon as
+//   RemoveListener() returns. CreateLayer() returns the new ID at once, usable in other deferred calls. Checks that
+//   depend on whether a listener is registered are made when the call is applied.
 //   An action binding added or removed during dispatch counts from the next platform event, even when the current one
 //   still has other actions to deliver.
 //   A state binding changed during dispatch shows the next time its state is polled: later in the same PollStates()
@@ -135,8 +134,9 @@ public:
 //   first polled at the next one. PollStates() may not be called and no platform event may be handled (pushed
 //   through EventHandler()): both fail.
 //
-// Input components are stored in a ComponentStorage registered with the registry, so EntityRegistry::DestroyEntity()
-// deletes them. One input component per entity. The registry and service must outlive the system.
+// Listeners are borrowed, never owned: a listener must be removed before it is destroyed, and the system must outlive
+// every registered listener (as class members, declare it before the systems that listen to it). A listener is
+// registered at most once, in one layer. The service must outlive the system.
 // Not thread-safe.
 class InputSystem {
 private:
@@ -174,15 +174,15 @@ private:
   };
 
   struct Layer {
-    // Subscribed entities, indexed by InputID. Grown on demand.
-    std::vector<std::vector<EntityID>> subscribers;
+    // Subscribed listeners, indexed by InputID. Grown on demand.
+    std::vector<std::vector<InputListener *>> subscribers;
   };
 
-  // The stored input component: the handler, its layer and the inputs it is subscribed to.
-  struct Entry {
-    std::unique_ptr<InputComponent> component;
-    InputLayerID                    layer = 0;
-    std::vector<InputID>            subscribed;
+  // A registered listener: its layer and the inputs it is subscribed to.
+  struct Registration {
+    InputListener *      listener = nullptr;
+    InputLayerID         layer    = 0;
+    std::vector<InputID> subscribed;
   };
 
   // A saved entry no input has claimed yet.
@@ -221,16 +221,8 @@ private:
     void OnWindowFocus( WindowID window, bool focused, std::chrono::nanoseconds timestamp ) override;
   };
 
-  // A call queued during dispatch. Calls about an entity are cancelled if the entity is destroyed before they run.
-  struct DeferredCall {
-    std::optional<EntityID>         entity; // The entity the call is about, or nothing.
-    std::move_only_function<void()> run;    // Null once cancelled.
-  };
-
-  // Marks an entity that has deferred calls queued: its destruction releases the mark, which cancels the calls. An
-  // entity's calls cannot rely on asking whether its ID is still alive, as without generations a destroyed entity's
-  // slot, reused by a new entity, cannot be told apart.
-  struct PendingMark {};
+  // A call queued during dispatch.
+  using DeferredCall = std::move_only_function<void()>;
 
   // Keys first, then mouse buttons.
   static constexpr size_t SOURCE_COUNT = KEY_COUNT + MOUSE_BUTTON_COUNT;
@@ -257,10 +249,8 @@ public:
   static constexpr std::string_view WINDOW_FOCUS_LABEL           = "Built-in.Window Focus";
 
 private:
-  EntityRegistry &                                    registry_;
   InputService &                                      service_;
-  ComponentStorage<Entry>                             entries_;
-  ComponentStorage<PendingMark>                       pending_;
+  std::vector<Registration>                           listeners_; // In registration order.
   IDAllocator<InputID>                                inputIDs_{ 1 };
   IDAllocator<InputLayerID>                           layerIDs_{ 1 };
   std::vector<Input>                                  inputs_;          // Indexed by InputID; [0] unused.
@@ -278,30 +268,27 @@ private:
   std::array<bool, SOURCE_COUNT>                      heldByEvents_{}; // From platform events: only filters repeats and stray releases out of actions.
   BuiltIns                                            builtIns_;
   PlatformHandler                                     handler_{ *this };
-  std::vector<std::optional<EntityID>>                recipients_; // Copy of one layer's subscribers for the current event; emptied for an entity destroyed during it.
-  std::vector<ActionTarget>                           firing_;     // Copy of the actions the current platform event fires.
-  std::vector<std::unique_ptr<InputComponent>>        released_;   // Components destroyed during dispatch, deleted after it.
+  std::vector<ActionTarget>                           firing_;  // Copy of the actions the current platform event fires.
+  std::vector<const InputListener *>                  removed_; // Listeners removed during the current event's dispatch, which it skips.
   std::vector<DeferredCall>                           deferred_;
-  std::vector<DeferredCall> *                         applying_{ nullptr }; // The calls ApplyDeferred() is running.
   bool                                                dispatching_{ false };
   ConfigHandler                                       config_;         // Cold.
   std::vector<SavedEntry>                             unclaimed_;      // Cold: saved entries for inputs not created yet, in file order.
   std::vector<std::string>                            configMessages_; // Cold: what loading skipped, until taken.
 
 public:
-  // Registers the input component type with the registry, creates the built-in inputs and reads the saved controls
-  // through the config manager (never failing on their contents). Fails if another InputSystem uses the same registry
-  // or config manager. The registry, service and config manager must outlive the system.
-  explicit InputSystem( EntityRegistry & registry, InputService & service, ConfigManager & config );
+  // Creates the built-in inputs and reads the saved controls through the config manager (never failing on their
+  // contents). Fails if another InputSystem uses the same config manager. The service and config manager must outlive
+  // the system.
+  explicit InputSystem( InputService & service, ConfigManager & config );
 
-  // Neither copyable nor movable: the registry's release callback points at this system.
+  // Neither copyable nor movable: the platform handler and the listeners' OnInputEvent() calls refer to this system.
   InputSystem( const InputSystem & )             = delete;
   InputSystem & operator=( const InputSystem & ) = delete;
   InputSystem( InputSystem && )                  = delete;
   InputSystem & operator=( InputSystem && )      = delete;
 
-  // Unregisters the input component type, deleting every remaining input component.
-  ~InputSystem();
+  ~InputSystem() = default;
 
   // Creates an action: an input that fires Pressed or Released events. name is its stable name and description what
   // controls menus show (MenuText's key and label). Fails if they break MenuText's rules or the name is taken.
@@ -446,31 +433,31 @@ public:
   // Returns the layers in priority order, highest first.
   [[nodiscard]] std::span<const InputLayerID> LayerOrder() const noexcept;
 
-  // Gives the entity an input component in the layer, subscribed to the inputs. Fails if the layer or an input is
-  // unknown, the component is null, the entity is not alive, or (when applied) it already has an input component.
-  void AddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::span<const InputID> subscribed );
+  // Registers the listener in the layer, subscribed to the inputs. The system borrows it: it must be removed before it
+  // is destroyed. Fails if the layer or an input is unknown, or (when applied) the listener is already registered, in
+  // any layer.
+  void AddListener( InputLayerID layer, InputListener & listener, std::span<const InputID> subscribed );
 
-  // Gives the entity an input component in the layer, subscribed to the inputs. Fails as the span overload does.
-  void AddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::initializer_list<InputID> subscribed );
+  // Registers the listener in the layer, subscribed to the inputs. Fails as the span overload does.
+  void AddListener( InputLayerID layer, InputListener & listener, std::initializer_list<InputID> subscribed );
 
-  // Deletes the entity's input component. Fails if the entity has none.
-  void RemoveComponent( EntityID entity );
+  // Unregisters the listener, which receives nothing more, even during the current event's dispatch, so it may be
+  // destroyed once this returns. Fails if (when applied) the listener is not registered.
+  void RemoveListener( InputListener & listener );
 
-  // Returns whether the entity has an input component.
-  [[nodiscard]] bool HasComponent( EntityID entity ) const;
+  // Returns whether the listener is registered.
+  [[nodiscard]] bool HasListener( const InputListener & listener ) const;
 
-  // Returns the entity's input component, or null if it has none.
-  [[nodiscard]] InputComponent * FindComponent( EntityID entity ) const;
+  // Subscribes the listener to an input. Does nothing if already subscribed. Fails if the input is unknown or (when
+  // applied) the listener is not registered.
+  void Subscribe( InputListener & listener, InputID input );
 
-  // Subscribes the entity's component to an input. Does nothing if already subscribed. Fails if the input is
-  // unknown or (when applied) the entity has no input component.
-  void Subscribe( EntityID entity, InputID input );
+  // Unsubscribes the listener from an input. Does nothing if not subscribed. Fails as Subscribe() does.
+  void Unsubscribe( InputListener & listener, InputID input );
 
-  // Unsubscribes the entity's component from an input. Does nothing if not subscribed. Fails as Subscribe() does.
-  void Unsubscribe( EntityID entity, InputID input );
-
-  // Returns whether the entity's component is subscribed to the input (false if it has no input component).
-  [[nodiscard]] bool IsSubscribed( EntityID entity, InputID input ) const;
+  // Returns whether the listener is subscribed to the input (false if it is not registered). Fails if the input is
+  // unknown.
+  [[nodiscard]] bool IsSubscribed( const InputListener & listener, InputID input ) const;
 
   // Returns the handler the platform layer passes to the service with each platform event. Each of its callbacks
   // delivers the input events the platform event produces before returning, and fails if called during dispatch. Only
@@ -575,15 +562,20 @@ private:
   // dispatch that a handler aborted by throwing.
   void BeginPlatformEvent();
 
-  // Runs call now, or after the current event if dispatching. A call about an entity is dropped, if deferred, when the
-  // entity is destroyed before it runs.
-  void RunOrDefer( std::move_only_function<void()> call, std::optional<EntityID> entity = std::nullopt );
+  // Runs call now, or after the current event if dispatching.
+  void RunOrDefer( DeferredCall call );
 
-  // Runs every deferred call, in order, skipping the cancelled ones.
+  // Runs every deferred call, in order.
   void ApplyDeferred();
 
-  // Cancels the deferred calls about the entity, which has been destroyed.
-  void CancelCalls( EntityID entity );
+  // Returns the listener's registration, or listeners_.end() if it is not registered.
+  template <class Self>
+  [[nodiscard]] auto FindRegistration( this Self & self, const InputListener & listener ) {
+    return std::ranges::find( self.listeners_, &listener, &Registration::listener );
+  }
+
+  // Returns the listener's registration. Fails, naming what the caller wanted to do, if it is not registered.
+  [[nodiscard]] Registration & RegistrationOf( const InputListener & listener, std::string_view action );
 
   // Fails unless the binding's control is valid, its trigger is Pressed or Released, and the ID is an action.
   void CheckBinding( InputID action, const ActionBinding & binding ) const;
@@ -621,23 +613,20 @@ private:
   // Recomputes a state's clamped value from the service and returns it.
   float RecomputeState( InputID state );
 
-  // Stores the component and adds its subscriptions.
-  void ApplyAddComponent( InputLayerID layer, EntityID entity, std::unique_ptr<InputComponent> component, std::vector<InputID> subscribed );
+  // Registers the listener and adds its subscriptions. Fails if it is already registered.
+  void ApplyAddListener( InputLayerID layer, InputListener & listener, std::vector<InputID> subscribed );
 
-  // Adds the subscription to the entity's layer.
-  void ApplySubscribe( EntityID entity, InputID input );
+  // Removes the listener's subscriptions and registration. Fails if it is not registered.
+  void ApplyRemoveListener( const InputListener & listener );
 
-  // Removes the subscription from the entity's layer.
-  void ApplyUnsubscribe( EntityID entity, InputID input );
+  // Adds the subscription to the listener's layer. Fails if it is not registered.
+  void ApplySubscribe( InputListener & listener, InputID input );
 
-  // Removes every subscription of the entry from its layer.
-  void Unlink( EntityID entity, const Entry & entry );
-
-  // Release hook: unlinks a component whose entity is being destroyed, keeping its object alive during dispatch.
-  void OnEntryReleased( EntityID entity, Entry & entry );
+  // Removes the subscription from the listener's layer. Fails if it is not registered.
+  void ApplyUnsubscribe( const InputListener & listener, InputID input );
 
   // Returns the layer's subscriber list for an input, growing it if needed.
-  [[nodiscard]] std::vector<EntityID> & SubscribersOf( InputLayerID layer, InputID input );
+  [[nodiscard]] std::vector<InputListener *> & SubscribersOf( InputLayerID layer, InputID input );
 
   // Turns a key or button transition into action events, delivering each as it is produced.
   void ProcessSource( size_t source, bool down, std::array<float, 2> position, WindowID window, std::chrono::nanoseconds timestamp );

@@ -76,7 +76,7 @@ public:
 // application's initialisation and destruction its shutdown: the runner destroys it before the engine services.
 //
 // Skye owns the main loop and the platform. Platform events are handed to the input system as they arrive, between
-// frames, so input components receive their events before the frame that follows them. Each frame then runs, in
+// frames, so input listeners receive their events before the frame that follows them. Each frame then runs, in
 // order:
 //   0. The runner samples the clock once, at the very start, and computes the frame's FrameTime from it.
 //   1. InputSystem::PollStates(), which delivers each state's Changed, stamped with the frame's now.

@@ -1,6 +1,4 @@
 #include "skye/Config.hpp"
-#include "skye/Entity.hpp"
-#include "skye/EntityID.hpp"
 #include "skye/Util.hpp"
 #include "skye/input/InputBinding.hpp"
 #include "skye/input/InputCodes.hpp"
@@ -24,10 +22,10 @@
 namespace {
 
 using skye::input::ActionBinding;
-using skye::input::InputComponent;
 using skye::input::InputEvent;
 using skye::input::InputHandlerResult;
 using skye::input::InputID;
+using skye::input::InputListener;
 using skye::input::InputSystem;
 using skye::input::Key;
 using skye::input::MouseButton;
@@ -50,7 +48,6 @@ struct Inputs {
 
 class SavedControlsTest : public ::testing::Test {
 protected:
-  skye::EntityRegistry         registry;
   MockWindowManager            windows;
   MockInputService             service{ windows };
   MockStorage                  storage;
@@ -59,7 +56,7 @@ protected:
 
   // Creates the input system, which reads whatever config/controls.ini the storage holds.
   InputSystem & Start() {
-    input = std::make_unique<InputSystem>( registry, service, config );
+    input = std::make_unique<InputSystem>( service, config );
     return *input;
   }
 
@@ -88,15 +85,15 @@ protected:
 };
 
 // Logs the inputs it receives.
-class LoggingComponent final : public InputComponent {
+class LoggingListener final : public InputListener {
 private:
   std::vector<InputID> & log_;
 
 public:
-  explicit LoggingComponent( std::vector<InputID> & log )
+  explicit LoggingListener( std::vector<InputID> & log )
     : log_{ log } {}
 
-  InputHandlerResult OnInputEvent( skye::EntityID, const InputEvent & event, InputSystem & ) override {
+  InputHandlerResult OnInputEvent( const InputEvent & event, InputSystem & ) override {
     log_.push_back( event.input );
     return InputHandlerResult::Continue;
   }
@@ -111,8 +108,7 @@ TEST_F( SavedControlsTest, TheFileIsTheControlsConfig ) {
   EXPECT_EQ( config.PathFor( InputSystem::CONFIG_NAME ), PATH );
 
   // One input system per config manager: the name is taken.
-  auto otherRegistry = skye::EntityRegistry{};
-  EXPECT_THROW( ( InputSystem{ otherRegistry, service, config } ), skye::util::Failure );
+  EXPECT_THROW( ( InputSystem{ service, config } ), skye::util::Failure );
 }
 
 TEST_F( SavedControlsTest, WithNoFileInputsFollowTheirDefaults ) {
@@ -175,8 +171,9 @@ TEST_F( SavedControlsTest, SavedBindingsReplaceTheDefaultsWhenInputsAreCreated )
   EXPECT_TRUE( input->FollowsDefaults( inputs.jump ) );
 
   // The saved bindings fire.
-  auto log = std::vector<InputID>{};
-  input->AddComponent( input->CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { inputs.fire, inputs.use, inputs.move } );
+  auto log      = std::vector<InputID>{};
+  auto listener = LoggingListener{ log };
+  input->AddListener( input->CreateLayer(), listener, { inputs.fire, inputs.use, inputs.move } );
   service.Press( InputDriver::EventHandler( *input ), Key::F );
   service.Press( InputDriver::EventHandler( *input ), Key::E );
   service.Press( InputDriver::EventHandler( *input ), Key::Right );
@@ -336,24 +333,26 @@ TEST_F( SavedControlsTest, SavedBindingsApplyToInputsCreatedDuringDispatch ) {
   Start();
   const InputID enter = input->NewAction( "vehicle.enter", "Vehicle.Enter" );
   input->MapAction( Key::E, Trigger::Pressed, enter );
-  auto horn = InputID{ 0 };
-  auto log  = std::vector<InputID>{};
-  input->AddComponent( input->CreateLayer(), registry.CreateEntity(), std::make_unique<LoggingComponent>( log ), { enter } );
+  auto horn   = InputID{ 0 };
+  auto log    = std::vector<InputID>{};
+  auto logger = LoggingListener{ log };
+  input->AddListener( input->CreateLayer(), logger, { enter } );
 
   // Created from inside a handler, with its default mapped straight after: the saved binding still wins.
-  struct Creator final : public InputComponent {
+  struct Creator final : public InputListener {
     InputID & horn;
 
     explicit Creator( InputID & h )
       : horn{ h } {}
 
-    InputHandlerResult OnInputEvent( skye::EntityID, const InputEvent &, InputSystem & system ) override {
+    InputHandlerResult OnInputEvent( const InputEvent &, InputSystem & system ) override {
       horn = system.NewAction( "vehicle.horn", "Vehicle.Horn" );
       system.MapAction( Key::Space, Trigger::Pressed, horn );
       return InputHandlerResult::Continue;
     }
   };
-  input->AddComponent( input->CreateLayer(), registry.CreateEntity(), std::make_unique<Creator>( horn ), { enter } );
+  auto creator = Creator{ horn };
+  input->AddListener( input->CreateLayer(), creator, { enter } );
 
   service.Press( InputDriver::EventHandler( *input ), Key::E );
   ASSERT_NE( horn, 0 );
