@@ -17,7 +17,8 @@ namespace skye {
 // Maps entities to the ComponentID of their component of one type.
 // A paged sparse array, indexed by entity index, holds each entity's position in a dense array of (EntityID,
 // ComponentID) entries. Pages are allocated on first use, so high entity indices cost one page, not the whole range.
-// The dense array stores full EntityIDs, so a stale entity whose index was reused is never found.
+// The dense array stores full EntityIDs, so in debug builds (which have generations) a stale entity whose index was
+// reused is never found. Release builds have no generations, so a reused index finds the new entity.
 // Removal swaps the last entry into the removed one's place, so dense order is not stable.
 // Not thread-safe.
 class SparseSet {
@@ -25,8 +26,8 @@ public:
   using size_type = uint64_t;
 
   struct Entry {
-    EntityID    entity      = 0;
-    ComponentID componentID = 0;
+    EntityID    entity{ 0 };
+    ComponentID componentID{ 0 };
   };
 
   using const_iterator = std::vector<Entry>::const_iterator;
@@ -54,7 +55,8 @@ public:
   // Removes the entity, moving the last entry into its place. Fails if the entity is not present.
   void Remove( EntityID entity );
 
-  // Returns whether the entity is present (false for a stale entity whose index is held by another generation).
+  // Returns whether the entity is present. Debug builds return false for a stale entity whose index is held by another
+  // generation; release builds have no generations, so a reused index counts as present.
   [[nodiscard]] bool Contains( EntityID entity ) const noexcept;
 
   // Returns the entity's ComponentID, or nothing if the entity is not present.

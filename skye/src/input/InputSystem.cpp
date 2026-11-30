@@ -13,9 +13,9 @@ namespace skye::input {
 
 InputSystem::InputSystem( InputService & service, ConfigManager & config )
   : service_{ service }
-  , inputs_( 1 ) // Parentheses: size constructor. Index 0 is never a valid ID.
-  , texts_( 1 )
-  , layers_( 1 )
+  , inputs_( FIRST_INPUT_ID ) // Parentheses: size constructor. Indices below the first ID are never valid IDs.
+  , texts_( FIRST_INPUT_ID )
+  , layers_( FIRST_LAYER_ID )
   , config_{ config.HandlerFor( CONFIG_NAME ) } {
   const auto builtIn = [this]( std::string_view name, std::string_view description ) {
     return NewInput( Input{ .kind = InputKind::BuiltIn }, MenuText{ .key = std::string{ name }, .label = std::string{ description } } );
@@ -65,8 +65,8 @@ const MenuText & InputSystem::Text( InputID input ) const {
 }
 
 std::optional<InputID> InputSystem::FindInput( std::string_view name ) const {
-  for ( InputID input = 1; input < texts_.size(); ++input )
-    if ( inputIDs_.IsAlive( input ) && texts_[input].key == name ) return input;
+  for ( InputID input = FIRST_INPUT_ID; input < texts_.size(); ++input )
+    if ( texts_[input].key == name ) return input;
 
   return std::nullopt;
 }
@@ -457,9 +457,18 @@ const InputSystem::Input & InputSystem::InputOf( InputID input, InputKind kind )
 void InputSystem::CheckInputKind( InputID input, InputKind kind ) const {
   CheckInput( input );
   if ( inputs_[input].kind != kind ) {
-    const std::string_view name = kind == InputKind::Action ? "an action" : kind == InputKind::State ? "a state"
-                                                                                                     : "a built-in input";
-    util::Fail( "Input {:d} is not {}.", input, name );
+    const auto nameOf = []( InputKind expected ) -> std::string_view {
+      switch ( expected ) {
+        case InputKind::Action:
+          return "an action";
+        case InputKind::State:
+          return "a state";
+        case InputKind::BuiltIn:
+          return "a built-in input";
+      }
+      return "an input";
+    };
+    util::Fail( "Input {:d} is not {}.", input, nameOf( kind ) );
   }
 }
 
@@ -755,26 +764,26 @@ void InputSystem::ProcessSource( size_t source, bool down, std::array<float, 2> 
       firing_.push_back( target );
 
   for ( const ActionTarget & target : firing_ )
-    Dispatch( InputEvent{ .input = target.action, .trigger = trigger, .value = down ? 1.0f : 0.0f, .position = position, .window = window, .timestamp = timestamp } );
+    Dispatch( InputEvent{ .input = target.action, .trigger = trigger, .value = down ? INPUT_ON_VALUE : INPUT_OFF_VALUE, .position = position, .window = window, .timestamp = timestamp } );
 }
 
 void InputSystem::Dispatch( const InputEvent & event ) {
   {
     // Ends the dispatch even if a listener throws.
     struct DispatchScope {
-      InputSystem & system;
+      InputSystem & system_;
 
-      explicit DispatchScope( InputSystem & s )
-        : system{ s } {
-        system.dispatching_ = true;
+      explicit DispatchScope( InputSystem & system )
+        : system_{ system } {
+        system_.dispatching_ = true;
       }
 
       DispatchScope( const DispatchScope & )             = delete;
       DispatchScope & operator=( const DispatchScope & ) = delete;
 
       ~DispatchScope() {
-        system.dispatching_ = false;
-        system.removed_.clear();
+        system_.dispatching_ = false;
+        system_.removed_.clear();
       }
     };
 
@@ -854,7 +863,7 @@ void InputSystem::PlatformHandler::OnWindowResized( WindowID window, std::array<
 
 void InputSystem::PlatformHandler::OnWindowFocus( WindowID window, bool focused, std::chrono::nanoseconds timestamp ) {
   system_.BeginPlatformEvent();
-  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? 1.0f : 0.0f, .window = window, .timestamp = timestamp } );
+  system_.Dispatch( InputEvent{ .input = system_.builtIns_.windowFocus, .trigger = Trigger::Occurred, .value = focused ? INPUT_ON_VALUE : INPUT_OFF_VALUE, .window = window, .timestamp = timestamp } );
 }
 
 }

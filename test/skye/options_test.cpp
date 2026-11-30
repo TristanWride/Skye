@@ -28,7 +28,6 @@ using skye::OptionSet;
 using skye::OptionType;
 using skye::OptionValue;
 using skye::testing::FakeOptions;
-using skye::util::Failure;
 
 // One option of each type.
 const auto VSYNC = OptionDescriptor{
@@ -65,18 +64,18 @@ OptionDescriptor WithDefault( OptionDescriptor descriptor, OptionValue value ) {
 TEST( MenuTextTest, AcceptsKeysAndDottedLabels ) {
   EXPECT_NO_THROW( skye::ValidateMenuText( { .key = "antialiasing", .label = "Display.Antialiasing" } ) );
   EXPECT_NO_THROW( skye::ValidateMenuText( { .key = "character.fire_weapon", .label = "Character.Fire Weapon" } ) );
-  EXPECT_NO_THROW( skye::ValidateMenuText( { .key = "a-1.B_2", .label = "Undotted" } ) );
+  EXPECT_NO_THROW( skye::ValidateMenuText( { .key = "a-1.b_2", .label = "Undotted" } ) );
   EXPECT_NO_THROW( skye::ValidateMenuText( { .key = "msaa4", .label = "MSAA 4x." }, false ) ); // Choices' labels are not split.
 }
 
 TEST( MenuTextTest, RejectsBadKeysAndLabels ) {
   for ( const std::string_view key : { "", ".a", "a.", "a..b", "a b", "a=b", "caf\xC3\xA9", "#a" } )
-    EXPECT_THROW( skye::ValidateMenuKey( key ), Failure ) << key;
+    EXPECT_FAILURE( skye::ValidateMenuKey( key ) ) << key;
 
-  EXPECT_THROW( skye::ValidateMenuText( { .key = "a", .label = "" } ), Failure );
-  EXPECT_THROW( skye::ValidateMenuText( { .key = "a", .label = "" }, false ), Failure );
+  EXPECT_FAILURE( skye::ValidateMenuText( { .key = "a", .label = "" } ) );
+  EXPECT_FAILURE( skye::ValidateMenuText( { .key = "a", .label = "" }, false ) );
   for ( const std::string_view label : { "Display.", ".Display", "Display..Antialiasing" } )
-    EXPECT_THROW( skye::ValidateMenuText( { .key = "a", .label = std::string{ label } } ), Failure ) << label;
+    EXPECT_FAILURE( skye::ValidateMenuText( { .key = "a", .label = std::string{ label } } ) ) << label;
 }
 
 TEST( OptionsTest, NamesTheTypes ) {
@@ -128,11 +127,11 @@ TEST( OptionsTest, ValidatesDescriptors ) {
   badChoice.domain = ChoiceDomain{ .choices = { { .key = "", .label = "Off" } } };
 
   for ( const OptionDescriptor & descriptor : { badKey, badLabel, inverted, infinite, noChoices, repeated, badChoice } )
-    EXPECT_THROW( skye::ValidateDescriptor( descriptor ), Failure ) << descriptor.text.key;
+    EXPECT_FAILURE( skye::ValidateDescriptor( descriptor ) ) << descriptor.text.key;
 
-  EXPECT_THROW( skye::ValidateDescriptor( WithDefault( VSYNC, int64_t{ 1 } ) ), Failure );
-  EXPECT_THROW( skye::ValidateDescriptor( WithDefault( FPS_LIMIT, int64_t{ 1000 } ) ), Failure );
-  EXPECT_THROW( skye::ValidateDescriptor( WithDefault( ANTIALIASING, OptionChoice{ 3 } ) ), Failure );
+  EXPECT_FAILURE( skye::ValidateDescriptor( WithDefault( VSYNC, int64_t{ 1 } ) ) );
+  EXPECT_FAILURE( skye::ValidateDescriptor( WithDefault( FPS_LIMIT, int64_t{ 1000 } ) ) );
+  EXPECT_FAILURE( skye::ValidateDescriptor( WithDefault( ANTIALIASING, OptionChoice{ 3 } ) ) );
 }
 
 TEST( OptionsTest, FormatsValuesAsTheyAreSaved ) {
@@ -205,18 +204,18 @@ TEST( OptionSetTest, FailsForUnknownIDsInvalidValuesAndRepeatedKeys ) {
   auto           set = OptionSet{ { ANTIALIASING } };
   const OptionID id  = 0;
 
-  EXPECT_THROW( set.Set( id, OptionChoice{ 3 } ), Failure );
-  EXPECT_THROW( set.Set( id, true ), Failure );
-  EXPECT_THROW( set.Set( id + 1, OptionChoice{ 0 } ), Failure );
+  EXPECT_FAILURE( set.Set( id, OptionChoice{ 3 } ) );
+  EXPECT_FAILURE( set.Set( id, true ) );
+  EXPECT_FAILURE( set.Set( id + 1, OptionChoice{ 0 } ) );
   EXPECT_FAILURE( set.Get( id + 1 ) );
   EXPECT_EQ( set.Get( id ), ANTIALIASING.defaultValue );
   EXPECT_EQ( set.Descriptors().size(), 1u );
 }
 
 TEST( OptionSetTest, FailsForInvalidDescriptorsAndRepeatedKeys ) {
-  EXPECT_THROW( OptionSet( { ANTIALIASING, ANTIALIASING } ), Failure );
-  EXPECT_THROW( OptionSet( { VSYNC, WithDefault( VSYNC, int64_t{ 0 } ) } ), Failure );
-  EXPECT_THROW( OptionSet( { WithDefault( VSYNC, int64_t{ 0 } ) } ), Failure );
+  EXPECT_FAILURE( OptionSet( { ANTIALIASING, ANTIALIASING } ) );
+  EXPECT_FAILURE( OptionSet( { VSYNC, WithDefault( VSYNC, int64_t{ 0 } ) } ) );
+  EXPECT_FAILURE( OptionSet( { WithDefault( VSYNC, int64_t{ 0 } ) } ) );
 }
 
 TEST( FakeOptionsTest, GetsAndSetsByID ) {
@@ -229,8 +228,8 @@ TEST( FakeOptionsTest, GetsAndSetsByID ) {
   EXPECT_EQ( options.Get( 3 ), OptionValue{ OptionChoice{ 0 } } );
   EXPECT_EQ( options.SetCount(), 2u );
 
-  EXPECT_THROW( options.Set( 1, int64_t{ 1 } ), Failure );
-  EXPECT_THROW( options.Set( 4, true ), Failure );
+  EXPECT_FAILURE( options.Set( 1, int64_t{ 1 } ) );
+  EXPECT_FAILURE( options.Set( 4, true ) );
   EXPECT_EQ( options.SetCount(), 2u );
 }
 

@@ -16,7 +16,7 @@
 // Forward-declared so this header does not pull in SDL.
 struct SDL_Window;
 
-namespace skye::window {
+namespace skye::sdl {
 
 // Told by an SDLWindowManager just before it destroys a window, so SDL-based code holding on to the window (such as a
 // render target's swapchain claim) can let go of it first, or fail if it cannot.
@@ -38,11 +38,11 @@ public:
 // state are held by SDL until it is shown.
 // Windows are opened with SDL_WINDOW_HIGH_PIXEL_DENSITY, so PixelSize() is the real drawable size on high-density
 // displays. Fullscreen uses SDL's borderless desktop fullscreen (a null fullscreen display mode).
-// Platform-specific hooks for other SDL-based code (such as a renderer creating a surface) belong on this class, not
+// Platform-specific hooks for other SDL-based code (such as a render system creating a surface) belong on this class, not
 // on WindowManager. Observers added with AddObserver() hear about every window before it is destroyed, by CloseWindow()
 // or by the destructor.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLWindowManager final : public WindowManager {
+class SDLWindowManager final : public window::WindowManager {
 private:
   // Initialises SDL's video subsystem for as long as it lives.
   struct VideoSubsystem {
@@ -61,15 +61,15 @@ private:
 
   struct Slot {
     std::unique_ptr<SDL_Window, WindowDeleter> window; // Null while the slot is free.
-    WindowID                                   id    = 0;
-    uint32_t                                   sdlID = 0; // SDL_WindowID, fixed for the window's lifetime.
+    WindowID                                   id{ NO_WINDOW };
+    uint32_t                                   sdlID{ 0 }; // SDL_WindowID, fixed for the window's lifetime.
   };
 
 private:
   // Declared first so it is destroyed last, after every window.
   VideoSubsystem                                video_;
-  IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ 1 }; // 0 is reserved as never valid.
-  std::vector<Slot>                             slots_;    // Indexed by the ID's index.
+  IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ FIRST_WINDOW_ID }; // NO_WINDOW is never valid.
+  std::vector<Slot>                             slots_;                  // Indexed by the ID's index.
   std::vector<SDLWindowObserver *>              observers_;
 
 public:
@@ -82,8 +82,8 @@ public:
   // Closes every open window, telling the observers first, then quits SDL's video subsystem.
   ~SDLWindowManager() override;
 
-  // Returns the window's SDL_Window, for SDL-based code that needs it. Fails if the ID is unknown or stale. The
-  // pointer is valid until the window is closed.
+  // Returns the window's SDL_Window, for SDL-based code that needs it. Fails if the ID is unknown or closed (and, in
+  // debug builds only, stale). The pointer is valid until the window is closed.
   [[nodiscard]] SDL_Window * NativeWindow( WindowID window ) const;
 
   // Returns the ID of the open window with the given SDL_WindowID (as SDL events carry), or nothing if this manager
@@ -98,7 +98,7 @@ public:
   void RemoveObserver( SDLWindowObserver & observer );
 
   // Opens a window with SDL_CreateWindow(). Fails if the size is not positive, the mode is invalid or SDL fails.
-  [[nodiscard]] WindowID OpenWindow( const WindowDesc & desc ) override;
+  [[nodiscard]] WindowID OpenWindow( const window::WindowDesc & desc ) override;
 
   // Tells the observers, then destroys the window with SDL_DestroyWindow().
   void CloseWindow( WindowID window ) override;
@@ -141,7 +141,7 @@ public:
   [[nodiscard]] std::array<int32_t, 2> MaximumSize( WindowID window ) const override;
 
   // Returns Fullscreen if SDL_WINDOW_FULLSCREEN is set.
-  [[nodiscard]] WindowMode Mode( WindowID window ) const override;
+  [[nodiscard]] window::WindowMode Mode( WindowID window ) const override;
 
   // Returns whether SDL_WINDOW_MINIMIZED is set.
   [[nodiscard]] bool IsMinimised( WindowID window ) const override;
@@ -168,7 +168,7 @@ public:
   void SetPosition( WindowID window, std::array<int32_t, 2> position ) override;
 
   // Calls SDL_SetWindowFullscreen(), selecting borderless desktop fullscreen. Fails if the mode is invalid.
-  void SetMode( WindowID window, WindowMode mode ) override;
+  void SetMode( WindowID window, window::WindowMode mode ) override;
 
   // Calls SDL_SetWindowResizable().
   void SetResizable( WindowID window, bool resizable ) override;
@@ -198,8 +198,14 @@ public:
   void Raise( WindowID window ) override;
 
 private:
-  // Returns the open window's SDL_Window. Fails if the ID is unknown or stale.
+  // Returns the open window's SDL_Window. Fails if the ID is unknown or closed (and, in debug builds, stale).
   [[nodiscard]] SDL_Window * Get( WindowID window ) const;
+
+  // Fails if no window is open at the ID's index, in every build (and, in debug builds, if the ID is stale).
+  void CheckOpen( WindowID window ) const;
+
+  // Returns the open window's slot. Fails as CheckOpen() does.
+  [[nodiscard]] const Slot & OpenSlot( WindowID window ) const;
 
   // Tells every observer that the slot's window is about to be destroyed.
   void NotifyClosing( const Slot & slot ) const;

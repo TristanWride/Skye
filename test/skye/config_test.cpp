@@ -17,7 +17,6 @@ using skye::ConfigHandler;
 using skye::ConfigManager;
 using skye::ConfigPair;
 using skye::testing::MockStorage;
-using skye::util::Failure;
 
 // Returns the handler's pairs as a vector, to compare.
 std::vector<ConfigPair> PairsOf( const ConfigHandler & handler ) {
@@ -51,7 +50,7 @@ TEST( ConfigManagerTest, InvalidNamesAndRootsFail ) {
   }
 
   for ( const std::string_view root : { "", "/config", "config/", "a//b", "..", "../config", "a/../b", "c:/config" } )
-    EXPECT_THROW( ( ConfigManager{ storage, std::string{ root } } ), Failure ) << root;
+    EXPECT_FAILURE( ( ConfigManager{ storage, std::string{ root } } ) ) << root;
 }
 
 TEST( ConfigManagerTest, ANameCanBeTakenOnlyOnceAtATime ) {
@@ -62,7 +61,7 @@ TEST( ConfigManagerTest, ANameCanBeTakenOnlyOnceAtATime ) {
     EXPECT_EQ( controls.Name(), "controls" );
     EXPECT_TRUE( config.IsTaken( "controls" ) );
     EXPECT_FAILURE( config.HandlerFor( "controls" ) );
-    EXPECT_FAILURE( config.HandlerFor( "Controls" ) ); // Some file systems ignore case.
+    EXPECT_FAILURE( config.HandlerFor( "Controls" ) ); // Not a valid name: names are lower-case, so none differ only by case.
 
     // Different names, including nested ones, are fine.
     const ConfigHandler graphics = config.HandlerFor( "graphics" );

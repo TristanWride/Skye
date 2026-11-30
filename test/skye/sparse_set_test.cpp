@@ -3,6 +3,7 @@
 #include "skye/IDAllocator.hpp"
 #include "skye/SparseSet.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -40,7 +41,7 @@ TEST( SparseSetTest, InsertThenFind ) {
 TEST( SparseSetTest, InsertingTwiceFails ) {
   auto set = skye::SparseSet{};
   set.Insert( 5, 50 );
-  EXPECT_THROW( set.Insert( 5, 51 ), skye::util::Failure );
+  EXPECT_FAILURE( set.Insert( 5, 51 ) );
   EXPECT_EQ( set.Find( 5 ), skye::ComponentID{ 50 } );
 }
 
@@ -57,10 +58,10 @@ TEST( SparseSetTest, RemoveThenNotFound ) {
 
 TEST( SparseSetTest, RemovingAbsentEntityFails ) {
   auto set = skye::SparseSet{};
-  EXPECT_THROW( set.Remove( 4 ), skye::util::Failure );
+  EXPECT_FAILURE( set.Remove( 4 ) );
   set.Insert( 4, 40 );
   set.Remove( 4 );
-  EXPECT_THROW( set.Remove( 4 ), skye::util::Failure );
+  EXPECT_FAILURE( set.Remove( 4 ) );
 }
 
 TEST( SparseSetTest, SwapAndPopKeepsOthersFindable ) {
@@ -103,8 +104,8 @@ TEST( SparseSetTest, StaleEntityIsNotFound ) {
   EXPECT_TRUE( set.Contains( fresh ) );
   EXPECT_FALSE( set.Contains( stale ) );
   EXPECT_EQ( set.Find( stale ), std::nullopt );
-  EXPECT_THROW( set.Remove( stale ), skye::util::Failure );
-  EXPECT_THROW( set.Insert( stale, 91 ), skye::util::Failure );
+  EXPECT_FAILURE( set.Remove( stale ) );
+  EXPECT_FAILURE( set.Insert( stale, 91 ) );
   EXPECT_EQ( set.Find( fresh ), skye::ComponentID{ 90 } );
 }
 

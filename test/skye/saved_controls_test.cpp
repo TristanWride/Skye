@@ -1,11 +1,14 @@
 #include "skye/Config.hpp"
 #include "skye/Util.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/input/InputBinding.hpp"
 #include "skye/input/InputCodes.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/InputDriver.hpp"
 #include "skye/testing/MockInputService.hpp"
+#include "skye/testing/MockRenderSystem2D.hpp"
 #include "skye/testing/MockStorage.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 
@@ -13,6 +16,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 #include <memory>
 #include <ranges>
 #include <string>
@@ -33,6 +37,7 @@ using skye::input::StateBinding;
 using skye::input::Trigger;
 using skye::testing::InputDriver;
 using skye::testing::MockInputService;
+using skye::testing::MockRenderSystem2D;
 using skye::testing::MockStorage;
 using skye::testing::MockWindowManager;
 
@@ -108,7 +113,7 @@ TEST_F( SavedControlsTest, TheFileIsTheControlsConfig ) {
   EXPECT_EQ( config.PathFor( InputSystem::CONFIG_NAME ), PATH );
 
   // One input system per config manager: the name is taken.
-  EXPECT_THROW( ( InputSystem{ service, config } ), skye::util::Failure );
+  EXPECT_FAILURE( ( InputSystem{ service, config } ) );
 }
 
 TEST_F( SavedControlsTest, WithNoFileInputsFollowTheirDefaults ) {
@@ -292,10 +297,15 @@ TEST_F( SavedControlsTest, SavedControlsLoadBackTheSame ) {
 }
 
 TEST_F( SavedControlsTest, RestoringTheDefaultsResetsBindingsAndDeletesTheFile ) {
+  const std::string graphicsName = skye::gfx::GraphicsConfigName( MockRenderSystem2D::BACKEND_ID ); // Another system's config.
   storage.PutFile( PATH, "character.jump = w\n"
                          "vehicle.horn = h\n" );
-  storage.PutFile( "graphics.ini", "[graphics.sdl_gpu]\nvsync = false\n" );
-  storage.PutFile( "config/graphics/sdl_gpu.ini", "vsync = false\n" );
+  const std::string outside     = std::format( "{}.ini", skye::gfx::RENDER_SYSTEM_CONFIG_NAME );
+  const std::string outsideText = std::format( "[{}]\nvsync = false\n", graphicsName );
+  const std::string inside      = config.PathFor( graphicsName );
+  const std::string insideText  = "vsync = false\n";
+  storage.PutFile( outside, outsideText );
+  storage.PutFile( inside, insideText );
   Start();
   const Inputs inputs = Define();
   input->Bind( inputs.fire, ActionBinding{ .control = Key::F } );
@@ -312,8 +322,8 @@ TEST_F( SavedControlsTest, RestoringTheDefaultsResetsBindingsAndDeletesTheFile )
   EXPECT_TRUE( input->FollowsDefaults( horn ) );
 
   // Other files stay, inside the config directory and outside it.
-  EXPECT_EQ( storage.FileContents( "graphics.ini" ), "[graphics.sdl_gpu]\nvsync = false\n" );
-  EXPECT_EQ( storage.FileContents( "config/graphics/sdl_gpu.ini" ), "vsync = false\n" );
+  EXPECT_EQ( storage.FileContents( outside ), outsideText );
+  EXPECT_EQ( storage.FileContents( inside ), insideText );
 }
 
 TEST_F( SavedControlsTest, StorageFailuresAreReturned ) {

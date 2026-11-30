@@ -3,6 +3,7 @@
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
 #include "skye/gfx/RenderSystem2D.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockRenderSystem2D.hpp"
 #include "skye/testing/MockStorage.hpp"
 #include "skye/testing/MockWindowManager.hpp"
@@ -27,7 +28,6 @@ using skye::gfx::RenderSystem2DChoice;
 using skye::testing::MockRenderSystem2D;
 using skye::testing::MockStorage;
 using skye::testing::MockWindowManager;
-using skye::util::Failure;
 
 constexpr std::string_view CHOICE_PATH = "config/graphics.ini";
 
@@ -124,5 +124,5 @@ TEST_F( FindRenderSystem2DTest, KeepsTheChoiceFileApartFromTheImplementationsFil
 }
 
 TEST_F( FindRenderSystem2DTest, FailsWithoutChoices ) {
-  EXPECT_THROW( { const auto system = FindRenderSystem2D( {}, registry, windows, config ); }, Failure );
+  EXPECT_FAILURE( FindRenderSystem2D( {}, registry, windows, config ) );
 }

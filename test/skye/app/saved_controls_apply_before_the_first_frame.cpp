@@ -24,7 +24,6 @@ namespace {
 using skye::App;
 using skye::AppContext;
 using skye::AppResult;
-using skye::SDLStorage;
 using skye::app_test::APP_IDENTITY;
 using skye::app_test::Fail;
 using skye::app_test::ReportCleanup;
@@ -35,6 +34,7 @@ using skye::input::InputSystem;
 using skye::input::Key;
 using skye::input::StateBinding;
 using skye::input::Trigger;
+using skye::sdl::SDLStorage;
 
 constexpr std::string_view PATH = "config/controls.ini";
 
@@ -53,7 +53,7 @@ SDLStorage TestStorage() {
 
 // Writes SAVED during static initialisation, before main(), so it is there when the runner creates the input system.
 struct SavedControlsWriter {
-  bool written = false;
+  bool written{ false };
 
   explicit SavedControlsWriter() {
     SDLStorage storage = TestStorage();

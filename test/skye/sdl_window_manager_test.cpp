@@ -17,8 +17,7 @@
 namespace {
 
 using skye::WindowID;
-using skye::util::Failure;
-using skye::window::SDLWindowManager;
+using skye::sdl::SDLWindowManager;
 using skye::window::WindowDesc;
 using skye::window::WindowMode;
 using WindowIDs = skye::IDAllocator<WindowID, skye::WINDOW_GENERATION_BITS>;
@@ -144,7 +143,7 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
   EXPECT_NE( reused, stale );
 
   EXPECT_FALSE( windows->IsOpen( stale ) );
-  EXPECT_THROW( windows->CloseWindow( stale ), Failure );
+  EXPECT_FAILURE( windows->CloseWindow( stale ) );
   EXPECT_FAILURE( windows->NativeWindow( stale ) );
   EXPECT_FAILURE( windows->Title( stale ) );
   EXPECT_FAILURE( windows->Size( stale ) );
@@ -159,19 +158,19 @@ TEST_F( SDLWindowManagerTest, UnknownAndStaleIDsFail ) {
   EXPECT_FAILURE( windows->IsFocused( stale ) );
   EXPECT_FAILURE( windows->IsHidden( stale ) );
   EXPECT_FAILURE( windows->IsResizable( stale ) );
-  EXPECT_THROW( windows->SetTitle( stale, "x" ), Failure );
-  EXPECT_THROW( windows->SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ), Failure );
-  EXPECT_THROW( windows->SetPosition( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( windows->SetMode( stale, WindowMode::Windowed ), Failure );
-  EXPECT_THROW( windows->SetResizable( stale, true ), Failure );
-  EXPECT_THROW( windows->SetMinimumSize( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( windows->SetMaximumSize( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( windows->Minimise( stale ), Failure );
-  EXPECT_THROW( windows->Maximise( stale ), Failure );
-  EXPECT_THROW( windows->Restore( stale ), Failure );
-  EXPECT_THROW( windows->Show( stale ), Failure );
-  EXPECT_THROW( windows->Hide( stale ), Failure );
-  EXPECT_THROW( windows->Raise( stale ), Failure );
+  EXPECT_FAILURE( windows->SetTitle( stale, "x" ) );
+  EXPECT_FAILURE( windows->SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ) );
+  EXPECT_FAILURE( windows->SetPosition( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( windows->SetMode( stale, WindowMode::Windowed ) );
+  EXPECT_FAILURE( windows->SetResizable( stale, true ) );
+  EXPECT_FAILURE( windows->SetMinimumSize( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( windows->SetMaximumSize( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( windows->Minimise( stale ) );
+  EXPECT_FAILURE( windows->Maximise( stale ) );
+  EXPECT_FAILURE( windows->Restore( stale ) );
+  EXPECT_FAILURE( windows->Show( stale ) );
+  EXPECT_FAILURE( windows->Hide( stale ) );
+  EXPECT_FAILURE( windows->Raise( stale ) );
 
   EXPECT_TRUE( windows->IsOpen( reused ) );
 }
@@ -182,10 +181,10 @@ TEST_F( SDLWindowManagerTest, InvalidArgumentsFail ) {
   EXPECT_EQ( windows->WindowCount(), 0u );
 
   const WindowID id = windows->OpenWindow( WindowDesc{} );
-  EXPECT_THROW( windows->SetSize( id, std::array<int32_t, 2>{ -5, 10 } ), Failure );
-  EXPECT_THROW( windows->SetMode( id, static_cast<WindowMode>( 7 ) ), Failure );
-  EXPECT_THROW( windows->SetMinimumSize( id, std::array<int32_t, 2>{ -1, 0 } ), Failure );
-  EXPECT_THROW( windows->SetMaximumSize( id, std::array<int32_t, 2>{ 0, -1 } ), Failure );
+  EXPECT_FAILURE( windows->SetSize( id, std::array<int32_t, 2>{ -5, 10 } ) );
+  EXPECT_FAILURE( windows->SetMode( id, static_cast<WindowMode>( 7 ) ) );
+  EXPECT_FAILURE( windows->SetMinimumSize( id, std::array<int32_t, 2>{ -1, 0 } ) );
+  EXPECT_FAILURE( windows->SetMaximumSize( id, std::array<int32_t, 2>{ 0, -1 } ) );
 }
 
 TEST_F( SDLWindowManagerTest, ChangesTitleAndSize ) {
@@ -266,11 +265,11 @@ TEST_F( SDLWindowManagerTest, UnsupportedRequestsDoNotFail ) {
 namespace {
 
 // Records each window it is told about, and checks the window is still alive then.
-class RecordingObserver final : public skye::window::SDLWindowObserver {
+class RecordingObserver final : public skye::sdl::SDLWindowObserver {
 public:
   struct Closing {
-    WindowID id         = 0;
-    bool     nativeLive = false; // Whether SDL still knew the window when told.
+    WindowID id{ 0 };
+    bool     nativeLive{ false }; // Whether SDL still knew the window when told.
   };
 
   std::vector<Closing> closing;
@@ -314,10 +313,33 @@ TEST_F( SDLWindowManagerTest, TellsObserversAboutWindowsOpenAtDestruction ) {
 
 TEST_F( SDLWindowManagerTest, FailsToAddAnObserverTwiceOrRemoveAnUnknownOne ) {
   auto observer = RecordingObserver{};
-  EXPECT_THROW( windows->RemoveObserver( observer ), Failure );
+  EXPECT_FAILURE( windows->RemoveObserver( observer ) );
 
   windows->AddObserver( observer );
-  EXPECT_THROW( windows->AddObserver( observer ), Failure );
+  EXPECT_FAILURE( windows->AddObserver( observer ) );
+  windows->RemoveObserver( observer );
+}
+
+TEST_F( SDLWindowManagerTest, UnknownAndClosedWindowsFailInEveryBuild ) {
+  auto observer = RecordingObserver{};
+
+  // Failures must not depend on generations: an out-of-range index and an empty slot are caught in release builds too.
+  EXPECT_FAILURE( windows->Title( 0 ) );
+  EXPECT_FAILURE( windows->NativeWindow( 12345 ) );
+  EXPECT_FAILURE( windows->CloseWindow( 12345 ) );
+
+  const WindowID closed = windows->OpenWindow( WindowDesc{} );
+  const WindowID open   = windows->OpenWindow( WindowDesc{} );
+  windows->AddObserver( observer );
+  windows->CloseWindow( closed );
+  ASSERT_EQ( observer.closing.size(), 1u );
+
+  EXPECT_FAILURE( windows->NativeWindow( closed ) );
+  EXPECT_FAILURE( windows->Title( closed ) );
+  EXPECT_FAILURE( windows->Raise( closed ) );
+  EXPECT_FAILURE( windows->CloseWindow( closed ) );
+  EXPECT_EQ( observer.closing.size(), 1u ) << "Closing a closed window must fail before any observer is told.";
+  EXPECT_TRUE( windows->IsOpen( open ) );
   windows->RemoveObserver( observer );
 }
 
@@ -327,13 +349,13 @@ TEST_F( SDLWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
 
   const WindowID stale = windows->OpenWindow( WindowDesc{} );
   EXPECT_NO_THROW( windows->CheckID( stale ) );
-  EXPECT_THROW( windows->CheckID( 0 ), Failure );
+  EXPECT_FAILURE( windows->CheckID( 0 ) );
 
   windows->CloseWindow( stale );
-  EXPECT_THROW( windows->CheckID( stale ), Failure );
+  EXPECT_FAILURE( windows->CheckID( stale ) );
 
   const WindowID reused = windows->OpenWindow( WindowDesc{} );
   ASSERT_EQ( WindowIDs::IndexOf( reused ), WindowIDs::IndexOf( stale ) );
   EXPECT_NO_THROW( windows->CheckID( reused ) );
-  EXPECT_THROW( windows->CheckID( stale ), Failure );
+  EXPECT_FAILURE( windows->CheckID( stale ) );
 }

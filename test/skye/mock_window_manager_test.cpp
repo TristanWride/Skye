@@ -15,7 +15,6 @@ namespace {
 
 using skye::WindowID;
 using skye::testing::MockWindowManager;
-using skye::util::Failure;
 using skye::window::WindowDesc;
 using skye::window::WindowManager;
 using skye::window::WindowMode;
@@ -96,7 +95,7 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
   EXPECT_FALSE( windows.IsOpen( 0 ) );
   EXPECT_FALSE( windows.IsOpen( 12345 ) );
   EXPECT_FAILURE( windows.Title( 0 ) );
-  EXPECT_THROW( windows.CloseWindow( 12345 ), Failure );
+  EXPECT_FAILURE( windows.CloseWindow( 12345 ) );
 
   const WindowID stale = windows.OpenWindow( WindowDesc{} );
   windows.CloseWindow( stale );
@@ -105,7 +104,7 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
 
   // Every function taking a WindowID fails for the stale ID, even though its slot is in use again.
   WindowManager & manager = windows;
-  EXPECT_THROW( manager.CloseWindow( stale ), Failure );
+  EXPECT_FAILURE( manager.CloseWindow( stale ) );
   EXPECT_FAILURE( manager.Title( stale ) );
   EXPECT_FAILURE( manager.Size( stale ) );
   EXPECT_FAILURE( manager.PixelSize( stale ) );
@@ -119,21 +118,21 @@ TEST_F( MockWindowManagerTest, UnknownAndStaleIDsFail ) {
   EXPECT_FAILURE( manager.IsFocused( stale ) );
   EXPECT_FAILURE( manager.IsHidden( stale ) );
   EXPECT_FAILURE( manager.IsResizable( stale ) );
-  EXPECT_THROW( manager.SetTitle( stale, "x" ), Failure );
-  EXPECT_THROW( manager.SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ), Failure );
-  EXPECT_THROW( manager.SetPosition( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( manager.SetMode( stale, WindowMode::Windowed ), Failure );
-  EXPECT_THROW( manager.SetResizable( stale, true ), Failure );
-  EXPECT_THROW( manager.SetMinimumSize( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( manager.SetMaximumSize( stale, std::array<int32_t, 2>{} ), Failure );
-  EXPECT_THROW( manager.Minimise( stale ), Failure );
-  EXPECT_THROW( manager.Maximise( stale ), Failure );
-  EXPECT_THROW( manager.Restore( stale ), Failure );
-  EXPECT_THROW( manager.Show( stale ), Failure );
-  EXPECT_THROW( manager.Hide( stale ), Failure );
-  EXPECT_THROW( manager.Raise( stale ), Failure );
-  EXPECT_THROW( windows.SimulateFocus( stale, true ), Failure );
-  EXPECT_THROW( windows.SimulateDisplayScale( stale, 2.0f ), Failure );
+  EXPECT_FAILURE( manager.SetTitle( stale, "x" ) );
+  EXPECT_FAILURE( manager.SetSize( stale, std::array<int32_t, 2>{ 1, 1 } ) );
+  EXPECT_FAILURE( manager.SetPosition( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( manager.SetMode( stale, WindowMode::Windowed ) );
+  EXPECT_FAILURE( manager.SetResizable( stale, true ) );
+  EXPECT_FAILURE( manager.SetMinimumSize( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( manager.SetMaximumSize( stale, std::array<int32_t, 2>{} ) );
+  EXPECT_FAILURE( manager.Minimise( stale ) );
+  EXPECT_FAILURE( manager.Maximise( stale ) );
+  EXPECT_FAILURE( manager.Restore( stale ) );
+  EXPECT_FAILURE( manager.Show( stale ) );
+  EXPECT_FAILURE( manager.Hide( stale ) );
+  EXPECT_FAILURE( manager.Raise( stale ) );
+  EXPECT_FAILURE( windows.SimulateFocus( stale, true ) );
+  EXPECT_FAILURE( windows.SimulateDisplayScale( stale, 2.0f ) );
 
   EXPECT_TRUE( windows.IsOpen( reused ) );
 }
@@ -145,11 +144,11 @@ TEST_F( MockWindowManagerTest, InvalidArgumentsFail ) {
   EXPECT_EQ( windows.WindowCount(), 0u );
 
   const WindowID id = windows.OpenWindow( WindowDesc{} );
-  EXPECT_THROW( windows.SetSize( id, std::array<int32_t, 2>{ 0, 0 } ), Failure );
-  EXPECT_THROW( windows.SetMode( id, static_cast<WindowMode>( 7 ) ), Failure );
-  EXPECT_THROW( windows.SetMinimumSize( id, std::array<int32_t, 2>{ -1, 0 } ), Failure );
-  EXPECT_THROW( windows.SetMaximumSize( id, std::array<int32_t, 2>{ 0, -1 } ), Failure );
-  EXPECT_THROW( windows.SimulateDisplayScale( id, 0.0f ), Failure );
+  EXPECT_FAILURE( windows.SetSize( id, std::array<int32_t, 2>{ 0, 0 } ) );
+  EXPECT_FAILURE( windows.SetMode( id, static_cast<WindowMode>( 7 ) ) );
+  EXPECT_FAILURE( windows.SetMinimumSize( id, std::array<int32_t, 2>{ -1, 0 } ) );
+  EXPECT_FAILURE( windows.SetMaximumSize( id, std::array<int32_t, 2>{ 0, -1 } ) );
+  EXPECT_FAILURE( windows.SimulateDisplayScale( id, 0.0f ) );
 }
 
 TEST_F( MockWindowManagerTest, AppliesChanges ) {
@@ -272,21 +271,37 @@ TEST_F( MockWindowManagerTest, RaiseDoesNotFocusHiddenOrMinimisedWindows ) {
   EXPECT_FALSE( windows.IsFocused( minimised ) );
 }
 
+TEST_F( MockWindowManagerTest, UnknownAndClosedWindowsFailInEveryBuild ) {
+  // Failures must not depend on generations: an out-of-range index and an empty slot are caught in release builds too.
+  EXPECT_FAILURE( windows.Title( 0 ) );
+  EXPECT_FAILURE( windows.Title( 12345 ) );
+  EXPECT_FAILURE( windows.CloseWindow( 12345 ) );
+
+  const WindowID closed = windows.OpenWindow( WindowDesc{} );
+  const WindowID open   = windows.OpenWindow( WindowDesc{} );
+  windows.CloseWindow( closed );
+
+  EXPECT_FAILURE( windows.Title( closed ) );
+  EXPECT_FAILURE( windows.Raise( closed ) );
+  EXPECT_FAILURE( windows.CloseWindow( closed ) );
+  EXPECT_TRUE( windows.IsOpen( open ) );
+}
+
 TEST_F( MockWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
   const WindowID stale = windows.OpenWindow( WindowDesc{} );
   EXPECT_NO_THROW( windows.CheckID( stale ) );
-  EXPECT_THROW( windows.CheckID( 0 ), Failure );
+  EXPECT_FAILURE( windows.CheckID( 0 ) );
 
   windows.CloseWindow( stale );
-  EXPECT_THROW( windows.CheckID( stale ), Failure );
+  EXPECT_FAILURE( windows.CheckID( stale ) );
 
   const WindowID reused = windows.OpenWindow( WindowDesc{} );
   ASSERT_EQ( WindowIDs::IndexOf( reused ), WindowIDs::IndexOf( stale ) );
   EXPECT_NO_THROW( windows.CheckID( reused ) );
-  EXPECT_THROW( windows.CheckID( stale ), Failure );
+  EXPECT_FAILURE( windows.CheckID( stale ) );
 }
 
 TEST_F( MockWindowManagerTest, ClaimsAWindowOnlyOnce ) {
@@ -297,12 +312,12 @@ TEST_F( MockWindowManagerTest, ClaimsAWindowOnlyOnce ) {
   windows.ClaimWindow( window );
   EXPECT_TRUE( windows.IsClaimed( window ) );
   EXPECT_FALSE( windows.IsClaimed( other ) );
-  EXPECT_THROW( windows.ClaimWindow( window ), Failure );
+  EXPECT_FAILURE( windows.ClaimWindow( window ) );
   EXPECT_NO_THROW( windows.ClaimWindow( other ) );
 
   windows.ReleaseWindow( window );
   EXPECT_FALSE( windows.IsClaimed( window ) );
-  EXPECT_THROW( windows.ReleaseWindow( window ), Failure );
+  EXPECT_FAILURE( windows.ReleaseWindow( window ) );
   EXPECT_NO_THROW( windows.ClaimWindow( window ) );
 }
 
@@ -312,14 +327,14 @@ TEST_F( MockWindowManagerTest, FailsToClaimAWindowThatIsNotOpen ) {
   const WindowID window = windows.OpenWindow( WindowDesc{} );
   windows.CloseWindow( window );
 
-  EXPECT_THROW( windows.ClaimWindow( window ), Failure );
+  EXPECT_FAILURE( windows.ClaimWindow( window ) );
 }
 
 TEST_F( MockWindowManagerTest, FailsToCloseAClaimedWindow ) {
   const WindowID window = windows.OpenWindow( WindowDesc{} );
   windows.ClaimWindow( window );
 
-  EXPECT_THROW( windows.CloseWindow( window ), Failure );
+  EXPECT_FAILURE( windows.CloseWindow( window ) );
   EXPECT_TRUE( windows.IsOpen( window ) );
 
   windows.ReleaseWindow( window );

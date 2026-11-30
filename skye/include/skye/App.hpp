@@ -13,6 +13,7 @@
 #include <memory>
 #include <span>
 #include <string>
+#include <string_view>
 
 namespace skye {
 
@@ -48,8 +49,8 @@ struct AppContext {
 // <user data>/<organisation>/<application>. They should never change once the game has shipped, or players lose their
 // settings.
 struct AppIdentity {
-  std::string organisation = std::string{ DEFAULT_ORGANISATION };
-  std::string application  = std::string{ DEFAULT_APPLICATION };
+  std::string organisation{ DEFAULT_ORGANISATION };
+  std::string application{ DEFAULT_APPLICATION };
 
   // Compares every field.
   friend bool operator==( const AppIdentity &, const AppIdentity & ) = default;

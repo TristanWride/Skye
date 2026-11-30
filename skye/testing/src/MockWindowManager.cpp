@@ -75,14 +75,14 @@ bool MockWindowManager::IsOpen( WindowID window ) const {
 std::vector<WindowID> MockWindowManager::Windows() const {
   auto open = std::vector<WindowID>{};
   for ( const MockWindow & state : windows_ )
-    if ( state.id != 0 ) open.push_back( state.id );
+    if ( state.id != NO_WINDOW ) open.push_back( state.id );
   return open;
 }
 
 size_t MockWindowManager::WindowCount() const {
   auto count = size_t{ 0 };
   for ( const MockWindow & state : windows_ )
-    if ( state.id != 0 ) ++count;
+    if ( state.id != NO_WINDOW ) ++count;
   return count;
 }
 

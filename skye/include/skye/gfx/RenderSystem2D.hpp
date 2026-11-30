@@ -88,28 +88,28 @@ class RenderSystem2D {
 private:
   // An instance with what it is sorted by.
   struct SortedInstance {
-    int32_t      layer = 0;
-    EntityID     index = 0;
+    int32_t      layer{ 0 };
+    EntityID     index{ 0 };
     MeshInstance instance;
   };
 
   struct SortedCamera {
-    EntityID         index = 0;
+    EntityID         index{ 0 };
     Camera2D         camera;
-    RenderTarget2D * target = nullptr;
+    RenderTarget2D * target{ nullptr };
   };
 
   // A window's target, and how many cameras use it.
   struct WindowTarget {
-    WindowID                        window = 0;
+    WindowID                        window{ NO_WINDOW };
     std::unique_ptr<RenderTarget2D> target;
-    size_t                          cameras = 0;
+    size_t                          cameras{ 0 };
   };
 
   // The target a camera uses: the window it was made for, and the target. Cold, by entity index, next to cameras_.
   struct CameraTarget {
-    WindowID       window = 0;
-    WindowTarget * target = nullptr; // Null if the entity has no camera.
+    WindowID       window{ NO_WINDOW };
+    WindowTarget * target{ nullptr }; // Null if the entity has no camera.
   };
 
 private:
@@ -304,7 +304,7 @@ struct RenderSystem2DChoice {
   using Factory = std::unique_ptr<RenderSystem2D> ( * )( EntityRegistry & registry, Windows & windows, ConfigManager & config );
 
   std::string_view name; // The saved choice: lower case and never translated, such as "sdl_gpu".
-  Factory          create = nullptr;
+  Factory          create{ nullptr };
 };
 
 // The name the render system choice is saved under with the ConfigManager: config/graphics.ini under the default root.
@@ -317,7 +317,7 @@ inline constexpr std::string_view RENDER_SYSTEM_2D_KEY = "render_system_2d";
 
 // What choosing a render system found: which choice to make, and what to report about how it was chosen.
 struct RenderSystem2DSelection {
-  size_t                   index = 0;
+  size_t                   index{ 0 };
   std::vector<std::string> messages;
 };
 

@@ -38,8 +38,7 @@ enum class InputHandlerResult : uint8_t {
 
 // Receives input events. A system that handles input implements it and registers itself with
 // InputSystem::AddListener(), usually in its constructor, and removes itself with RemoveListener() before it is
-// destroyed, usually in its destructor. Entities have no input handling of their own: the system that owns their
-// behaviour receives the input and acts on them.
+// destroyed, usually in its destructor. Input handling belongs to systems: a listener acts on the game state it owns.
 class InputListener {
 public:
   virtual ~InputListener() = default;
@@ -74,22 +73,23 @@ public:
 //   the service reports held, min, max ). A state sends at most one Changed per PollStates(), stamped with the
 //   time PollStates() was given (the frame's time on the Clock's time base), and only if its value differs from the
 //   previous PollStates()'s. So a key pressed and released between two PollStates() fires its actions but leaves
-//   states unchanged. Changed events carry window 0: a state belongs to no window.
+//   states unchanged. Changed events carry NO_WINDOW: a state belongs to no window.
 // - Built-in inputs, created with the system, fire Occurred for the platform's other events, as they are handled:
 //   MouseMotion() (position and vector, the motion), MouseWheel() (vector: x right, y away from the user),
 //   TextInput() (text, a view valid only during the OnInputEvent() call), Quit(), WindowCloseRequested(),
 //   WindowResized() (vector, the new size in window coordinates) and WindowFocus() (value 1 on gaining focus, 0 on
-//   losing it). Each carries its platform event's window, except Quit(), which carries 0. They cannot be mapped, and
+//   losing it). Each carries its platform event's window, except Quit(), which carries NO_WINDOW. They cannot be mapped, and
 //   are named in the "skye." group ("skye.quit"), so no other input may take those names.
 //
 // Bindings: each action and state has default bindings and current bindings, and only the current ones fire it. The
 // game defines the defaults with MapAction() and MapState(), which also bind them at once while the input follows its
-// defaults, as every input does until its current bindings are changed. Controls menus change the current bindings
-// with Bind(), Unbind() and ClearBindings(), which stop the input following its defaults, and ResetBindings() and
-// ResetAllBindings(), which make it follow them again; none of these touch the defaults. Several inputs may be bound to one control: rebinding one
-// input never changes another's bindings, and InputsBoundTo() finds the inputs sharing a control, so a menu can mark
-// the conflict. Binding a control to a state registers it with the service for polling; unbinding leaves it
-// registered, so IsDown() keeps working. A state's value reflects binding changes from its next poll on.
+// defaults, as every input does until its current bindings are changed. Controls menus change the current bindings with
+// Bind(), Unbind() and ClearBindings(), which stop the input following its defaults, and ResetBindings() and
+// ResetAllBindings(), which make it follow them again; none of these touch the defaults. Several inputs may be bound to
+// one control: rebinding one input never changes another's bindings, and InputsBoundTo() finds the inputs sharing a
+// control, so a menu can mark the conflict. Binding a control to a state registers it with the service for polling;
+// unbinding leaves it registered, so IsDown() keeps working. A state's value reflects binding changes from its next
+// poll on.
 //
 // Saved controls: the system keeps the player's bindings in its config file (CONFIG_NAME, through the ConfigManager),
 // one entry per input whose bindings differ from its defaults, keyed by the input's name, its value the bindings as
@@ -116,7 +116,7 @@ public:
 // state's Changed as soon as it is polled, so during a state's Changed, State() returns the new values of states
 // created before it and the previous ones of states created after it; while a platform event is handled, State()
 // returns the values from the latest PollStates(). Each input event is delivered to every layer before the next.
-// Inside OnInputEvent, listeners may change their own data and anything outside the input system (entities, say),
+// Inside OnInputEvent, listeners may change their own data and anything outside the input system (game state, say),
 // queue EventSystem events and call the queries below:
 // - AddListener, RemoveListener, Subscribe, Unsubscribe, CreateLayer, SetLayerOrder, MapAction, MapState and the
 //   binding changes (Bind, Unbind, ClearBindings, ResetBindings, ResetAllBindings) are deferred: they are checked when
@@ -148,23 +148,23 @@ private:
 
   // A key or button mapped to a state, and the value it adds while held.
   struct StateSource {
-    size_t source = 0;
-    float  value  = 0.0f;
+    size_t source{ 0 };
+    float  value{ 0.0f };
   };
 
   struct Input {
-    InputKind                kind         = InputKind::Action;
-    float                    defaultValue = 0.0f;
-    float                    min          = 0.0f;
-    float                    max          = 0.0f;
-    float                    value        = 0.0f; // Current clamped value, for states.
-    std::vector<StateSource> sources;             // For states.
+    InputKind                kind{ InputKind::Action };
+    float                    defaultValue{ 0.0f };
+    float                    min{ 0.0f };
+    float                    max{ 0.0f };
+    float                    value{ 0.0f }; // Current clamped value, for states.
+    std::vector<StateSource> sources;       // For states.
   };
 
   // An action bound to a source, and the trigger that fires it.
   struct ActionTarget {
-    InputID action  = 0;
-    Trigger trigger = Trigger::Pressed;
+    InputID action{ NO_INPUT };
+    Trigger trigger{ Trigger::Pressed };
   };
 
   // One input's bindings: an action's are all in actions, a state's in states.
@@ -180,8 +180,8 @@ private:
 
   // A registered listener: its layer and the inputs it is subscribed to.
   struct Registration {
-    InputListener *      listener = nullptr;
-    InputLayerID         layer    = 0;
+    InputListener *      listener{ nullptr };
+    InputLayerID         layer{ NO_LAYER };
     std::vector<InputID> subscribed;
   };
 
@@ -193,13 +193,13 @@ private:
 
   // The built-in inputs' IDs.
   struct BuiltIns {
-    InputID mouseMotion          = 0;
-    InputID mouseWheel           = 0;
-    InputID textInput            = 0;
-    InputID quit                 = 0;
-    InputID windowCloseRequested = 0;
-    InputID windowResized        = 0;
-    InputID windowFocus          = 0;
+    InputID mouseMotion{ NO_INPUT };
+    InputID mouseWheel{ NO_INPUT };
+    InputID textInput{ NO_INPUT };
+    InputID quit{ NO_INPUT };
+    InputID windowCloseRequested{ NO_INPUT };
+    InputID windowResized{ NO_INPUT };
+    InputID windowFocus{ NO_INPUT };
   };
 
   // Receives the service's platform events for the system, keeping the callbacks out of InputSystem's public API.
@@ -224,9 +224,6 @@ private:
   // A call queued during dispatch.
   using DeferredCall = std::move_only_function<void()>;
 
-  // Keys first, then mouse buttons.
-  static constexpr size_t SOURCE_COUNT = KEY_COUNT + MOUSE_BUTTON_COUNT;
-
 public:
   // The name of the system's config file: config/controls.ini under ConfigManager's default root.
   static constexpr std::string_view CONFIG_NAME = "controls";
@@ -249,10 +246,14 @@ public:
   static constexpr std::string_view WINDOW_FOCUS_LABEL           = "Built-in.Window Focus";
 
 private:
+  // Keys first, then mouse buttons.
+  static constexpr size_t SOURCE_COUNT = KEY_COUNT + MOUSE_BUTTON_COUNT;
+
+private:
   InputService &                                      service_;
   std::vector<Registration>                           listeners_; // In registration order.
-  IDAllocator<InputID>                                inputIDs_{ 1 };
-  IDAllocator<InputLayerID>                           layerIDs_{ 1 };
+  IDAllocator<InputID>                                inputIDs_{ FIRST_INPUT_ID };
+  IDAllocator<InputLayerID>                           layerIDs_{ FIRST_LAYER_ID };
   std::vector<Input>                                  inputs_;          // Indexed by InputID; [0] unused.
   std::vector<MenuText>                               texts_;           // Cold: names, indexed by InputID; [0] unused.
   std::vector<InputID>                                rebindable_;      // Cold: every action and state, in creation order.
@@ -340,7 +341,7 @@ public:
   [[nodiscard]] InputID TextInput() const noexcept;
 
   // Returns the built-in input fired when the user or the system asks the application to quit, for example by closing
-  // its last window. It carries window 0.
+  // its last window. It carries NO_WINDOW.
   [[nodiscard]] InputID Quit() const noexcept;
 
   // Returns the built-in input fired when the user asks for a window to close, for example with its close button. The
@@ -354,18 +355,17 @@ public:
   [[nodiscard]] InputID WindowFocus() const noexcept;
 
   // Makes the key's press or release fire the action by default: adds the binding to the action's defaults, and binds
-  // it now if the action follows its defaults. Mapping the same thing twice does nothing. Fails if the key is Unknown or out of range, the trigger is not
-  // Pressed or Released, or the ID is not an action.
+  // it now if the action follows its defaults. Mapping the same thing twice does nothing. Fails if the key is Unknown
+  // or out of range, the trigger is not Pressed or Released, or the ID is not an action.
   void MapAction( Key key, Trigger trigger, InputID action );
 
   // Makes the button's press or release fire the action by default. Behaves and fails as MapAction( Key, ... ) does.
   void MapAction( MouseButton button, Trigger trigger, InputID action );
 
-  // Makes the key add value to the state while held, by default: adds the binding to the state's defaults, and binds
-  // it now if the state follows its defaults, replacing any value this key already had for it in each. Registers the
-  // key for polling either way. The state's
-  // value reflects the mapping from the next PollStates() on (with a Changed event if that changes it). Fails if the
-  // key is Unknown or out of range, or the ID is not a state.
+  // Makes the key add value to the state while held, by default: adds the binding to the state's defaults, and binds it
+  // now if the state follows its defaults, replacing any value this key already had for it in each. Registers the key
+  // for polling either way. The state's value reflects the mapping from the next PollStates() on (with a Changed event
+  // if that changes it). Fails if the key is Unknown or out of range, or the ID is not a state.
   void MapState( Key key, InputID state, float value );
 
   // Makes the button add value to the state while held, by default. Behaves and fails as MapState( Key, ... ) does.
@@ -377,17 +377,20 @@ public:
   void Bind( InputID action, ActionBinding binding );
 
   // Binds the control to the state, replacing any value it already had for it, and registers it for polling, leaving
-  // the state's defaults alone; the state no longer follows them. Fails if the control is Key::Unknown or out of range, or the ID is not a state.
+  // the state's defaults alone; the state no longer follows them. Fails if the control is Key::Unknown or out of range,
+  // or the ID is not a state.
   void Bind( InputID state, StateBinding binding );
 
   // Removes every current binding of the control to the input (both triggers, for an action); the input no longer
   // follows its defaults. Fails if the control is Key::Unknown or out of range, or the input is not an action or a state.
   void Unbind( InputID input, Control control );
 
-  // Removes every current binding of the input, leaving it unbound and no longer following its defaults. Fails if the input is not an action or a state.
+  // Removes every current binding of the input, leaving it unbound and no longer following its defaults. Fails if the
+  // input is not an action or a state.
   void ClearBindings( InputID input );
 
-  // Replaces the input's current bindings with its defaults, which it follows again. Fails if the input is not an action or a state.
+  // Replaces the input's current bindings with its defaults, which it follows again. Fails if the input is not an
+  // action or a state.
   void ResetBindings( InputID input );
 
   // Replaces every action's and state's current bindings with its defaults, which each follows again.
@@ -409,8 +412,8 @@ public:
   // reset. Fails if the input is not an action or a state.
   [[nodiscard]] bool FollowsDefaults( InputID input ) const;
 
-  // Returns whether the input's current bindings are its defaults, in any order, whether or not it follows them. Fails if the input is not an action
-  // or a state.
+  // Returns whether the input's current bindings are its defaults, in any order, whether or not it follows them. Fails
+  // if the input is not an action or a state.
   [[nodiscard]] bool HasDefaultBindings( InputID input ) const;
 
   // Returns every action and state currently bound to the control, in creation order: more than one means a menu may
@@ -493,7 +496,7 @@ public:
   // Returns the service's current mouse position, in the coordinates of the window under the mouse.
   [[nodiscard]] std::array<float, 2> MousePosition() const;
 
-  // Returns the window under the mouse, from the service, or 0 if there is none.
+  // Returns the window under the mouse, from the service, or NO_WINDOW if there is none.
   [[nodiscard]] WindowID MouseFocusWindow() const;
 
   // Changes how the cursor behaves over the window, through the service. Fails if the window is not open.

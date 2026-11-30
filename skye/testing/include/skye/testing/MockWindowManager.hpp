@@ -1,12 +1,12 @@
 #pragma once
 
 #include "skye/IDAllocator.hpp"
-#include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +16,7 @@ namespace skye::testing {
 // Told by a MockWindowManager just before it closes a window, like the SDL window manager's observers.
 class MockWindowObserver {
 public:
+  // Does nothing itself: observers are owned and destroyed by whoever registered them.
   virtual ~MockWindowObserver() = default;
 
   // Called just before the window is closed, while its ID is still valid. May fail to refuse the close.
@@ -36,24 +37,24 @@ public:
 class MockWindowManager final : public window::WindowManager {
 private:
   struct MockWindow {
-    WindowID               id = 0; // 0 while the slot is free.
+    WindowID               id{ NO_WINDOW }; // NO_WINDOW while the slot is free.
     std::string            title;
     std::array<int32_t, 2> size{};
     std::array<int32_t, 2> position{};
     std::array<int32_t, 2> minimumSize{};
     std::array<int32_t, 2> maximumSize{};
-    float                  displayScale = 1.0f;
-    window::WindowMode     mode         = window::WindowMode::Windowed;
-    bool                   resizable    = false;
-    bool                   hidden       = false;
-    bool                   minimised    = false;
-    bool                   maximised    = false;
-    bool                   focused      = false;
+    float                  displayScale{ 1.0f };
+    window::WindowMode     mode{ window::WindowMode::Windowed };
+    bool                   resizable{ false };
+    bool                   hidden{ false };
+    bool                   minimised{ false };
+    bool                   maximised{ false };
+    bool                   focused{ false };
   };
 
 private:
-  IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ 1 }; // 0 is reserved as never valid.
-  std::vector<MockWindow>                       windows_;  // Indexed by the ID's index.
+  IDAllocator<WindowID, WINDOW_GENERATION_BITS> ids_{ FIRST_WINDOW_ID }; // NO_WINDOW is never valid.
+  std::vector<MockWindow>                       windows_;                // Indexed by the ID's index.
   std::vector<MockWindowObserver *>             observers_;
 
 public:
@@ -178,11 +179,16 @@ public:
   void Raise( WindowID window ) override;
 
 private:
-  // Returns the open window's state, as a const reference on a const manager. Fails if the ID is unknown or stale.
+  // Returns the open window's state, as a const reference on a const manager. Fails if the ID is unknown or closed
+  // (and, in debug builds, stale), in every build.
   template <class Self>
   [[nodiscard]] auto & Get( this Self & self, WindowID window ) {
     self.CheckID( window );
-    return self.windows_[self.ids_.IndexOf( window )];
+    const auto index = static_cast<size_t>( self.ids_.IndexOf( window ) );
+    if ( index >= self.windows_.size() || self.windows_[index].id == NO_WINDOW )
+      util::Fail( "Window {} is not open.", window );
+
+    return self.windows_[index];
   }
 
   // Gives the window focus and takes it from every other window.

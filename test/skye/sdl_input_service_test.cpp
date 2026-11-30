@@ -35,12 +35,11 @@ using skye::WindowID;
 using skye::input::CursorMode;
 using skye::input::Key;
 using skye::input::MouseButton;
-using skye::input::SDLInputService;
+using skye::sdl::SDLInputService;
+using skye::sdl::SDLWindowManager;
 using skye::testing::PlatformInput;
 using skye::testing::PlatformInputType;
 using skye::testing::RecordingEventHandler;
-using skye::util::Failure;
-using skye::window::SDLWindowManager;
 using skye::window::WindowDesc;
 
 // Builds a keyboard event as SDL would deliver it.
@@ -412,17 +411,17 @@ TEST_F( SDLInputServiceTest, ClosedAndUnknownWindowIDsFail ) {
   const WindowID closed = windows->OpenWindow( WindowDesc{} );
   windows->CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed } ) {
-    EXPECT_THROW( service->SetCursorMode( window, CursorMode::Hidden ), Failure );
+    EXPECT_FAILURE( service->SetCursorMode( window, CursorMode::Hidden ) );
     EXPECT_FAILURE( service->CurrentCursorMode( window ) );
-    EXPECT_THROW( service->StartTextInput( window ), Failure );
-    EXPECT_THROW( service->StopTextInput( window ), Failure );
+    EXPECT_FAILURE( service->StartTextInput( window ) );
+    EXPECT_FAILURE( service->StopTextInput( window ) );
     EXPECT_FAILURE( service->IsTextInputActive( window ) );
   }
 }
 
 TEST_F( SDLInputServiceTest, InvalidCursorModesFail ) {
   const WindowID open = windows->OpenWindow( WindowDesc{} );
-  EXPECT_THROW( service->SetCursorMode( open, static_cast<CursorMode>( 7 ) ), Failure );
+  EXPECT_FAILURE( service->SetCursorMode( open, static_cast<CursorMode>( 7 ) ) );
 }
 
 // The offscreen driver gives a newly shown window mouse focus, which stands in for the mouse entering it.
@@ -497,9 +496,9 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
 TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
   EXPECT_FAILURE( service->IsDown( Key::W ) );
   EXPECT_FAILURE( service->IsDown( MouseButton::Left ) );
-  EXPECT_THROW( service->TrackForPolling( Key::Unknown ), Failure );
-  EXPECT_THROW( service->TrackForPolling( Key::Count ), Failure );
-  EXPECT_THROW( service->TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
+  EXPECT_FAILURE( service->TrackForPolling( Key::Unknown ) );
+  EXPECT_FAILURE( service->TrackForPolling( Key::Count ) );
+  EXPECT_FAILURE( service->TrackForPolling( static_cast<MouseButton>( 9 ) ) );
 
   service->TrackForPolling( Key::W );
   EXPECT_FAILURE( service->IsDown( Key::S ) );

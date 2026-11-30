@@ -12,7 +12,7 @@ constexpr int READ_COUNT = 1000;
 }
 
 TEST( SDLClockTest, NeverGoesBackwards ) {
-  const auto clock    = skye::SDLClock{};
+  const auto clock    = skye::sdl::SDLClock{};
   auto       previous = clock.Now();
   for ( int i = 0; i < READ_COUNT; ++i ) {
     const auto now = clock.Now();
@@ -22,5 +22,5 @@ TEST( SDLClockTest, NeverGoesBackwards ) {
 }
 
 TEST( SDLClockTest, IsNotNegative ) {
-  EXPECT_GE( skye::SDLClock{}.Now(), std::chrono::nanoseconds::zero() );
+  EXPECT_GE( skye::sdl::SDLClock{}.Now(), std::chrono::nanoseconds::zero() );
 }

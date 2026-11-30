@@ -30,7 +30,7 @@ struct SDL_GPUTexture;
 struct SDL_GPUTransferBuffer;
 struct SDL_Window;
 
-namespace skye::gfx {
+namespace skye::sdl {
 
 class SDLGPURenderTarget2D;
 
@@ -77,8 +77,9 @@ class SDLGPURenderTarget2D;
 // VSYNC option is off, so rendering paces the app loop to the display, and releases the claim when destroyed. A window
 // that is minimised or has no area gets no swapchain texture (or is not claimed until it has one), and rendering into
 // it does nothing. Closing a window that still has a target is a bug: the window manager fails (RenderSystem2D claims
-// the window), and this system observes it as well, to fail when the manager closes windows itself. Targets share the device's instance and indirect buffers, which a Render() fills and draws in
-// the frame's command buffer before the next one refills them.
+// the window), and this system observes it as well, to fail when the manager closes windows itself. Targets share the
+// system's instance and indirect buffers, which a Render() fills and draws in the frame's command buffer before the
+// next one refills them.
 // The window manager must outlive this system, and every target must be destroyed before it. Windows must not be closed
 // during a frame (between BeginFrame() and EndFrame()), nor targets destroyed during one in which they were rendered.
 //
@@ -88,9 +89,10 @@ class SDLGPURenderTarget2D;
 //   only those are offered. The default is "msaa4", or the most samples below 4 the GPU can do.
 // - VSYNC, key "vsync": whether to present with vsync (true by default). Off, each window presents with mailbox (no
 //   tearing, unthrottled) where its swapchain supports it, else immediate, else still vsync: SDL can only tell what a
-//   window supports once it is claimed, so the option is always offered and SDLGPURenderTarget2D::WaitsForVsync() says what a window got.
-// The options are saved in the backend's own config file, "graphics.sdl_gpu" (config/graphics/sdl_gpu.ini under the
-// default root), one "key = value" line per option that differs from its default, such as "antialiasing = off". The
+//   window supports once it is claimed, so the option is always offered and SDLGPURenderTarget2D::WaitsForVsync() says
+//   what a window got.
+// The options are saved in the backend's own config file, named by GraphicsConfigName() (kept under the default root in
+// config/graphics/), one "key = value" line per option that differs from its default, such as "antialiasing = off". The
 // constructor reads it once the options are described, so the first frame uses the saved choices; values this device
 // cannot do (such as "msaa8" on a GPU without it) keep their defaults and are reported through TakeConfigMessages().
 // SaveConfig() writes only the options that differ from their defaults, so the others follow this device's defaults
@@ -99,7 +101,7 @@ class SDLGPURenderTarget2D;
 // takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
 // every pipeline and window target, which are remade at the new count as they are next drawn.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLGPURenderSystem2D : public RenderSystem2D, private Options, private window::SDLWindowObserver {
+class SDLGPURenderSystem2D : public gfx::RenderSystem2D, private Options, private SDLWindowObserver {
 private:
   friend class SDLGPURenderTarget2D;
 
@@ -108,24 +110,27 @@ private:
     void operator()( SDL_GPUDevice * device ) const noexcept;
   };
 
-  // Releases a GPU resource of the device it holds. Defined where SDL is included.
+  // Releases a shader of the device it holds. Defined where SDL is included.
   struct ShaderDeleter {
-    SDL_GPUDevice * device = nullptr;
+    SDL_GPUDevice * device{ nullptr };
     void            operator()( SDL_GPUShader * shader ) const noexcept;
   };
 
+  // Releases a graphics pipeline of the device it holds.
   struct PipelineDeleter {
-    SDL_GPUDevice * device = nullptr;
+    SDL_GPUDevice * device{ nullptr };
     void            operator()( SDL_GPUGraphicsPipeline * pipeline ) const noexcept;
   };
 
+  // Releases a buffer of the device it holds.
   struct BufferDeleter {
-    SDL_GPUDevice * device = nullptr;
+    SDL_GPUDevice * device{ nullptr };
     void            operator()( SDL_GPUBuffer * buffer ) const noexcept;
   };
 
+  // Releases a transfer buffer of the device it holds.
   struct TransferBufferDeleter {
-    SDL_GPUDevice * device = nullptr;
+    SDL_GPUDevice * device{ nullptr };
     void            operator()( SDL_GPUTransferBuffer * buffer ) const noexcept;
   };
 
@@ -134,8 +139,9 @@ private:
     void operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept;
   };
 
+  // Releases a texture of the device it holds.
   struct TextureDeleter {
-    SDL_GPUDevice * device = nullptr;
+    SDL_GPUDevice * device{ nullptr };
     void            operator()( SDL_GPUTexture * texture ) const noexcept;
   };
 
@@ -153,7 +159,7 @@ private:
   // The pipelines for one target texture format (an SDL_GPUTextureFormat), by PipelineIndex(): opaque or translucent,
   // and unmirrored (front faces wind counter-clockwise) or mirrored (front faces wind clockwise).
   struct FormatPipeline {
-    uint32_t                                   format = 0;
+    uint32_t                                   format{ 0 };
     std::array<Pipeline, PIPELINES_PER_FORMAT> pipelines;
   };
 
@@ -167,23 +173,23 @@ private:
 
   // Where Draw() draws.
   struct DrawTarget {
-    SDL_GPUTexture *     colour   = nullptr; // Drawn into: the multisampled texture, or the target itself without MSAA.
-    SDL_GPUTexture *     resolve  = nullptr; // The target colour is resolved into, or null without MSAA.
-    SDL_GPUTexture *     depth    = nullptr;
-    size_t               pipeline = 0;
-    std::array<float, 2> size{}; // In the coordinates View2D::zoom is measured in.
-    bool                 clear       = true;
-    bool                 keepSamples = true; // Whether to keep the multisampled colour for a later Draw() to load.
+    SDL_GPUTexture *     colour{ nullptr };   // Drawn into: the multisampled texture, or the target itself without MSAA.
+    SDL_GPUTexture *     resolve{ nullptr };  // The target colour is resolved into, or null without MSAA.
+    SDL_GPUTexture *     depth{ nullptr };    // Cleared first, and tested against.
+    size_t               pipeline{ 0 };       // Index in pipelines_ of the pipelines for the target's format.
+    std::array<float, 2> size{};              // In the coordinates View2D::zoom is measured in.
+    bool                 clear{ true };       // Whether to clear the colour first.
+    bool                 keepSamples{ true }; // Whether to keep the multisampled colour for a later Draw() to load.
   };
 
   // Where a live mesh's geometry is in the shared streams. Every vertex stream holds a mesh's vertices at the same
   // place, so one first vertex serves them all.
   struct MeshRange {
-    MeshID   id          = 0; // 0 if the slot holds no mesh.
-    uint32_t firstVertex = 0;
-    uint32_t vertexCount = 0;
-    uint32_t firstIndex  = 0;
-    uint32_t indexCount  = 0;
+    gfx::MeshID id{ 0 }; // 0 if the slot holds no mesh.
+    uint32_t    firstVertex{ 0 };
+    uint32_t    vertexCount{ 0 };
+    uint32_t    firstIndex{ 0 };
+    uint32_t    indexCount{ 0 };
   };
 
   // One stream of shared geometry: the CPU copy, and the GPU buffer whose first `uploaded` elements match it.
@@ -191,30 +197,49 @@ private:
   struct GeometryStream {
     std::vector<T> data;
     Buffer         buffer;
-    size_t         capacity = 0; // Elements the buffer holds.
-    size_t         uploaded = 0;
+    size_t         capacity{ 0 }; // Elements the buffer holds.
+    size_t         uploaded{ 0 };
   };
 
   // The draw parameters SDL_GPUIndexedIndirectDrawCommand holds, laid out the same.
   struct DrawCommand {
-    uint32_t indexCount    = 0;
-    uint32_t instanceCount = 0;
-    uint32_t firstIndex    = 0;
-    int32_t  vertexOffset  = 0;
-    uint32_t firstInstance = 0;
+    uint32_t indexCount{ 0 };
+    uint32_t instanceCount{ 0 };
+    uint32_t firstIndex{ 0 };
+    int32_t  vertexOffset{ 0 };
+    uint32_t firstInstance{ 0 };
   };
 
   // Consecutive draw commands drawn with one pipeline: one indirect draw.
   struct DrawBatch {
-    uint32_t firstCommand = 0;
-    uint32_t commandCount = 0;
-    bool     translucent  = false;
-    bool     mirrored     = false;
+    uint32_t firstCommand{ 0 };
+    uint32_t commandCount{ 0 };
+    bool     translucent{ false };
+    bool     mirrored{ false };
   };
 
 public:
+  // An ANTIALIASING choice: its saved key, display text and samples per pixel.
+  struct AntialiasingChoice {
+    std::string_view key;
+    std::string_view label;
+    uint32_t         samples{ 1 };
+  };
+
+  // Every ANTIALIASING choice a GPU may offer, fewest samples first; GetOptions() offers those the GPU can do. Off
+  // (one sample) is first and always offered.
+  static constexpr std::array<AntialiasingChoice, 4> ANTIALIASING_CHOICES{ {
+    { .key = "off", .label = "Off", .samples = 1 },
+    { .key = "msaa2", .label = "MSAA 2x", .samples = 2 },
+    { .key = "msaa4", .label = "MSAA 4x", .samples = 4 },
+    { .key = "msaa8", .label = "MSAA 8x", .samples = 8 },
+  } };
+
+  // The bits of depth every depth format drawn with has at least: D24_UNORM's.
+  static constexpr unsigned DEPTH_BITS = 24;
+
   // The most instances one Render() or RenderToImage() can draw: past it, D24_UNORM would not keep their depths apart.
-  static constexpr size_t MAX_INSTANCES_PER_RENDER = ( size_t{ 1 } << 23 ) - 1;
+  static constexpr size_t MAX_INSTANCES_PER_RENDER = ( size_t{ 1 } << ( DEPTH_BITS - 1 ) ) - 1;
 
   // The backend's ID, which names its config file (see GraphicsConfigName()).
   static constexpr std::string_view BACKEND_ID = "sdl_gpu";
@@ -230,14 +255,14 @@ public:
   static constexpr OptionID VSYNC        = 1; // A bool.
 
 private:
-  window::SDLWindowManager & windows_;
-  ConfigHandler              config_;         // Cold.
-  std::vector<std::string>   configMessages_; // Cold: what loading skipped, until taken.
+  SDLWindowManager &       windows_;
+  ConfigHandler            config_;         // Cold.
+  std::vector<std::string> configMessages_; // Cold: what loading skipped, until taken.
   // Declared before every resource, so it is destroyed after them.
   Device                               device_;
   Shader                               vertexShader_;
   Shader                               fragmentShader_;
-  uint32_t                             depthFormat_{ 0 }; // An SDL_GPUTextureFormat.
+  std::optional<uint32_t>              depthFormat_;      // An SDL_GPUTextureFormat, picked by the constructor.
   uint32_t                             sampleCount_{ 1 }; // Samples per pixel in use: 1, 2, 4 or 8.
   bool                                 vsync_{ true };    // Whether windows present with vsync, as in use.
   OptionSet                            options_;
@@ -263,15 +288,15 @@ private:
   CommandBuffer                        commandBuffer_;    // The current frame's; null between frames.
 
 public:
-  // Registers the components with the registry (see RenderSystem2D), registers the backend's config file with the config
-  // manager, creates the GPU device, with whichever SDL_GPU driver
-  // SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER chooses one), picks the depth format, describes the
-  // options the GPU supports, sets them to their defaults and then to the saved choices (never failing on the file's
-  // contents), and starts observing the window manager. The manager's video subsystem must be up, as it is while the
-  // manager lives. Fails with SDL's error if no device can be created, if the GPU has neither D32_FLOAT nor D24_UNORM
-  // depth, or if another renderer of this backend uses the config manager. The registry, window manager and config manager must
-  // outlive the renderer.
-  explicit SDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config );
+  // Registers the components with the registry (see RenderSystem2D), registers the backend's config file with the
+  // config manager, creates the GPU device, with whichever SDL_GPU driver SDL picks for the shipped shader formats
+  // (SDL_HINT_GPU_DRIVER chooses one), picks the depth format, describes the options the GPU supports, sets them to
+  // their defaults and then to the saved choices (never failing on the file's contents), and starts observing the
+  // window manager. The manager's video subsystem must be up, as it is while the manager lives. Fails with SDL's error
+  // if no device can be created, if the GPU has neither D32_FLOAT nor D24_UNORM depth, or if another render system of
+  // this backend uses the config manager. The registry, window manager and config manager must outlive the render
+  // system.
+  explicit SDLGPURenderSystem2D( EntityRegistry & registry, SDLWindowManager & windows, ConfigManager & config );
 
   SDLGPURenderSystem2D( const SDLGPURenderSystem2D & )             = delete;
   SDLGPURenderSystem2D & operator=( const SDLGPURenderSystem2D & ) = delete;
@@ -303,8 +328,8 @@ public:
   // Returns the samples per pixel in use: ANTIALIASING's, once it has taken effect.
   [[nodiscard]] uint32_t SampleCount() const noexcept;
 
-  // Returns the depth of a Render()'s instance at the index, as written to the depth buffer: 1 - ( index + 1 ) / 2^24.
-  // Exact in a float, below the clear depth of 1 and decreasing, so later instances are on top.
+  // Returns the depth of a Render()'s instance at the index, as written to the depth buffer: 1 - ( index + 1 ) /
+  // 2^DEPTH_BITS. Exact in a float, below the clear depth of 1 and decreasing, so later instances are on top.
   [[nodiscard]] static float InstanceDepth( size_t index ) noexcept;
 
   // Returns how many vertices the shared streams hold, destroyed meshes' not yet compacted away included.
@@ -314,7 +339,7 @@ public:
   // View2D::zoom is measured in), the way Render() draws into a window, waits for the GPU and returns the image as RGBA8
   // rows, top row first. For tests and screenshots. Fails during a frame, if the size is not positive, an instance's
   // mesh does not exist, there are more than MAX_INSTANCES_PER_RENDER instances or SDL fails.
-  [[nodiscard]] std::vector<uint8_t> RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances );
+  [[nodiscard]] std::vector<uint8_t> RenderToImage( std::array<int32_t, 2> size, const gfx::View2D & view, std::span<const gfx::MeshInstance> instances );
 
   // Returns how many indirect draws the latest Render() or RenderToImage() issued, for tests: 0 with no instances and,
   // with none mirrored, 1 per pass (opaque, translucent) that has instances.
@@ -330,17 +355,17 @@ protected:
 
   // Copies the mesh into the shared streams; it is uploaded before the next draw. Fails if the ID is 0 or its slot is
   // taken, the geometry is invalid, or the streams would outgrow what SDL can address.
-  void UploadMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
+  void UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
 
   // Frees the mesh's slot, compacting the streams once destroyed meshes outweigh live ones. Fails if no mesh has the ID.
-  void DiscardMesh( MeshID mesh ) override;
+  void DiscardMesh( gfx::MeshID mesh ) override;
 
   // Starts a frame's command buffer. Fails if a frame is already started or SDL fails.
   void BeginFrame() override;
 
   // Makes the target for the window; it claims the window for the GPU when first rendered. Fails if the window is not
   // open.
-  [[nodiscard]] std::unique_ptr<RenderTarget2D> CreateWindowTarget( WindowID window ) override;
+  [[nodiscard]] std::unique_ptr<gfx::RenderTarget2D> CreateWindowTarget( WindowID window ) override;
 
   // Submits the frame, presenting every target rendered in it, then puts options changed during the frame into use.
   // Fails if no frame is started or SDL fails.
@@ -374,27 +399,27 @@ private:
   void ReserveTargets( TargetTextures & targets, uint32_t format, std::array<uint32_t, 2> size );
 
   // Returns the opaque instance's slot in bucketStarts_: unmirrored instances by mesh slot, then mirrored ones.
-  [[nodiscard]] size_t BucketOf( const MeshInstance & instance ) const noexcept;
+  [[nodiscard]] size_t BucketOf( const gfx::MeshInstance & instance ) const noexcept;
 
   // Appends a draw command for instances of the mesh, starting a new batch unless the last one has the same pipeline.
   void AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored );
 
   // Returns a live mesh's range. Fails if no mesh has the ID.
-  [[nodiscard]] const MeshRange & RangeOf( MeshID mesh ) const;
+  [[nodiscard]] const MeshRange & RangeOf( gfx::MeshID mesh ) const;
 
   // Fails if the mesh does not exist.
-  void CheckMesh( MeshID mesh ) const;
+  void CheckMesh( gfx::MeshID mesh ) const;
 
   // Packs every live mesh's geometry to the front of the streams, which are then uploaded whole before the next draw.
   void Compact();
 
   // Fills commands_, batches_, bucketStarts_ and opaqueCount_ for the instances: the opaque ones' commands by mirroring
   // and mesh, then the translucent ones' in order. Fails if an instance's mesh does not exist or there are too many.
-  void BuildCommands( std::span<const MeshInstance> instances );
+  void BuildCommands( std::span<const gfx::MeshInstance> instances );
 
   // Writes the instances in the GPU layout, with their depths, where BuildCommands() placed them: the opaque ones by
   // bucket, front to back within each, then the translucent ones in order. Uses up bucketStarts_.
-  void WriteInstances( std::byte * destination, std::span<const MeshInstance> instances );
+  void WriteInstances( std::byte * destination, std::span<const gfx::MeshInstance> instances );
 
   // Makes the buffer hold at least count elements of elementSize bytes, replacing it (contents lost) if it is too
   // small. Returns whether it was replaced. Fails if SDL fails or the buffer would pass SDL's 4 GiB limit.
@@ -405,23 +430,23 @@ private:
 
   // Records the uploads of new geometry, the instances and their draw commands, and a render pass drawing them into
   // the target. Fails if an instance's mesh does not exist, there are too many instances or SDL fails.
-  void Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances );
+  void Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const gfx::View2D & view, std::span<const gfx::MeshInstance> instances );
 };
 
-// The RenderTarget2D of one window, made by SDLGPURenderSystem2D::CreateWindowTarget(): the window's swapchain claim, its
-// colour and depth textures and its swapchain texture for the current frame. Holds the SDL_Window and the device, so
-// Render() looks nothing up. Destroying it releases the window's claim.
-// Must be destroyed before the device and before its window is closed.
-class SDLGPURenderTarget2D final : public RenderTarget2D {
+// The RenderTarget2D of one window, made by SDLGPURenderSystem2D::CreateWindowTarget(): the window's swapchain claim,
+// its colour and depth textures and its swapchain texture for the current frame. Holds the SDL_Window and the render
+// system, so Render() looks nothing up. Destroying it releases the window's claim. Must be destroyed before the render
+// system and before its window is closed.
+class SDLGPURenderTarget2D final : public gfx::RenderTarget2D {
 private:
   friend class SDLGPURenderSystem2D;
 
 private:
-  SDLGPURenderSystem2D & device_;
-  WindowID               window_ = 0;
-  SDL_Window *           native_ = nullptr;
+  SDLGPURenderSystem2D & system_;
+  WindowID               window_{ NO_WINDOW };
+  SDL_Window *           native_{ nullptr };
   bool                   claimed_{ false }; // Whether the window is claimed for the GPU: lazily, when first drawn.
-  // Index into the device's pipelines for the swapchain's format, found once SDL has made the swapchain: a window
+  // Index into the render system's pipelines for the swapchain's format, found once SDL has made the swapchain: a window
   // claimed while minimised may have none yet.
   std::optional<size_t>                pipeline_;
   SDLGPURenderSystem2D::TargetTextures textures_;           // Made the first time the window is drawn, then kept.
@@ -431,20 +456,20 @@ private:
   bool                                 cleared_{ false };   // Whether a Render() this frame has cleared it.
 
 public:
-  // Registers with the device. Made by the device, for the open window with this SDL_Window.
-  explicit SDLGPURenderTarget2D( SDLGPURenderSystem2D & device, WindowID window, SDL_Window * native );
+  // Registers with the render system. Made by it, for the open window with this SDL_Window.
+  explicit SDLGPURenderTarget2D( SDLGPURenderSystem2D & system, WindowID window, SDL_Window * native );
 
   SDLGPURenderTarget2D( const SDLGPURenderTarget2D & )             = delete;
   SDLGPURenderTarget2D & operator=( const SDLGPURenderTarget2D & ) = delete;
 
-  // Releases the window's claim, if it has one, and unregisters from the device.
+  // Releases the window's claim, if it has one, and unregisters from the render system.
   ~SDLGPURenderTarget2D() override;
 
   // Claims the window if new, takes its swapchain texture if this is its first Render() this frame, and draws the
   // instances through the view, clearing first if this is its first Render() this frame. Does nothing if the window has
   // no swapchain texture (minimised or zero-size). Fails if no frame is started, an instance's mesh does not exist or
   // SDL fails.
-  void Render( const View2D & view, std::span<const MeshInstance> instances ) override;
+  void Render( const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) override;
 
   // Returns whether the window is claimed for the GPU, which happens when it is first rendered with an area.
   [[nodiscard]] bool IsClaimed() const noexcept;
@@ -467,9 +492,9 @@ private:
 };
 
 // Makes an SDLGPURenderSystem2D, for RenderSystem2DChoice.
-[[nodiscard]] std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config );
+[[nodiscard]] std::unique_ptr<gfx::RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, SDLWindowManager & windows, ConfigManager & config );
 
 // The SDL_GPU render system as a choice for FindRenderSystem2D(), saved under its backend ID, "sdl_gpu".
-inline constexpr RenderSystem2DChoice<window::SDLWindowManager> SDL_GPU_RENDER_SYSTEM_2D{ .name = SDLGPURenderSystem2D::BACKEND_ID, .create = &MakeSDLGPURenderSystem2D };
+inline constexpr gfx::RenderSystem2DChoice<SDLWindowManager> SDL_GPU_RENDER_SYSTEM_2D{ .name = SDLGPURenderSystem2D::BACKEND_ID, .create = &MakeSDLGPURenderSystem2D };
 
 }

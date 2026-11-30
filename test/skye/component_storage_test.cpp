@@ -18,7 +18,7 @@
 namespace {
 
 struct Health {
-  int points = 0;
+  int points{ 0 };
 };
 
 // Not trivially copyable, to show systems can store any movable type.
@@ -29,7 +29,7 @@ struct Inventory {
 
 // Move-only, to show components need not be copyable.
 struct Unique {
-  int value = 0;
+  int value{ 0 };
 
   explicit Unique( int v )
     : value{ v } {}
@@ -63,7 +63,7 @@ TEST( ComponentStorageTest, ConstructionRegistersTheType ) {
   {
     auto storage = skye::ComponentStorage<Health>{ registry };
     EXPECT_TRUE( registry.IsComponentTypeRegistered<Health>() );
-    EXPECT_THROW( skye::ComponentStorage<Health>{ registry }, skye::util::Failure );
+    EXPECT_FAILURE( skye::ComponentStorage<Health>{ registry } );
   }
   EXPECT_FALSE( registry.IsComponentTypeRegistered<Health>() );
 }
@@ -89,7 +89,7 @@ TEST( ComponentStorageTest, CreateGetDestroy ) {
   EXPECT_FALSE( registry.HasComponent<Health>( entity ) );
   EXPECT_FAILURE( storage.Get( id ) );
   EXPECT_FAILURE( storage.GetForEntity( entity ) );
-  EXPECT_THROW( storage.Destroy( entity ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Destroy( entity ) );
   EXPECT_EQ( storage.Size(), 0 );
   EXPECT_TRUE( registry.IsAlive( entity ) );
 }
@@ -126,7 +126,7 @@ TEST( ComponentStorageTest, DestroyingEntityFreesItsComponent ) {
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.Get( kept ).points, 2 );
 
-  // The freed slot is reused. Whether the old ID stays stale depends on ID generations (see CheckIDFails... below).
+  // The freed slot is reused. Whether the old ID stays stale depends on ID generations (see CheckIDFailsForDeadAndStaleComponents below).
   const skye::EntityID    newcomer = registry.CreateEntity();
   const skye::ComponentID reused   = storage.Create( newcomer, Health{ 3 } );
   EXPECT_EQ( skye::ComponentIDAllocator::IndexOf( reused ), skye::ComponentIDAllocator::IndexOf( id ) );
@@ -267,7 +267,7 @@ TEST( ComponentStorageTest, AccessThroughAStaleEntityFails ) {
   EXPECT_NE( freshID, id );
 
   EXPECT_FAILURE( storage.GetForEntity( stale ) );
-  EXPECT_THROW( storage.Destroy( stale ), skye::util::Failure );
+  EXPECT_FAILURE( storage.Destroy( stale ) );
   EXPECT_EQ( storage.Size(), 1 );
   EXPECT_EQ( storage.GetForEntity( fresh ).points, 2 );
 
@@ -288,9 +288,9 @@ TEST( ComponentStorageTest, CheckIDFailsForDeadAndStaleComponents ) {
   EXPECT_NO_THROW( storage.CheckID( id ) );
 
   storage.Destroy( entity );
-  EXPECT_THROW( storage.CheckID( id ), skye::util::Failure );
+  EXPECT_FAILURE( storage.CheckID( id ) );
 
   const skye::ComponentID reused = storage.Create( entity, Health{ 2 } );
   EXPECT_NO_THROW( storage.CheckID( reused ) );
-  EXPECT_THROW( storage.CheckID( id ), skye::util::Failure );
+  EXPECT_FAILURE( storage.CheckID( id ) );
 }

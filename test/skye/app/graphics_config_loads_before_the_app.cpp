@@ -21,13 +21,16 @@ namespace {
 using skye::App;
 using skye::AppContext;
 using skye::AppResult;
-using skye::SDLStorage;
 using skye::app_test::APP_IDENTITY;
 using skye::app_test::Fail;
 using skye::app_test::ReportCleanup;
 using skye::app_test::ReportFailure;
 using skye::gfx::RenderSystem2D;
-using skye::gfx::SDLGPURenderSystem2D;
+using skye::sdl::SDLGPURenderSystem2D;
+using skye::sdl::SDLStorage;
+
+// The antialiasing choice that turns it off.
+constexpr std::string_view OFF_KEY = SDLGPURenderSystem2D::ANTIALIASING_CHOICES.front().key;
 
 constexpr std::string_view PATH = "config/graphics/sdl_gpu.ini";
 
@@ -47,7 +50,7 @@ SDLStorage TestStorage() {
 
 // Writes SAVED during static initialisation, before main(), so it is there when the runner creates the render system.
 struct SavedOptionsWriter {
-  bool written = false;
+  bool written{ false };
 
   explicit SavedOptionsWriter() {
     SDLStorage storage = TestStorage();
@@ -68,31 +71,31 @@ std::optional<std::string> SavedValue( skye::Options & options, std::string_view
 // Checks saving and restoring the defaults on its first frame.
 class GraphicsApp final : public App {
 private:
-  RenderSystem2D & device_;
+  RenderSystem2D & renderSystem_;
 
 public:
-  explicit GraphicsApp( RenderSystem2D & device )
-    : device_{ device } {}
+  explicit GraphicsApp( RenderSystem2D & renderSystem )
+    : renderSystem_{ renderSystem } {}
 
   // Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
   ~GraphicsApp() override {
-    ReportCleanup( device_.RestoreDefaults() );
+    ReportCleanup( renderSystem_.RestoreDefaults() );
     ReportCleanup( TestStorage().RemoveFile( "config/graphics" ) );
     ReportCleanup( TestStorage().RemoveFile( "config" ) );
   }
 
   AppResult Iterate( const skye::FrameTime & ) override {
-    skye::Options & options = device_.GetOptions();
+    skye::Options & options = renderSystem_.GetOptions();
     const auto      vsync   = skye::FindOption( options, SDLGPURenderSystem2D::VSYNC_KEY );
     if ( !vsync ) return Fail( "There is no vsync option" );
 
     options.Set( *vsync, true );
-    if ( !device_.SaveConfig() ) return Fail( "Saving failed" );
+    if ( !renderSystem_.SaveConfig() ) return Fail( "Saving failed" );
     if ( TestStorage().ReadFile( PATH ) != RESAVED ) return Fail( "Saving wrote something unexpected" );
 
-    if ( !device_.RestoreDefaults() ) return Fail( "Restoring the defaults failed" );
+    if ( !renderSystem_.RestoreDefaults() ) return Fail( "Restoring the defaults failed" );
     if ( TestStorage().ReadFile( PATH ) ) return Fail( "Restoring the defaults left the file" );
-    if ( SavedValue( options, SDLGPURenderSystem2D::ANTIALIASING_KEY ) == "off" ) return Fail( "Restoring the defaults kept antialiasing off" );
+    if ( SavedValue( options, SDLGPURenderSystem2D::ANTIALIASING_KEY ) == OFF_KEY ) return Fail( "Restoring the defaults kept antialiasing off" );
     return AppResult::Success;
   }
 };
@@ -102,20 +105,20 @@ public:
 std::unique_ptr<App> skye::CreateApp( AppContext & context, std::span<char * const> ) {
   if ( !app_test::UsesOffscreenDriver() ) return nullptr;
 
-  RenderSystem2D & device = context.render;
-  auto             app    = std::make_unique<GraphicsApp>( device ); // Cleans up if a check fails.
-  const auto       fail   = [&]( std::string_view why ) {
+  RenderSystem2D & renderSystem = context.render;
+  auto             app          = std::make_unique<GraphicsApp>( renderSystem ); // Cleans up if a check fails.
+  const auto       fail         = [&]( std::string_view why ) {
     ReportFailure( why );
     return nullptr;
   };
 
   if ( !WRITER.written ) return fail( "Could not write the saved options" );
-  if ( context.config.PathFor( gfx::GraphicsConfigName( device.BackendID() ) ) != PATH ) return fail( "The graphics options are not saved in config/graphics/sdl_gpu.ini" );
-  if ( SavedValue( device.GetOptions(), SDLGPURenderSystem2D::VSYNC_KEY ) != "false" ) return fail( "vsync = false was not loaded before CreateApp()" );
-  if ( SavedValue( device.GetOptions(), SDLGPURenderSystem2D::ANTIALIASING_KEY ) != "off" ) return fail( "antialiasing = off was not loaded before CreateApp()" );
+  if ( context.config.PathFor( gfx::GraphicsConfigName( renderSystem.BackendID() ) ) != PATH ) return fail( "The graphics options are not saved in config/graphics/sdl_gpu.ini" );
+  if ( SavedValue( renderSystem.GetOptions(), SDLGPURenderSystem2D::VSYNC_KEY ) != "false" ) return fail( "vsync = false was not loaded before CreateApp()" );
+  if ( SavedValue( renderSystem.GetOptions(), SDLGPURenderSystem2D::ANTIALIASING_KEY ) != OFF_KEY ) return fail( "antialiasing = off was not loaded before CreateApp()" );
 
   // The runner logs the messages after CreateApp(); taken here, they are checked instead.
-  const std::vector<std::string> messages = device.TakeConfigMessages();
+  const std::vector<std::string> messages = renderSystem.TakeConfigMessages();
   if ( messages.size() != 2 ) return fail( "The unknown option and the malformed line were not both reported" );
   return app;
 }

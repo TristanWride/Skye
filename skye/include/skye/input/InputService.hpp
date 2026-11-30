@@ -15,7 +15,8 @@ namespace skye::input {
 // Only keys and buttons registered with TrackForPolling() may be polled; how a service answers is up to it (a platform
 // service reads the device's own state, a service that cannot do that tracks it itself).
 // Cursor mode and text input are per window, named by the WindowIDs of the application's window::WindowManager; every
-// function taking a WindowID fails if the ID does not name an open window.
+// function taking a WindowID fails if the ID does not name an open window (a stale ID whose slot was reused is
+// detected in debug builds only).
 class InputService {
 public:
   virtual ~InputService() = default;
@@ -37,7 +38,7 @@ public:
   // MouseFocusWindow()).
   [[nodiscard]] virtual std::array<float, 2> MousePosition() const = 0;
 
-  // Returns the window under the mouse, or 0 if there is none or the service does not know it.
+  // Returns the window under the mouse, or NO_WINDOW if there is none or the service does not know it.
   [[nodiscard]] virtual WindowID MouseFocusWindow() const = 0;
 
   // Changes how the cursor behaves over the window.

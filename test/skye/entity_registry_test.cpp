@@ -36,16 +36,16 @@ TEST( EntityRegistryTest, DestroyedIDIsReusedFirst ) {
 
 TEST( EntityRegistryTest, DestroyingInactiveEntityFails ) {
   auto registry = skye::EntityRegistry{};
-  EXPECT_THROW( registry.DestroyEntity( 0 ), skye::util::Failure );
+  EXPECT_FAILURE( registry.DestroyEntity( 0 ) );
 
   const skye::EntityID id = registry.CreateEntity();
   registry.DestroyEntity( id );
-  EXPECT_THROW( registry.DestroyEntity( id ), skye::util::Failure );
+  EXPECT_FAILURE( registry.DestroyEntity( id ) );
 }
 
 TEST( EntityRegistryTest, DestroyingOutOfRangeIDFails ) {
   auto registry = skye::EntityRegistry{};
-  EXPECT_THROW( registry.DestroyEntity( skye::EntityRegistry::MAX_ENTITIES - 1 ), skye::util::Failure );
+  EXPECT_FAILURE( registry.DestroyEntity( skye::EntityRegistry::MAX_ENTITIES - 1 ) );
 }
 
 TEST( EntityRegistryTest, CreatingPastLimitFails ) {
@@ -91,7 +91,7 @@ TEST( EntityRegistryTest, DestroyingStaleIDFails ) {
   registry.DestroyEntity( stale );
   const skye::EntityID fresh = registry.CreateEntity();
 
-  EXPECT_THROW( registry.DestroyEntity( stale ), skye::util::Failure );
+  EXPECT_FAILURE( registry.DestroyEntity( stale ) );
   EXPECT_TRUE( registry.IsAlive( fresh ) );
 }
 
@@ -102,13 +102,13 @@ TEST( EntityRegistryTest, CheckIDFailsForDeadAndStaleEntities ) {
   auto                 registry = skye::EntityRegistry{};
   const skye::EntityID stale    = registry.CreateEntity();
   EXPECT_NO_THROW( registry.CheckID( stale ) );
-  EXPECT_THROW( registry.CheckID( 5 ), skye::util::Failure ); // Never created.
+  EXPECT_FAILURE( registry.CheckID( 5 ) ); // Never created.
 
   registry.DestroyEntity( stale );
-  EXPECT_THROW( registry.CheckID( stale ), skye::util::Failure );
+  EXPECT_FAILURE( registry.CheckID( stale ) );
 
   const skye::EntityID fresh = registry.CreateEntity();
   ASSERT_EQ( skye::EntityRegistry::IndexOf( fresh ), skye::EntityRegistry::IndexOf( stale ) );
   EXPECT_NO_THROW( registry.CheckID( fresh ) );
-  EXPECT_THROW( registry.CheckID( stale ), skye::util::Failure );
+  EXPECT_FAILURE( registry.CheckID( stale ) );
 }

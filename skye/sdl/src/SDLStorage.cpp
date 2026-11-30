@@ -8,7 +8,7 @@
 #include <utility>
 #include <vector>
 
-namespace skye {
+namespace skye::sdl {
 
 namespace {
 
@@ -21,9 +21,15 @@ struct StorageCloser {
 
 using StorageHandle = std::unique_ptr<SDL_Storage, StorageCloser>;
 
+// SDL's properties argument for "no properties": SDL_OpenUserStorage() takes none of ours.
+constexpr SDL_PropertiesID NO_PROPERTIES = 0;
+
+// How long to sleep between checks that a storage has become ready, in milliseconds.
+constexpr uint32_t READY_POLL_INTERVAL_MS = 1;
+
 // Opens the user storage and waits for it to be ready, or returns why it could not.
 [[nodiscard]] std::expected<StorageHandle, std::string> Open( const std::string & organisation, const std::string & application ) {
-  auto storage = StorageHandle{ SDL_OpenUserStorage( organisation.c_str(), application.c_str(), 0 ) };
+  auto storage = StorageHandle{ SDL_OpenUserStorage( organisation.c_str(), application.c_str(), NO_PROPERTIES ) };
   if ( storage == nullptr ) return std::unexpected{ std::format( "Could not open user storage for {}/{}: {}", organisation, application, SDL_GetError() ) };
 
   // SDL advises against spinning on readiness, since some backends need the main loop to run; desktops are ready at
@@ -31,7 +37,7 @@ using StorageHandle = std::unique_ptr<SDL_Storage, StorageCloser>;
   const uint64_t deadline = SDL_GetTicks() + static_cast<uint64_t>( SDLStorage::READY_TIMEOUT.count() );
   while ( !SDL_StorageReady( storage.get() ) ) {
     if ( SDL_GetTicks() >= deadline ) return std::unexpected{ std::format( "User storage for {}/{} did not become ready.", organisation, application ) };
-    SDL_Delay( 1 );
+    SDL_Delay( READY_POLL_INTERVAL_MS );
   }
   return storage;
 }
@@ -68,7 +74,7 @@ std::optional<std::string> SDLStorage::ReadFile( std::string_view path ) {
   if ( !storage ) return std::nullopt;
 
   const auto pathString = std::string{ path };
-  auto       length     = Uint64{ 0 };
+  auto       length     = uint64_t{ 0 };
   if ( !SDL_GetStorageFileSize( storage->get(), pathString.c_str(), &length ) ) return std::nullopt;
 
   auto contents = std::string( static_cast<size_t>( length ), '\0' );

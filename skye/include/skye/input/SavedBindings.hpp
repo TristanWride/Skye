@@ -32,9 +32,9 @@ enum class SavedBindingKind : uint8_t {
 
 // One binding as saved controls spell it, read before it is known whether its input is an action or a state.
 struct SavedBinding {
-  Control          control = Key::Unknown;
-  SavedBindingKind kind    = SavedBindingKind::Press;
-  float            value   = 0.0f; // For Value.
+  Control          control{ Key::Unknown };
+  SavedBindingKind kind{ SavedBindingKind::Press };
+  float            value{ 0.0f }; // For Value.
 
   // Compares every field.
   friend bool operator==( const SavedBinding &, const SavedBinding & ) = default;

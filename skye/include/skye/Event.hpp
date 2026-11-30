@@ -11,11 +11,23 @@
 
 namespace skye {
 
+// Receives events of type T, queued with EventSystem::Queue(). A class may implement several EventListener<T> for
+// different T.
+template <class T>
+class EventListener {
+public:
+  virtual ~EventListener() = default;
+
+  // Called by EventSystem::ProcessEvents() for each event of type T. The reference is valid only during the call.
+  virtual void OnEvent( const T & event ) = 0;
+};
+
 // A typed event queue. Events are small plain structs, queued with Queue() and delivered by ProcessEvents() to every
 // EventListener<T> subscribed to that exact type.
 //
-// - Events must be trivially copyable: they are copied byte-wise into one buffer. Refer to entities by their
-//   generational EntityID, never by pointer, so a listener can tell when an entity was destroyed in the meantime.
+// - Events must be trivially copyable: they are copied byte-wise into one buffer. Refer to entities by EntityID,
+//   never by pointer. A listener that must know an entity was destroyed hears it through a release callback or an
+//   event, not by testing the ID.
 // - ProcessEvents() delivers events in the order they were queued, across all types. Events queued from inside
 //   OnEvent are delivered in the same call, after everything queued before them.
 // - Listeners of one type are called in subscription order. Correct code should not rely on it.
@@ -47,17 +59,6 @@ namespace skye {
 //
 //     void OnEvent( const DamageEvent & event ) override { ... }
 //   };
-
-// Receives events of type T. A class may implement several EventListener<T> for different T.
-template <class T>
-class EventListener {
-public:
-  virtual ~EventListener() = default;
-
-  // Called by EventSystem::ProcessEvents() for each event of type T. The reference is valid only during the call.
-  virtual void OnEvent( const T & event ) = 0;
-};
-
 class EventSystem {
 public:
   using size_type   = uint64_t;
@@ -89,7 +90,7 @@ private:
   bool                             needsCompaction_{ false };
 
 public:
-  EventSystem() = default;
+  explicit EventSystem() = default;
 
   // Not copyable or movable: listeners unsubscribe from the EventSystem they subscribed to, so a copy would keep
   // pointers to listeners that may already be gone.

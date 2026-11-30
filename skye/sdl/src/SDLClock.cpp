@@ -4,7 +4,7 @@
 
 #include <cstdint>
 
-namespace skye {
+namespace skye::sdl {
 
 std::chrono::nanoseconds SDLClock::Now() const {
   // SDL's count starts at 0 and would need centuries to pass the signed range.

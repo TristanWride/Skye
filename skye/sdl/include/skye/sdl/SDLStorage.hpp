@@ -9,7 +9,7 @@
 #include <string_view>
 #include <vector>
 
-namespace skye {
+namespace skye::sdl {
 
 // Storage in SDL 3's user storage (SDL_OpenUserStorage()) for an organisation and application, which SDL keeps
 // wherever the platform keeps user data: on desktops, the same folder as SDL_GetPrefPath( organisation, application ).

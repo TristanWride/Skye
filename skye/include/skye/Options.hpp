@@ -18,7 +18,7 @@ using OptionID = uint32_t;
 
 // A choice option's value: the index of the chosen entry in its ChoiceDomain's choices.
 struct OptionChoice {
-  uint32_t index = 0;
+  uint32_t index{ 0 };
 
   // Compares every field.
   friend bool operator==( const OptionChoice &, const OptionChoice & ) = default;
@@ -35,8 +35,8 @@ struct BoolDomain {
 
 // The values an integer option takes: min to max, both included.
 struct IntDomain {
-  int64_t min = 0;
-  int64_t max = 0;
+  int64_t min{ 0 };
+  int64_t max{ 0 };
 
   // Compares every field.
   friend bool operator==( const IntDomain &, const IntDomain & ) = default;
@@ -44,8 +44,8 @@ struct IntDomain {
 
 // The values a floating-point option takes: min to max, both included, both finite.
 struct FloatDomain {
-  double min = 0;
-  double max = 0;
+  double min{ 0 };
+  double max{ 0 };
 
   // Compares every field.
   friend bool operator==( const FloatDomain &, const FloatDomain & ) = default;
@@ -109,7 +109,7 @@ void ValidateDescriptor( const OptionDescriptor & descriptor );
 // interface each graphics backend implements for the options it supports on this device (and later other systems).
 //
 // The descriptors are fixed for the options' lifetime; each option's ID is its index in them. Values are read and
-// changed by ID. When a change takes effect is up to the implementation (a renderer may wait for the end of a frame),
+// changed by ID. When a change takes effect is up to the implementation (a render system may wait for the end of a frame),
 // but Get() returns the new value at once.
 class Options {
 public:

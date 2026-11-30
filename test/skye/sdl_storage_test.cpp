@@ -11,7 +11,7 @@
 
 namespace {
 
-using skye::SDLStorage;
+using skye::sdl::SDLStorage;
 
 // Names used only by this test, so it never touches a real application's files.
 constexpr std::string_view ORGANISATION = "SkyeTest";

@@ -5,7 +5,12 @@
 #include <array>
 #include <cstddef>
 
-namespace skye::input {
+namespace skye::sdl {
+
+using input::Key;
+using input::KEY_COUNT;
+using input::MOUSE_BUTTON_COUNT;
+using input::MouseButton;
 
 namespace {
 

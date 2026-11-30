@@ -22,7 +22,7 @@ TEST( IDAllocatorTest, StartsAtFirstID ) {
 
 TEST( IDAllocatorTest, ReservedIDsCannotBeDestroyed ) {
   auto ids = skye::IDAllocator<uint32_t>{ 1 };
-  EXPECT_THROW( ids.DestroyID( 0 ), skye::util::Failure );
+  EXPECT_FAILURE( ids.DestroyID( 0 ) );
 }
 
 TEST( IDAllocatorTest, ReusesMostRecentlyDestroyedFirst ) {
@@ -43,7 +43,7 @@ TEST( IDAllocatorTest, UnallocatedIDCannotBeDestroyed ) {
   auto           ids     = skye::IDAllocator<uint32_t>{};
   const uint32_t created = ids.CreateID();
   ASSERT_NE( created, 5u );
-  EXPECT_THROW( ids.DestroyID( 5 ), skye::util::Failure );
+  EXPECT_FAILURE( ids.DestroyID( 5 ) );
 }
 
 TEST( IDAllocatorTest, FailsWhenFull ) {
@@ -67,7 +67,7 @@ TEST( IDAllocatorTest, ErrorsPrintSmallIDsAsNumbers ) {
 }
 
 TEST( IDAllocatorTest, RejectsMaxIDsLargerThanType ) {
-  EXPECT_THROW( ( skye::IDAllocator<uint8_t>{ 0, 256 } ), skye::util::Failure );
+  EXPECT_FAILURE( ( skye::IDAllocator<uint8_t>{ 0, 256 } ) );
 }
 
 TEST( IDAllocatorTest, GenerationalIDsPackIndexAndGeneration ) {
@@ -118,7 +118,7 @@ TEST( IDAllocatorTest, DestroyingStaleIDFails ) {
   ids.DestroyID( a );
   const uint32_t b = ids.CreateID();
 
-  EXPECT_THROW( ids.DestroyID( a ), skye::util::Failure );
+  EXPECT_FAILURE( ids.DestroyID( a ) );
   EXPECT_TRUE( ids.IsAlive( b ) );
 }
 
@@ -159,7 +159,7 @@ TEST( IDAllocatorTest, GenerationalAllocatorUsesEveryIndex ) {
   EXPECT_EQ( created.size(), 64u );
 
   EXPECT_FAILURE( ids.CreateID() );
-  EXPECT_THROW( ( skye::IDAllocator<uint8_t, 2>{ 0, 65 } ), skye::util::Failure );
+  EXPECT_FAILURE( ( skye::IDAllocator<uint8_t, 2>{ 0, 65 } ) );
 }
 
 TEST( IDAllocatorTest, CheckIDAcceptsLiveIDsAndFailsOnDeadAndStaleOnes ) {
@@ -168,15 +168,15 @@ TEST( IDAllocatorTest, CheckIDAcceptsLiveIDsAndFailsOnDeadAndStaleOnes ) {
 
   const uint32_t live = ids.CreateID();
   EXPECT_NO_THROW( ids.CheckID( live ) );
-  EXPECT_THROW( ids.CheckID( 0 ), skye::util::Failure );   // Reserved, never handed out.
-  EXPECT_THROW( ids.CheckID( 100 ), skye::util::Failure ); // Never allocated.
+  EXPECT_FAILURE( ids.CheckID( 0 ) );   // Reserved, never handed out.
+  EXPECT_FAILURE( ids.CheckID( 100 ) ); // Never allocated.
 
   ids.DestroyID( live );
-  EXPECT_THROW( ids.CheckID( live ), skye::util::Failure );
+  EXPECT_FAILURE( ids.CheckID( live ) );
 
   const uint32_t reused = ids.CreateID();
   EXPECT_NO_THROW( ids.CheckID( reused ) );
-  EXPECT_THROW( ids.CheckID( live ), skye::util::Failure );
+  EXPECT_FAILURE( ids.CheckID( live ) );
 }
 
 TEST( IDAllocatorTest, CheckIDDoesNothingWithoutGenerations ) {

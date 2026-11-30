@@ -18,7 +18,7 @@ inline constexpr std::string_view INI_UNNAMED_SECTION = "";
 // The format, as ParseIni() reads it and WriteIni() writes it:
 // - Lines end in "\n" or "\r\n". A UTF-8 byte order mark at the start is skipped. Other bytes pass through untouched,
 //   so UTF-8 keys and values work.
-// - Spaces and tabs around every line, section name, key and value are trimmed.
+// - White space around every line, section name, key and value is trimmed.
 // - Blank lines, and lines whose first character is '#' or ';', are ignored. Comments take whole lines only: a '#' or
 //   ';' after a value is part of the value.
 // - "[name]" starts a section. Entries before the first header belong to the unnamed section "".
@@ -78,7 +78,7 @@ public:
 
 // Something ParseIni() skipped: a line it could not read, or a key that repeated.
 struct IniProblem {
-  size_t      line = 0; // 1-based.
+  size_t      line{ 0 }; // 1-based.
   std::string message;
 
   // Compares every field.
@@ -87,7 +87,7 @@ struct IniProblem {
 
 // ParseIni()'s result: everything readable, and what was skipped.
 struct IniParseResult {
-  IniDocument             document = IniDocument{};
+  IniDocument             document{};
   std::vector<IniProblem> problems;
 };
 
@@ -101,15 +101,15 @@ struct IniParseResult {
 [[nodiscard]] std::string WriteIni( const IniDocument & document );
 
 // Fails unless the name can be written as a section header: no '[', ']', newline or carriage return, and no leading or
-// trailing space or tab. The empty name is the unnamed section, which is written without a header.
+// trailing white space. The empty name is the unnamed section, which is written without a header.
 void ValidateIniSection( std::string_view name );
 
 // Fails unless the key can be written and read back: not empty, no '=', newline or carriage return, not starting with
-// '#', ';' or '[', and no leading or trailing space or tab.
+// '#', ';' or '[', and no leading or trailing white space.
 void ValidateIniKey( std::string_view key );
 
-// Fails unless the value can be written and read back: no newline or carriage return, and no leading or trailing space
-// or tab. Empty is fine.
+// Fails unless the value can be written and read back: no newline or carriage return, and no leading or trailing white
+// space. Empty is fine.
 void ValidateIniValue( std::string_view value );
 
 }

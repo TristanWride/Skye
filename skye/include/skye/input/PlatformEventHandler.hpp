@@ -11,10 +11,11 @@ namespace skye::input {
 
 // Receives platform events, one callback per event. The platform layer hands each platform event to its service (for
 // example SDLInputService::HandleEvent()), which translates it and invokes the matching callback before returning.
-// Nothing is stored: each callback's arguments describe the event being handled and are gone once it returns.
-// window is the window the platform associates the event with (the one with keyboard focus for keys and text, the one
-// under the mouse for mouse events), or 0 if there is none or the service does not know the window.
-// Positions and sizes are in that window's coordinates; timestamps are on the app Clock's time base, in nanoseconds (SDL stamps its events with SDL_GetTicksNS(), which SDLClock reads).
+// Nothing is stored: each callback's arguments describe the event being handled and are gone once it returns. window is
+// the window the platform associates the event with (the one with keyboard focus for keys and text, the one under the
+// mouse for mouse events), or NO_WINDOW if there is none or the service does not know the window. Positions and sizes are in
+// that window's coordinates; timestamps are on the app Clock's time base, in nanoseconds (SDL stamps its events with
+// SDL_GetTicksNS(), which SDLClock reads).
 class PlatformEventHandler {
 public:
   virtual ~PlatformEventHandler() = default;

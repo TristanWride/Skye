@@ -34,7 +34,6 @@ using skye::testing::MockWindowManager;
 using skye::testing::PlatformInput;
 using skye::testing::PlatformInputType;
 using skye::testing::RecordingEventHandler;
-using skye::util::Failure;
 using skye::window::WindowDesc;
 
 class MockInputServiceTest : public ::testing::Test {
@@ -256,15 +255,15 @@ TEST_F( MockInputServiceTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen
   const WindowID closed = windows.OpenWindow( WindowDesc{} );
   windows.CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed, WindowID{ 12345 } } ) {
-    EXPECT_THROW( mock.SetCursorMode( window, CursorMode::Hidden ), Failure );
+    EXPECT_FAILURE( mock.SetCursorMode( window, CursorMode::Hidden ) );
     EXPECT_FAILURE( mock.CurrentCursorMode( window ) );
-    EXPECT_THROW( mock.StartTextInput( window ), Failure );
-    EXPECT_THROW( mock.StopTextInput( window ), Failure );
+    EXPECT_FAILURE( mock.StartTextInput( window ) );
+    EXPECT_FAILURE( mock.StopTextInput( window ) );
     EXPECT_FAILURE( mock.IsTextInputActive( window ) );
   }
 
   const WindowID open = windows.OpenWindow( WindowDesc{} );
-  EXPECT_THROW( mock.SetCursorMode( open, static_cast<CursorMode>( 7 ) ), Failure );
+  EXPECT_FAILURE( mock.SetCursorMode( open, static_cast<CursorMode>( 7 ) ) );
 }
 
 TEST_F( MockInputServiceTest, PollsOnlyTrackedInputs ) {
@@ -302,7 +301,7 @@ TEST_F( MockInputServiceTest, InvalidCodesAreDeliveredButHoldNothing ) {
 }
 
 TEST_F( MockInputServiceTest, TrackingInvalidCodesFails ) {
-  EXPECT_THROW( mock.TrackForPolling( Key::Unknown ), Failure );
-  EXPECT_THROW( mock.TrackForPolling( Key::Count ), Failure );
-  EXPECT_THROW( mock.TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
+  EXPECT_FAILURE( mock.TrackForPolling( Key::Unknown ) );
+  EXPECT_FAILURE( mock.TrackForPolling( Key::Count ) );
+  EXPECT_FAILURE( mock.TrackForPolling( static_cast<MouseButton>( 9 ) ) );
 }

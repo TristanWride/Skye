@@ -18,12 +18,6 @@ namespace {
 
 constexpr std::string_view FILE_EXTENSION = ".ini";
 
-// Returns whether two names are the same, ignoring ASCII case. Names are ASCII by MenuText's key rules.
-[[nodiscard]] bool SameName( std::string_view a, std::string_view b ) noexcept {
-  const auto lower = []( char c ) { return c >= 'A' && c <= 'Z' ? static_cast<char>( c - 'A' + 'a' ) : c; };
-  return std::ranges::equal( a, b, {}, lower, lower );
-}
-
 // Fails unless the root is one or more '/'-separated names, each a valid key: so it is relative, never climbs out of
 // the storage's root with "..", and has no empty part.
 void ValidateRoot( std::string_view root ) {
@@ -141,7 +135,7 @@ ConfigHandler ConfigManager::HandlerFor( std::string_view name ) {
 }
 
 bool ConfigManager::IsTaken( std::string_view name ) const {
-  return std::ranges::any_of( handlers_, [&]( const ConfigHandler * handler ) { return SameName( handler->name_, name ); } );
+  return std::ranges::any_of( handlers_, [&]( const ConfigHandler * handler ) { return handler->name_ == name; } );
 }
 
 const std::string & ConfigManager::Root() const noexcept {

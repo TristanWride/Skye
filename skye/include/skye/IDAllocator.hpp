@@ -17,8 +17,8 @@ namespace skye {
 // reused: IsAlive() returns false for it and DestroyID() rejects it. The generation wraps to 0 after
 // 2^GenerationBits reuses of one slot, so a very old stale ID can in theory match again.
 // With GenerationBits == 0, IDs are plain indices and destroyed IDs are reused unchanged.
-// The skye ID types use generations only in debug builds (see IDConfig.hpp): they are a bug detector, and CheckID()
-// is where users of an ID have it checked.
+// The skye ID types use generations only in debug builds (see IDConfig.hpp): they are a bug detector, so stale IDs are
+// detected in debug builds only, and CheckID() is where users of an ID have it checked.
 // Not thread-safe: callers that share one across threads must synchronise access themselves.
 template <std::unsigned_integral IntType, unsigned GenerationBits = 0>
 class IDAllocator {
@@ -26,9 +26,9 @@ public:
   using size_type = uint64_t;
 
   struct Entry {
-    bool    isActive   = false;
-    IntType generation = 0;
-    IntType nextFreeID = 0; // An index, not a full ID.
+    bool    isActive{ false };
+    IntType generation{ 0 };
+    IntType nextFreeID{ 0 }; // An index, not a full ID.
   };
 
   static constexpr unsigned TYPE_BITS       = std::numeric_limits<IntType>::digits;

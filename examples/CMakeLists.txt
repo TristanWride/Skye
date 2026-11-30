@@ -7,7 +7,5 @@ macro(skye_add_example name)
   set_target_properties(skye_example_${name} PROPERTIES FOLDER skye/examples)
 endmacro()
 
-skye_add_example(clear)
-
 skye_add_example(hello_window)
 target_link_libraries(skye_example_hello_window PRIVATE skye::sdl_main)

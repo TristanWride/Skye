@@ -28,15 +28,15 @@ class MockInputService final : public input::InputService {
 private:
   // A window's recorded cursor mode and text input.
   struct WindowState {
-    input::CursorMode cursorMode      = input::CursorMode::Normal;
-    bool              textInputActive = false;
+    input::CursorMode cursorMode{ input::CursorMode::Normal };
+    bool              textInputActive{ false };
   };
 
 private:
   window::WindowManager &                   windows_;
   std::unordered_map<WindowID, WindowState> windowStates_; // Windows without an entry have the defaults.
   std::array<float, 2>                      mousePosition_{};
-  WindowID                                  mouseFocusWindow_{ 0 };
+  WindowID                                  mouseFocusWindow_{ NO_WINDOW };
 
   std::array<bool, input::KEY_COUNT>          keysDown_{};
   std::array<bool, input::MOUSE_BUTTON_COUNT> buttonsDown_{};
@@ -57,25 +57,25 @@ public:
   void HandleEvent( const PlatformInput & event, input::PlatformEventHandler & handler );
 
   // Handles a key press, which holds the key.
-  void Press( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void Press( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles a key release, which lets go of the key.
-  void Release( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void Release( input::PlatformEventHandler & handler, input::Key key, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles a mouse button press at the mouse's position, which holds the button.
-  void PressButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void PressButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles a mouse button release at the mouse's position, which lets go of the button.
-  void ReleaseButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void ReleaseButton( input::PlatformEventHandler & handler, input::MouseButton button, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles mouse motion by delta from the mouse's position, which moves the mouse.
-  void MoveMouse( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void MoveMouse( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles wheel scrolling.
-  void Scroll( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void Scroll( input::PlatformEventHandler & handler, std::array<float, 2> delta, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles typed UTF-8 text, whether or not text input is active: tests decide what the user typed.
-  void TypeText( input::PlatformEventHandler & handler, std::string_view text, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void TypeText( input::PlatformEventHandler & handler, std::string_view text, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles a request to quit.
   void RequestQuit( input::PlatformEventHandler & handler, std::chrono::nanoseconds timestamp = {} );
@@ -84,10 +84,10 @@ public:
   void RequestWindowClose( input::PlatformEventHandler & handler, WindowID window, std::chrono::nanoseconds timestamp = {} );
 
   // Handles a window resize to size.
-  void ResizeWindow( input::PlatformEventHandler & handler, std::array<float, 2> size, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void ResizeWindow( input::PlatformEventHandler & handler, std::array<float, 2> size, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Handles the window gaining or losing focus.
-  void FocusWindow( input::PlatformEventHandler & handler, bool focused, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 );
+  void FocusWindow( input::PlatformEventHandler & handler, bool focused, std::chrono::nanoseconds timestamp = {}, WindowID window = NO_WINDOW );
 
   // Puts the mouse at position at once, without any motion event, as a warp would.
   void SetMousePosition( std::array<float, 2> position );

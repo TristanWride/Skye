@@ -11,9 +11,12 @@ namespace skye {
 // Handle to one component, issued by the system that owns the component's data.
 using ComponentID = uint32_t;
 
-// In debug builds, 8 generation bits leave 24 index bits, so a stale ComponentID does not match its slot once it is
+// Generation bits of a component ID in debug builds.
+inline constexpr unsigned COMPONENT_DEBUG_GENERATION_BITS = 8;
+
+// In debug builds, COMPONENT_DEBUG_GENERATION_BITS (8) generation bits leave 24 index bits, so a stale ComponentID does not match its slot once it is
 // reused. In release builds there are no generations (see ID_GENERATIONS).
-inline constexpr unsigned COMPONENT_GENERATION_BITS = GenerationBitsFor( 8 );
+inline constexpr unsigned COMPONENT_GENERATION_BITS = GenerationBitsFor( COMPONENT_DEBUG_GENERATION_BITS );
 
 using ComponentIDAllocator = IDAllocator<ComponentID, COMPONENT_GENERATION_BITS>;
 

@@ -34,14 +34,10 @@ struct ConfigPair {
 // destroyed.
 class ConfigHandler {
 private:
-  ConfigManager *          manager_; // Borrowed; null once moved from.
+  ConfigManager *          manager_{ nullptr }; // Borrowed; null once moved from.
   std::string              name_;
   std::vector<ConfigPair>  pairs_;
   std::vector<std::string> problems_;
-
-private:
-  // Reads the file for the name, which the manager has checked and registered.
-  explicit ConfigHandler( ConfigManager & manager, std::string name );
 
 public:
   // Takes over the other handler's file and name, leaving it with neither.
@@ -78,6 +74,9 @@ public:
 private:
   friend class ConfigManager;
 
+  // Reads the file for the name, which the manager has checked and registered.
+  explicit ConfigHandler( ConfigManager & manager, std::string name );
+
   // Fails if the handler was moved from.
   void CheckLive() const;
 };
@@ -85,7 +84,7 @@ private:
 // Keeps every system's config files in one directory tree of the user's storage, one file per system: each system
 // gets a ConfigHandler for its file at construction, by name, and knows nothing of paths or directories.
 //
-// A name is a MenuText key ("controls", "graphics.sdl_gpu"): letters, digits, '_', '-' and '.', with no empty group
+// A name is a MenuText key ("controls", "graphics.sdl_gpu"): lower-case letters, digits, '_', '-' and '.', with no empty group
 // between dots. Each '.' starts a subdirectory, so under the default root "controls" is config/controls.ini and
 // "graphics.sdl_gpu" config/graphics/sdl_gpu.ini. Directories are created when a file is first written, never when
 // reading, so nothing appears in storage until something is saved.
@@ -115,11 +114,11 @@ public:
 
   ~ConfigManager() = default;
 
-  // Returns a handler for the name's file, reading it. Fails if the name is invalid or a live handler has it, ignoring
-  // case, since some file systems do.
+  // Returns a handler for the name's file, reading it. Fails if the name is invalid (keys are lower-case, so names
+  // never differ only by case, which some file systems ignore) or a live handler has it.
   [[nodiscard]] ConfigHandler HandlerFor( std::string_view name );
 
-  // Returns whether a live handler has the name, ignoring case.
+  // Returns whether a live handler has the name.
   [[nodiscard]] bool IsTaken( std::string_view name ) const;
 
   // Returns the root directory.

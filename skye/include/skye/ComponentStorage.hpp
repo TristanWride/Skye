@@ -19,7 +19,8 @@ namespace skye {
 
 // Building block for systems: owns every T component and its ComponentID, and keeps the registry in step.
 // T can be any movable type. Components live in slots indexed by ComponentID index; a destroyed component's slot is
-// reused at a new generation, so stale ComponentIDs are rejected.
+// reused. Debug builds give the reused slot a new generation, which is how a stale ComponentID is caught; release
+// builds have no generations and cannot tell.
 // Registers T with the registry on construction, with a release callback that frees T's slot when an entity is
 // destroyed, and unregisters T on destruction (forgetting any remaining T components). So T can have only one
 // storage per registry at a time, and the registry must outlive the storage.
@@ -40,8 +41,8 @@ public:
 
 private:
   struct Slot {
-    EntityID         entity      = 0;
-    ComponentID      componentID = 0;
+    EntityID         entity{ 0 };
+    ComponentID      componentID{ 0 };
     std::optional<T> value;
   };
 
@@ -190,18 +191,20 @@ public:
     return componentIDs_.IsAlive( componentID );
   }
 
-  // Returns the component with this ComponentID, as a const reference on a const storage. Fails if the ID is stale or
-  // unknown.
+  // Returns the component with this ComponentID, as a const reference on a const storage. Fails if the ID is unknown
+  // or its component was destroyed; a stale ID whose slot was reused is detected in debug builds only.
   template <class Self>
   [[nodiscard]] auto & Get( this Self & self, ComponentID componentID ) {
     if ( !self.IsAlive( componentID ) )
       util::Fail( "Component ID {:d} is stale or unknown.", componentID );
 
-    return *self.slots_[ComponentIDAllocator::IndexOf( componentID )].value;
+    auto & slot = self.slots_[ComponentIDAllocator::IndexOf( componentID )];
+    self.registry_.CheckID( slot.entity ); // Debug builds catch a component whose entity was destroyed without releasing it.
+    return *slot.value;
   }
 
-  // Returns the entity's T component, as a const reference on a const storage. Fails if the entity ID is stale or the
-  // entity has no T.
+  // Returns the entity's T component, as a const reference on a const storage. Fails if the entity has no T, or (in
+  // debug builds only) the entity ID is stale.
   template <class Self>
   [[nodiscard]] auto & GetForEntity( this Self & self, EntityID entity ) {
     self.registry_.CheckID( entity );

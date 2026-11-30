@@ -9,9 +9,13 @@
 #include <cstdint>
 #include <optional>
 
-namespace skye::input {
+namespace skye::sdl {
 
 namespace {
+
+// SDL reports a flipped wheel's scrolling reversed; multiplying by FLIPPED_WHEEL_SIGN undoes that.
+constexpr float NORMAL_WHEEL_SIGN  = 1.0f;
+constexpr float FLIPPED_WHEEL_SIGN = -1.0f;
 
 // Returns an SDL event timestamp as a duration. SDL stamps events in nanoseconds, populated using SDL_GetTicksNS() (see
 // SDL_events.h), which is what SDLClock reads, so the value is on the Clock's time base as it is.
@@ -21,25 +25,25 @@ namespace {
 
 }
 
-SDLInputService::SDLInputService( window::SDLWindowManager & windows )
+SDLInputService::SDLInputService( SDLWindowManager & windows )
   : windows_{ windows } {}
 
-void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler & handler ) {
+void SDLInputService::HandleEvent( const SDL_Event & event, input::PlatformEventHandler & handler ) {
   // Every case invokes at most one callback.
   switch ( event.type ) {
     case SDL_EVENT_KEY_DOWN:
     case SDL_EVENT_KEY_UP: {
       if ( event.key.repeat ) break;
 
-      const Key key = KeyFromSDLScancode( event.key.scancode );
-      if ( key != Key::Unknown )
+      const input::Key key = KeyFromSDLScancode( event.key.scancode );
+      if ( key != input::Key::Unknown )
         handler.OnKey( ToWindowID( event.key.windowID ), key, event.type == SDL_EVENT_KEY_DOWN, ToTime( event.key.timestamp ) );
       break;
     }
 
     case SDL_EVENT_MOUSE_BUTTON_DOWN:
     case SDL_EVENT_MOUSE_BUTTON_UP: {
-      const std::optional<MouseButton> button = MouseButtonFromSDL( event.button.button );
+      const std::optional<input::MouseButton> button = MouseButtonFromSDL( event.button.button );
       if ( button )
         handler.OnMouseButton( ToWindowID( event.button.windowID ), *button, event.type == SDL_EVENT_MOUSE_BUTTON_DOWN, std::array<float, 2>{ event.button.x, event.button.y }, ToTime( event.button.timestamp ) );
       break;
@@ -51,7 +55,7 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
 
     case SDL_EVENT_MOUSE_WHEEL: {
       // Flipped wheels report reversed values; undo that so scrolling means the same everywhere.
-      const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+      const float sign = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? FLIPPED_WHEEL_SIGN : NORMAL_WHEEL_SIGN;
       handler.OnMouseWheel( ToWindowID( event.wheel.windowID ), std::array<float, 2>{ sign * event.wheel.x, sign * event.wheel.y }, ToTime( event.wheel.timestamp ) );
       break;
     }
@@ -84,15 +88,15 @@ void SDLInputService::HandleEvent( const SDL_Event & event, PlatformEventHandler
   }
 }
 
-void SDLInputService::TrackForPolling( Key key ) {
+void SDLInputService::TrackForPolling( input::Key key ) {
   keysTracked_[IndexOf( key )] = true;
 }
 
-void SDLInputService::TrackForPolling( MouseButton button ) {
+void SDLInputService::TrackForPolling( input::MouseButton button ) {
   buttonsTracked_[IndexOf( button )] = true;
 }
 
-bool SDLInputService::IsDown( Key key ) const {
+bool SDLInputService::IsDown( input::Key key ) const {
   const size_t index = IndexOf( key );
   if ( !keysTracked_[index] )
     util::Fail( "Key {} was not registered for polling.", index );
@@ -101,7 +105,7 @@ bool SDLInputService::IsDown( Key key ) const {
   return keyboard != nullptr && keyboard[SDLScancodeFromKey( key )];
 }
 
-bool SDLInputService::IsDown( MouseButton button ) const {
+bool SDLInputService::IsDown( input::MouseButton button ) const {
   const size_t index = IndexOf( button );
   if ( !buttonsTracked_[index] )
     util::Fail( "Mouse button {} was not registered for polling.", index );
@@ -117,28 +121,28 @@ std::array<float, 2> SDLInputService::MousePosition() const {
 
 WindowID SDLInputService::MouseFocusWindow() const {
   SDL_Window * focus = SDL_GetMouseFocus();
-  if ( focus == nullptr ) return 0;
+  if ( focus == nullptr ) return NO_WINDOW;
 
   return ToWindowID( SDL_GetWindowID( focus ) );
 }
 
-void SDLInputService::SetCursorMode( WindowID window, CursorMode mode ) {
+void SDLInputService::SetCursorMode( WindowID window, input::CursorMode mode ) {
   SDL_Window * native = windows_.NativeWindow( window );
 
   // Failures (for example no mouse) leave the cursor as it was; there is nothing better to do, and CurrentCursorMode()
   // reads SDL's state, so it reports what SDL actually did.
   switch ( mode ) {
-    case CursorMode::Normal:
+    case input::CursorMode::Normal:
       SDL_SetWindowRelativeMouseMode( native, false );
       SDL_ShowCursor();
       break;
 
-    case CursorMode::Hidden:
+    case input::CursorMode::Hidden:
       SDL_SetWindowRelativeMouseMode( native, false );
       SDL_HideCursor();
       break;
 
-    case CursorMode::Relative:
+    case input::CursorMode::Relative:
       SDL_SetWindowRelativeMouseMode( native, true );
       break;
 
@@ -147,12 +151,12 @@ void SDLInputService::SetCursorMode( WindowID window, CursorMode mode ) {
   }
 }
 
-CursorMode SDLInputService::CurrentCursorMode( WindowID window ) const {
+input::CursorMode SDLInputService::CurrentCursorMode( WindowID window ) const {
   SDL_Window * native = windows_.NativeWindow( window );
-  if ( SDL_GetWindowRelativeMouseMode( native ) ) return CursorMode::Relative;
+  if ( SDL_GetWindowRelativeMouseMode( native ) ) return input::CursorMode::Relative;
 
   // SDL's cursor visibility is global, not per window.
-  return SDL_CursorVisible() ? CursorMode::Normal : CursorMode::Hidden;
+  return SDL_CursorVisible() ? input::CursorMode::Normal : input::CursorMode::Hidden;
 }
 
 void SDLInputService::StartTextInput( WindowID window ) {
@@ -167,24 +171,24 @@ bool SDLInputService::IsTextInputActive( WindowID window ) const {
   return SDL_TextInputActive( windows_.NativeWindow( window ) );
 }
 
-size_t SDLInputService::IndexOf( Key key ) {
+size_t SDLInputService::IndexOf( input::Key key ) {
   const auto index = static_cast<size_t>( key );
-  if ( key == Key::Unknown || index >= KEY_COUNT )
+  if ( key == input::Key::Unknown || index >= input::KEY_COUNT )
     util::Fail( "Key {} is not a valid key.", index );
 
   return index;
 }
 
-size_t SDLInputService::IndexOf( MouseButton button ) {
+size_t SDLInputService::IndexOf( input::MouseButton button ) {
   const auto index = static_cast<size_t>( button );
-  if ( index >= MOUSE_BUTTON_COUNT )
+  if ( index >= input::MOUSE_BUTTON_COUNT )
     util::Fail( "Mouse button {} is not a valid button.", index );
 
   return index;
 }
 
 WindowID SDLInputService::ToWindowID( uint32_t sdlWindowID ) const {
-  return windows_.FromSDLWindowID( sdlWindowID ).value_or( 0 );
+  return windows_.FromSDLWindowID( sdlWindowID ).value_or( NO_WINDOW );
 }
 
 }

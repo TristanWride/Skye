@@ -15,13 +15,12 @@ namespace skye::gfx {
 
 namespace {
 
-constexpr std::string_view GRAPHICS_CONFIG_PREFIX = "graphics";
-constexpr size_t           INDICES_PER_TRIANGLE   = 3;
+constexpr size_t INDICES_PER_TRIANGLE = 3;
 
 }
 
 std::string GraphicsConfigName( std::string_view backendID ) {
-  return std::string{ GRAPHICS_CONFIG_PREFIX } + MENU_GROUP_SEPARATOR + std::string{ backendID };
+  return std::string{ RENDER_SYSTEM_CONFIG_NAME } + MENU_GROUP_SEPARATOR + std::string{ backendID };
 }
 
 void ValidateMeshGeometry( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
@@ -183,7 +182,7 @@ void RenderSystem2D::ReleaseCameraTarget( EntityID entity ) {
   if ( index >= cameraTargets_.size() || cameraTargets_[index].target == nullptr ) return;
 
   ReleaseTarget( *std::exchange( cameraTargets_[index].target, nullptr ) );
-  cameraTargets_[index].window = 0;
+  cameraTargets_[index].window = NO_WINDOW;
 }
 
 RenderSystem2D::WindowTarget & RenderSystem2D::AcquireTarget( WindowID window ) {

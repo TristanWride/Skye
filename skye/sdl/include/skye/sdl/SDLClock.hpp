@@ -4,7 +4,7 @@
 
 #include <chrono>
 
-namespace skye {
+namespace skye::sdl {
 
 // Clock over SDL's monotonic nanosecond timer. Its time base is the one SDL stamps events with, so SDL event
 // timestamps are on it as they are. SDL's timer needs no subsystem initialised.

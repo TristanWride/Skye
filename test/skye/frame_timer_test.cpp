@@ -47,7 +47,7 @@ TEST_F( FrameTimerTest, TheFirstFrameHasNoDelta ) {
 
 TEST_F( FrameTimerTest, DeltaIsTheTimeSinceThePreviousFrame ) {
   clock.Set( START_TIME );
-  static_cast<void>( Tick() );
+  ASSERT_EQ( Tick().frame, 0u ); // The first frame, which only sets the starting point.
 
   clock.Advance( TYPICAL_FRAME );
   const FrameTime frame = Tick();
@@ -61,13 +61,13 @@ TEST_F( FrameTimerTest, DeltaIsTheTimeSinceThePreviousFrame ) {
 }
 
 TEST_F( FrameTimerTest, SecondsAreTheDeltaInSeconds ) {
-  static_cast<void>( Tick() );
+  ASSERT_EQ( Tick().frame, 0u ); // The first frame, which only sets the starting point.
   clock.Advance( 200ms );
   EXPECT_NEAR( Tick().seconds, 0.2f, SECONDS_TOLERANCE );
 }
 
 TEST_F( FrameTimerTest, DeltaIsClampedToTheMaximum ) {
-  static_cast<void>( Tick() );
+  ASSERT_EQ( Tick().frame, 0u ); // The first frame, which only sets the starting point.
 
   clock.Advance( MAX_FRAME_DELTA );
   EXPECT_EQ( Tick().delta, MAX_FRAME_DELTA ); // Exactly the maximum is kept.
@@ -88,7 +88,7 @@ TEST_F( FrameTimerTest, DeltaIsClampedToTheMaximum ) {
 
 TEST_F( FrameTimerTest, ABackwardsReadingCountsAsNoTime ) {
   clock.Set( START_TIME );
-  static_cast<void>( Tick() );
+  ASSERT_EQ( Tick().frame, 0u ); // The first frame, which only sets the starting point.
   clock.Set( START_TIME - 1ms );
   const FrameTime frame = Tick();
   EXPECT_EQ( frame.delta, 0ns );

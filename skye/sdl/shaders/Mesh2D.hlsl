@@ -1,12 +1,12 @@
-// Draws solid-colour 2D meshes for SDLGPURenderer2D: one instance per gfx::MeshInstance, drawn with indexed indirect
+// Draws solid-colour 2D meshes for SDLGPURenderSystem2D: one instance per gfx::MeshInstance, drawn with indexed indirect
 // draws over the meshes' shared vertex and index buffers.
 //
 // Everything comes through the input assembler, as vertex attributes:
 // - Per vertex, from vertex buffer slot 0: the mesh's local position. Each vertex attribute stream has its own buffer
 //   and slot, so later streams (such as texture coordinates) are added beside it.
 // - Per instance, from vertex buffer slot 1: the gfx::MeshInstance fields, with the instance's depth (worked out by
-//   SDLGPURenderer2D from its place in the draw order) in place of the mesh ID. Instance-rate attributes start at each
-//   draw command's first instance on every driver, unlike SV_InstanceID, which Direct3D 12 does not offset by it.
+//   SDLGPURenderSystem2D from its place in the draw order) in place of the mesh ID. Instance-rate attributes start at
+//   each draw command's first instance on every driver, unlike SV_InstanceID, which Direct3D 12 does not offset by it.
 // SDL's Direct3D 12 driver names vertex attribute N's semantic TEXCOORDN; [[vk::location( N )]] gives SPIR-V the same
 // numbering. dxc warns about vk:: attributes when writing DXIL, so LOCATION() adds them only for SPIR-V.
 //

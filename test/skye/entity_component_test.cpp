@@ -61,21 +61,21 @@ TEST_F( EntityComponentTest, AddFindHasRemove ) {
 TEST_F( EntityComponentTest, AddingTwiceFails ) {
   const skye::EntityID entity = registry_.CreateEntity();
   registry_.AddComponent<A>( entity, 1 );
-  EXPECT_THROW( registry_.AddComponent<A>( entity, 2 ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.AddComponent<A>( entity, 2 ) );
   EXPECT_EQ( registry_.FindComponent<A>( entity ), skye::ComponentID{ 1 } );
 }
 
 TEST_F( EntityComponentTest, RemovingMissingComponentFails ) {
   const skye::EntityID entity = registry_.CreateEntity();
-  EXPECT_THROW( registry_.RemoveComponent<A>( entity ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.RemoveComponent<A>( entity ) );
 }
 
 TEST_F( EntityComponentTest, AddingToDeadEntityFails ) {
-  EXPECT_THROW( registry_.AddComponent<A>( 0, 1 ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.AddComponent<A>( 0, 1 ) );
 
   const skye::EntityID entity = registry_.CreateEntity();
   registry_.DestroyEntity( entity );
-  EXPECT_THROW( registry_.AddComponent<A>( entity, 1 ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.AddComponent<A>( entity, 1 ) );
 }
 
 TEST_F( EntityComponentTest, ViewOverOneType ) {
@@ -174,7 +174,7 @@ TEST_F( EntityComponentTest, DestroyingDeadEntityFailsWithoutReleasing ) {
   registry_.AddComponent<A>( entity, 1 );
   registry_.DestroyEntity( entity );
 
-  EXPECT_THROW( registry_.DestroyEntity( entity ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.DestroyEntity( entity ) );
   EXPECT_EQ( releasedA_.size(), 1 );
 }
 
@@ -192,9 +192,9 @@ TEST_F( EntityComponentTest, StaleEntityIsRejected ) {
 
   EXPECT_FAILURE( registry_.HasComponent<A>( stale ) );
   EXPECT_FAILURE( registry_.FindComponent<A>( stale ) );
-  EXPECT_THROW( registry_.RemoveComponent<A>( stale ), skye::util::Failure );
-  EXPECT_THROW( registry_.AddComponent<A>( stale, 3 ), skye::util::Failure );
-  EXPECT_THROW( registry_.DestroyEntity( stale ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.RemoveComponent<A>( stale ) );
+  EXPECT_FAILURE( registry_.AddComponent<A>( stale, 3 ) );
+  EXPECT_FAILURE( registry_.DestroyEntity( stale ) );
   EXPECT_EQ( registry_.FindComponent<A>( fresh ), skye::ComponentID{ 2 } );
   EXPECT_EQ( releasedA_, ( std::vector<Release>{ { stale, 1 } } ) );
 }
@@ -202,21 +202,21 @@ TEST_F( EntityComponentTest, StaleEntityIsRejected ) {
 TEST_F( EntityComponentTest, UnregisteredTypeFails ) {
   const skye::EntityID entity = registry_.CreateEntity();
   EXPECT_FALSE( registry_.IsComponentTypeRegistered<Unregistered>() );
-  EXPECT_THROW( registry_.AddComponent<Unregistered>( entity, 1 ), skye::util::Failure );
-  EXPECT_THROW( registry_.RemoveComponent<Unregistered>( entity ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.AddComponent<Unregistered>( entity, 1 ) );
+  EXPECT_FAILURE( registry_.RemoveComponent<Unregistered>( entity ) );
   EXPECT_FAILURE( registry_.FindComponent<Unregistered>( entity ) );
   EXPECT_FAILURE( registry_.HasComponent<Unregistered>( entity ) );
   EXPECT_FAILURE( ( registry_.View<A, Unregistered>() ) );
-  EXPECT_THROW( registry_.UnregisterComponentType<Unregistered>(), skye::util::Failure );
+  EXPECT_FAILURE( registry_.UnregisterComponentType<Unregistered>() );
 }
 
 TEST_F( EntityComponentTest, DuplicateRegistrationFails ) {
   EXPECT_TRUE( registry_.IsComponentTypeRegistered<A>() );
-  EXPECT_THROW( registry_.RegisterComponentType<A>( []( skye::EntityID, skye::ComponentID ) {} ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.RegisterComponentType<A>( []( skye::EntityID, skye::ComponentID ) {} ) );
 }
 
 TEST_F( EntityComponentTest, EmptyReleaseCallbackFails ) {
-  EXPECT_THROW( registry_.RegisterComponentType<Unregistered>( nullptr ), skye::util::Failure );
+  EXPECT_FAILURE( registry_.RegisterComponentType<Unregistered>( nullptr ) );
   EXPECT_FALSE( registry_.IsComponentTypeRegistered<Unregistered>() );
 }
 

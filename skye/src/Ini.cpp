@@ -4,6 +4,7 @@
 #include "skye/Util.hpp"
 
 #include <algorithm>
+#include <cstddef>
 #include <format>
 
 namespace skye {
@@ -17,6 +18,8 @@ constexpr char             CARRIAGE_RETURN          = '\r';
 constexpr std::string_view LINE_BREAKS              = "\r\n";
 constexpr char             SECTION_OPEN             = '[';
 constexpr char             SECTION_CLOSE            = ']';
+constexpr size_t           SECTION_OPEN_LENGTH      = sizeof( SECTION_OPEN );
+constexpr size_t           SECTION_CLOSE_LENGTH     = sizeof( SECTION_CLOSE );
 constexpr std::string_view BRACKETS                 = "[]";
 constexpr std::string_view BRACKETS_AND_LINE_BREAKS = "[]\r\n";
 constexpr char             ASSIGNMENT               = '=';
@@ -128,8 +131,8 @@ IniParseResult ParseIni( std::string_view text ) {
         problem( std::format( "Section header '{}' has no closing '{}'.", current, SECTION_CLOSE ) );
         continue;
       }
-      current.remove_prefix( 1 );
-      current.remove_suffix( 1 );
+      current.remove_prefix( SECTION_OPEN_LENGTH );
+      current.remove_suffix( SECTION_CLOSE_LENGTH );
       const std::string_view name = text::Trim( current );
       if ( name.empty() || name.find_first_of( BRACKETS ) != std::string_view::npos ) {
         problem( std::format( "Section header '{}{}{}' has an invalid name.", SECTION_OPEN, current, SECTION_CLOSE ) );

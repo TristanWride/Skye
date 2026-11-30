@@ -26,13 +26,13 @@
 #include <span>
 #include <string>
 
-namespace skye {
+namespace skye::sdl {
 
 namespace {
 
 // The 2D render systems this platform has, the first being the default. Listed here, not registered when the program
 // starts, so the choice is plain data.
-constexpr auto RENDER_SYSTEMS_2D = std::array{ gfx::SDL_GPU_RENDER_SYSTEM_2D };
+constexpr auto RENDER_SYSTEMS_2D = std::array{ SDL_GPU_RENDER_SYSTEM_2D };
 
 }
 
@@ -48,8 +48,8 @@ private:
   EntityRegistry                       registry_;
   EventSystem                          events_;
   ConfigManager                        config_{ storage_ };
-  window::SDLWindowManager             windows_; // Initialises SDL's video subsystem, making this the main thread.
-  input::SDLInputService               service_{ windows_ };
+  SDLWindowManager                     windows_; // Initialises SDL's video subsystem, making this the main thread.
+  SDLInputService                      service_{ windows_ };
   input::InputSystem                   input_{ service_, config_ };
   std::unique_ptr<gfx::RenderSystem2D> render_; // The saved choice among the SDL layer's; reads its saved options itself.
   AppContext                           context_;
@@ -66,14 +66,14 @@ public:
   // Hands one SDL event to the input system, which delivers its input events before returning.
   void HandleEvent( const SDL_Event & event );
 
-  // Runs one frame: samples the clock for the frame's time, polls the states, delivers the queued events, runs the app's Iterate(), then renders if the app
-  // goes on.
+  // Runs one frame: samples the clock for the frame's time, polls the states, delivers the queued events, runs the
+  // app's Iterate(), then renders if the app goes on.
   [[nodiscard]] AppResult Iterate();
 
 private:
-  // Logs what the render system and the input system skipped of their saved config since the last call. The render system reports
-  // only what it skipped when created; the input system reads the saved controls when created and applies them as the
-  // app creates its inputs, which may happen at any time.
+  // Logs what the render system and the input system skipped of their saved config since the last call. The render
+  // system reports only what it skipped when created; the input system reads the saved controls when created and
+  // applies them as the app creates its inputs, which may happen at any time.
   void LogConfigMessages();
 };
 
@@ -144,8 +144,8 @@ SDL_AppResult Guard( Work && work ) noexcept {
 }
 
 // Returns the runner SDL_AppInit() stored as appstate.
-[[nodiscard]] skye::SDLAppRunner & RunnerOf( void * appstate ) noexcept {
-  return *static_cast<skye::SDLAppRunner *>( appstate );
+[[nodiscard]] skye::sdl::SDLAppRunner & RunnerOf( void * appstate ) noexcept {
+  return *static_cast<skye::sdl::SDLAppRunner *>( appstate );
 }
 
 }
@@ -153,7 +153,7 @@ SDL_AppResult Guard( Work && work ) noexcept {
 SDL_AppResult SDL_AppInit( void ** appstate, int argc, char * argv[] ) {
   return Guard( [&] {
     // SDL keeps appstate as an opaque pointer until SDL_AppQuit(), which takes ownership back and deletes it.
-    *appstate = std::make_unique<skye::SDLAppRunner>( std::span<char * const>{ argv, static_cast<size_t>( argc ) } ).release();
+    *appstate = std::make_unique<skye::sdl::SDLAppRunner>( std::span<char * const>{ argv, static_cast<size_t>( argc ) } ).release();
     return SDL_APP_CONTINUE;
   } );
 }
@@ -176,6 +176,7 @@ SDL_AppResult SDL_AppIterate( void * appstate ) {
 }
 
 void SDL_AppQuit( void * appstate, SDL_AppResult ) {
-  // Null if SDL_AppInit() failed. Destroys the app, then the engine services in reverse order of creation.
-  std::unique_ptr<skye::SDLAppRunner>{ static_cast<skye::SDLAppRunner *>( appstate ) }.reset();
+  // Null if SDL_AppInit() failed. Taking ownership here destroys the app, then the engine services in reverse order of
+  // creation, as the function returns.
+  const auto runner = std::unique_ptr<skye::sdl::SDLAppRunner>{ static_cast<skye::sdl::SDLAppRunner *>( appstate ) };
 }

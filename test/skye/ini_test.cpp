@@ -1,5 +1,6 @@
 #include "skye/Ini.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -14,7 +15,6 @@ using skye::IniDocument;
 using skye::IniProblem;
 using skye::ParseIni;
 using skye::WriteIni;
-using skye::util::Failure;
 
 using Entries = std::vector<IniDocument::Entry>;
 
@@ -206,17 +206,17 @@ TEST( IniTest, ReplacesAndRemovesSections ) {
   EXPECT_FALSE( document.RemoveSection( "b" ) );
   EXPECT_EQ( WriteIni( document ), "[a]\nz = 3\n" );
 
-  EXPECT_THROW( document.ReplaceSection( IniDocument::Section{ .name = "c", .entries = { { "k", "1" }, { "k", "2" } } } ), Failure );
+  EXPECT_FAILURE( document.ReplaceSection( IniDocument::Section{ .name = "c", .entries = { { "k", "1" }, { "k", "2" } } } ) );
 }
 
 TEST( IniTest, RefusesWhatCannotBeReadBack ) {
   auto document = IniDocument{};
   for ( const std::string_view section : { "[x", "x]", " x", "x\n", "x\ry" } )
-    EXPECT_THROW( document.Set( section, "k", "v" ), Failure ) << section;
+    EXPECT_FAILURE( document.Set( section, "k", "v" ) ) << section;
   for ( const std::string_view key : { "", "a=b", "#a", ";a", "[a", " a", "a\t", "a\nb" } )
-    EXPECT_THROW( document.Set( "s", key, "v" ), Failure ) << key;
+    EXPECT_FAILURE( document.Set( "s", key, "v" ) ) << key;
   for ( const std::string_view value : { " v", "v ", "a\nb", "a\rb" } )
-    EXPECT_THROW( document.Set( "s", "k", value ), Failure ) << value;
+    EXPECT_FAILURE( document.Set( "s", "k", value ) ) << value;
 
   EXPECT_TRUE( document.Sections().empty() );
 }

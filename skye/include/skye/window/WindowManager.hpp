@@ -26,18 +26,18 @@ enum class WindowMode : uint8_t {
 // displays (see WindowManager::PixelSize()).
 struct WindowDesc {
   std::string            title;
-  std::array<int32_t, 2> size      = DEFAULT_WINDOW_SIZE; // Windowed size, kept for when a fullscreen window returns to windowed.
-  WindowMode             mode      = WindowMode::Windowed;
-  bool                   resizable = true;
-  bool                   hidden    = false; // Opens without showing; Show() shows it.
+  std::array<int32_t, 2> size{ DEFAULT_WINDOW_SIZE }; // Windowed size, kept for when a fullscreen window returns to windowed.
+  WindowMode             mode{ WindowMode::Windowed };
+  bool                   resizable{ true };
+  bool                   hidden{ false }; // Opens without showing; Show() shows it.
 };
 
 // Opens, closes and controls the application's windows. Any number of windows may be open at once.
 // An application owns one and passes it by reference, so tests can use a mock instead of the platform.
-// Windows are named by WindowIDs. In debug builds they are generational (see IDConfig.hpp): once a window is closed
-// its ID is stale, and every function taking a WindowID (except IsOpen()) fails with util::Fail for a stale or
-// unknown ID, even after its slot is reused. Using one is a bug, so implementations provide CheckID() for it. Release
-// builds have no generations and do not check.
+// Windows are named by WindowIDs. Every function taking a WindowID (except IsOpen()) fails with util::Fail for an
+// unknown ID or one whose window is closed, in every build. Only debug builds are generational (see IDConfig.hpp), so
+// only they also fail for a stale ID whose slot has been reused; implementations provide CheckID() for that. Release
+// builds cannot tell a stale ID from the window now in its slot, so using one is a bug they do not catch.
 // Sizes and positions are whole numbers in window coordinates; only PixelSize() is in pixels.
 // A platform implementation reads every query from the platform each time, so it reflects changes the user made (a
 // drag, a minimise) and nothing is cached. Changes are requests: the platform may apply them later (some apply them
@@ -77,7 +77,7 @@ public:
   // Returns the window's size in window coordinates.
   [[nodiscard]] virtual std::array<int32_t, 2> Size( WindowID window ) const = 0;
 
-  // Returns the size of the window's drawable area in pixels, which is what a renderer draws to.
+  // Returns the size of the window's drawable area in pixels, which is what a render system draws to.
   [[nodiscard]] virtual std::array<int32_t, 2> PixelSize( WindowID window ) const = 0;
 
   // Returns how much content should be scaled on the window's display (1 on a standard-density display).

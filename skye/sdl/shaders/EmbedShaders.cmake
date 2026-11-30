@@ -3,14 +3,14 @@
 #
 #   cmake -DOUTPUT=<header> -P EmbedShaders.cmake NAME=<file> [NAME=<file>...]
 #
-# Each NAME=<file> pair becomes `inline constexpr std::array<uint8_t, N> NAME` in namespace skye::gfx::shaders,
+# Each NAME=<file> pair becomes `inline constexpr std::array<uint8_t, N> NAME` in namespace skye::sdl::shaders,
 # holding the file's bytes.
 
 if (NOT OUTPUT)
   message (FATAL_ERROR "EmbedShaders.cmake needs -DOUTPUT=<header>")
 endif ()
 
-set (content "// Generated at build time by skye/sdl/shaders/EmbedShaders.cmake. Do not edit.\n#pragma once\n\n#include <array>\n#include <cstdint>\n\nnamespace skye::gfx::shaders {\n")
+set (content "// Generated at build time by skye/sdl/shaders/EmbedShaders.cmake. Do not edit.\n#pragma once\n\n#include <array>\n#include <cstdint>\n\nnamespace skye::sdl::shaders {\n")
 
 # Arguments after -P <script> are the NAME=<file> pairs.
 set (pairs_started FALSE)

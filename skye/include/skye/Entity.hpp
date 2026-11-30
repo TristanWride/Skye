@@ -27,15 +27,13 @@ namespace skye {
 // Not thread-safe.
 class EntityRegistry {
 public:
-  using size_type = uint64_t;
-  // ENTITY_GENERATION_BITS leaves exactly MAX_ENTITIES indices.
+  using size_type         = uint64_t;
   using EntityIDAllocator = IDAllocator<EntityID, ENTITY_GENERATION_BITS>;
   // Frees the owning system's slot for an entity's component. Must not modify the registry.
   using ReleaseCallback = std::function<void( EntityID, ComponentID )>;
 
-  static constexpr size_type MAX_ENTITIES = 1 << 18;
-  // Upper bound: IDAllocator grows its storage on demand.
-  static constexpr size_t ENTITY_MEM = MAX_ENTITIES * sizeof( EntityIDAllocator::Entry );
+  // One entity per index bit pattern of a debug build's ID, so release builds hold the same number.
+  static constexpr size_type MAX_ENTITIES = size_type{ 1 } << ENTITY_INDEX_BITS;
 
   static_assert( MAX_ENTITIES <= EntityIDAllocator::MAX_IDS );
 
@@ -46,7 +44,7 @@ private:
   };
 
 private:
-  EntityIDAllocator entityIDs_{ 0, MAX_ENTITIES };
+  EntityIDAllocator entityIDs_{ FIRST_ENTITY_ID, MAX_ENTITIES };
   // Indexed by ComponentTypeID; null for types not registered with this registry. unique_ptr keeps each set at a
   // fixed address while other types are registered.
   std::vector<std::unique_ptr<ComponentType>> componentTypes_;
@@ -110,8 +108,8 @@ public:
     return IsComponentTypeRegistered( ComponentTypeOf<T>() );
   }
 
-  // Records the entity's T component. Fails if T is not registered, the entity is not alive (or its ID is stale), or it
-  // already has a T.
+  // Records the entity's T component. Fails if T is not registered, the entity is not alive (a stale ID is detected in
+  // debug builds only), or it already has a T.
   template <class T>
   void AddComponent( EntityID entityID, ComponentID componentID ) {
     AddComponent( ComponentTypeOf<T>(), entityID, componentID );

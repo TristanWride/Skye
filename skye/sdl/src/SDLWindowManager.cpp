@@ -8,7 +8,7 @@
 #include <type_traits>
 #include <utility>
 
-namespace skye::window {
+namespace skye::sdl {
 
 // The header names SDL_WindowID as uint32_t to avoid including SDL.
 static_assert( std::is_same_v<SDL_WindowID, uint32_t> );
@@ -62,14 +62,14 @@ std::optional<WindowID> SDLWindowManager::FromSDLWindowID( uint32_t sdlWindowID 
   return std::nullopt;
 }
 
-WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
+WindowID SDLWindowManager::OpenWindow( const window::WindowDesc & desc ) {
   CheckSize( desc.size );
   CheckMode( desc.mode );
 
   auto flags = SDL_WindowFlags{ SDL_WINDOW_HIGH_PIXEL_DENSITY };
   if ( desc.resizable ) flags |= SDL_WINDOW_RESIZABLE;
   if ( desc.hidden ) flags |= SDL_WINDOW_HIDDEN;
-  if ( desc.mode == WindowMode::Fullscreen ) flags |= SDL_WINDOW_FULLSCREEN;
+  if ( desc.mode == window::WindowMode::Fullscreen ) flags |= SDL_WINDOW_FULLSCREEN;
 
   auto window = std::unique_ptr<SDL_Window, WindowDeleter>{ SDL_CreateWindow( desc.title.c_str(), desc.size[0], desc.size[1], flags ) };
   if ( window == nullptr )
@@ -86,7 +86,7 @@ WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
 }
 
 void SDLWindowManager::CloseWindow( WindowID window ) {
-  CheckID( window );
+  CheckOpen( window ); // Fails for an unknown or closed window before anything is notified.
   CheckUnclaimed( window );
   Slot & slot = slots_[ids_.IndexOf( window )];
   NotifyClosing( slot );
@@ -151,8 +151,8 @@ std::array<int32_t, 2> SDLWindowManager::MaximumSize( WindowID window ) const {
   return size;
 }
 
-WindowMode SDLWindowManager::Mode( WindowID window ) const {
-  return HasFlags( window, SDL_WINDOW_FULLSCREEN ) ? WindowMode::Fullscreen : WindowMode::Windowed;
+window::WindowMode SDLWindowManager::Mode( WindowID window ) const {
+  return HasFlags( window, SDL_WINDOW_FULLSCREEN ) ? window::WindowMode::Fullscreen : window::WindowMode::Windowed;
 }
 
 bool SDLWindowManager::IsMinimised( WindowID window ) const {
@@ -192,12 +192,12 @@ void SDLWindowManager::SetPosition( WindowID window, std::array<int32_t, 2> posi
   SDL_SetWindowPosition( Get( window ), position[0], position[1] );
 }
 
-void SDLWindowManager::SetMode( WindowID window, WindowMode mode ) {
+void SDLWindowManager::SetMode( WindowID window, window::WindowMode mode ) {
   SDL_Window * native = Get( window );
   CheckMode( mode );
-  if ( mode == WindowMode::Fullscreen )
+  if ( mode == window::WindowMode::Fullscreen )
     SDL_SetWindowFullscreenMode( native, nullptr );
-  SDL_SetWindowFullscreen( native, mode == WindowMode::Fullscreen );
+  SDL_SetWindowFullscreen( native, mode == window::WindowMode::Fullscreen );
 }
 
 void SDLWindowManager::SetResizable( WindowID window, bool resizable ) {
@@ -241,8 +241,20 @@ void SDLWindowManager::Raise( WindowID window ) {
 }
 
 SDL_Window * SDLWindowManager::Get( WindowID window ) const {
+  return OpenSlot( window ).window.get();
+}
+
+void SDLWindowManager::CheckOpen( WindowID window ) const {
+  // The generation check only exists in debug builds; this one holds in every build.
   CheckID( window );
-  return slots_[ids_.IndexOf( window )].window.get();
+  const auto index = static_cast<size_t>( ids_.IndexOf( window ) );
+  if ( index >= slots_.size() || slots_[index].window == nullptr )
+    util::Fail( "Window {} is not open.", window );
+}
+
+const SDLWindowManager::Slot & SDLWindowManager::OpenSlot( WindowID window ) const {
+  CheckOpen( window );
+  return slots_[ids_.IndexOf( window )];
 }
 
 void SDLWindowManager::NotifyClosing( const Slot & slot ) const {

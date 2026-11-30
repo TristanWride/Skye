@@ -2,7 +2,11 @@
 
 namespace skye {
 
+namespace sdl {
+
 class SDLAppRunner;
+
+}
 
 namespace testing {
 
@@ -18,7 +22,7 @@ namespace skye::input {
 // skye::testing::InputDriver can make one, so game code cannot drive the input system itself: the runner hands it
 // every platform event and polls the states once per frame. Tests drive it through testing::InputDriver.
 class PlatformKey {
-  friend class skye::SDLAppRunner;
+  friend class skye::sdl::SDLAppRunner;
   friend class skye::testing::InputDriver;
 
 private:

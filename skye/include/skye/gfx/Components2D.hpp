@@ -13,7 +13,7 @@ namespace skye::gfx {
 struct Transform2D {
   std::array<float, 2> position{};
   std::array<float, 2> scale{ 1, 1 }; // Per local axis; negative values mirror.
-  float                rotation = 0;  // Radians, counter-clockwise.
+  float                rotation{ 0 }; // Radians, counter-clockwise.
 
   // Compares every field.
   friend bool operator==( const Transform2D &, const Transform2D & ) = default;
@@ -23,9 +23,9 @@ struct Transform2D {
 // only for entities that also have a Transform2D. The mesh must be alive when RenderSystem2D::Render() runs: an entity
 // whose mesh is 0, destroyed or stale is a bug, and Render() fails for it.
 struct Mesh2D {
-  MeshID               mesh = 0;
+  MeshID               mesh{ 0 };
   std::array<float, 4> colour{ 1, 1, 1, 1 }; // RGBA, straight (not premultiplied) alpha. Below 1, blended; else opaque.
-  int32_t              layer = 0;            // Higher layers draw on top. Within a layer, lower entity indices draw first.
+  int32_t              layer{ 0 };           // Higher layers draw on top. Within a layer, lower entity indices draw first.
 
   // Compares every field.
   friend bool operator==( const Mesh2D &, const Mesh2D & ) = default;
@@ -33,9 +33,9 @@ struct Mesh2D {
 
 // Renders every Mesh2D into a window. Windows with no camera are not rendered.
 struct Camera2D {
-  WindowID             window = 0;
+  WindowID             window{ NO_WINDOW };
   std::array<float, 2> position{};                // World position shown at the window's centre.
-  float                zoom = 1;                  // Window coordinates per world unit.
+  float                zoom{ 1 };                 // Window coordinates per world unit.
   std::array<float, 4> clearColour{ 0, 0, 0, 1 }; // RGBA the window is cleared to first.
 
   // Compares every field.

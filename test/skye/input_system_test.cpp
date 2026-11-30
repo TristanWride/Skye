@@ -424,8 +424,8 @@ TEST_F( InputSystemTest, IsDownNeedsRegistration ) {
   EXPECT_FAILURE( input.IsDown( Key::W ) );
   EXPECT_FAILURE( input.IsDown( MouseButton::Left ) );
   EXPECT_FAILURE( input.IsDown( Key::Unknown ) );
-  EXPECT_THROW( input.TrackForPolling( Key::Unknown ), Failure );
-  EXPECT_THROW( input.TrackForPolling( static_cast<MouseButton>( 9 ) ), Failure );
+  EXPECT_FAILURE( input.TrackForPolling( Key::Unknown ) );
+  EXPECT_FAILURE( input.TrackForPolling( static_cast<MouseButton>( 9 ) ) );
 
   // Actions come from events, so mapping them registers nothing.
   const InputID jump = input.NewAction( "test.jump", "Test.Jump" );
@@ -701,15 +701,15 @@ TEST_F( InputSystemTest, MisuseFails ) {
   const InputID action = input.NewAction( "test.action", "Test.Action" );
   const InputID state  = input.NewState( "test.state", "Test.State" );
 
-  EXPECT_THROW( input.MapAction( Key::A, Trigger::Pressed, state ), Failure );
-  EXPECT_THROW( input.MapAction( Key::A, Trigger::Changed, action ), Failure );
-  EXPECT_THROW( input.MapAction( Key::A, Trigger::Pressed, 999 ), Failure );
-  EXPECT_THROW( input.MapAction( Key::A, Trigger::Pressed, 0 ), Failure );
-  EXPECT_THROW( input.MapAction( Key::Unknown, Trigger::Pressed, action ), Failure );
-  EXPECT_THROW( input.MapAction( Key::Count, Trigger::Pressed, action ), Failure );
-  EXPECT_THROW( input.MapAction( static_cast<MouseButton>( 9 ), Trigger::Pressed, action ), Failure );
-  EXPECT_THROW( input.MapState( Key::A, action, 1.0f ), Failure );
-  EXPECT_THROW( input.MapState( MouseButton::Left, 999, 1.0f ), Failure );
+  EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Pressed, state ) );
+  EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Changed, action ) );
+  EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Pressed, 999 ) );
+  EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Pressed, 0 ) );
+  EXPECT_FAILURE( input.MapAction( Key::Unknown, Trigger::Pressed, action ) );
+  EXPECT_FAILURE( input.MapAction( Key::Count, Trigger::Pressed, action ) );
+  EXPECT_FAILURE( input.MapAction( static_cast<MouseButton>( 9 ), Trigger::Pressed, action ) );
+  EXPECT_FAILURE( input.MapState( Key::A, action, 1.0f ) );
+  EXPECT_FAILURE( input.MapState( MouseButton::Left, 999, 1.0f ) );
   EXPECT_FAILURE( input.State( action ) );
   EXPECT_FAILURE( input.State( 999 ) );
   EXPECT_FAILURE( input.NewState( "test.inverted", "Test.Inverted", 0.0f, 1.0f, -1.0f ) );
@@ -765,12 +765,12 @@ TEST_F( InputSystemTest, DuplicateNamesFail ) {
   EXPECT_EQ( input.FindInput( "test.jump" ), jump );
   EXPECT_FALSE( input.IsState( jump ) );
 
-  // Names differ by case.
-  EXPECT_NO_FAILURE( input.NewAction( "test.Jump", "Test.Jump" ) );
+  // Names are lower-case, so none can differ from another only by case.
+  EXPECT_FAILURE( input.NewAction( "test.Jump", "Test.Jump" ) );
 }
 
 TEST_F( InputSystemTest, InvalidNamesFail ) {
-  for ( const std::string_view name : { "", "fire weapon", "character..fire", ".fire", "fire.", "fire=weapon", "fire,weapon", "fire:weapon" } ) {
+  for ( const std::string_view name : { "", "fire weapon", "character..fire", ".fire", "fire.", "Fire", "fire=weapon", "fire,weapon", "fire:weapon" } ) {
     EXPECT_FAILURE( input.NewAction( name, "Character.Fire" ) ) << name;
     EXPECT_FAILURE( input.NewState( name, "Character.Fire" ) ) << name;
   }
@@ -1048,12 +1048,12 @@ TEST_F( InputSystemTest, RebindingMisuseFails ) {
   const InputID action = input.NewAction( "test.action", "Test.Action" );
   const InputID state  = input.NewState( "test.state", "Test.State" );
 
-  EXPECT_THROW( input.Bind( state, ActionBinding{ .control = Key::A } ), Failure );
-  EXPECT_THROW( input.Bind( action, StateBinding{ .control = Key::A, .value = 1.0f } ), Failure );
-  EXPECT_THROW( input.Bind( action, ActionBinding{ .control = Key::A, .trigger = Trigger::Changed } ), Failure );
-  EXPECT_THROW( input.Bind( action, ActionBinding{ .control = Key::Unknown } ), Failure );
-  EXPECT_THROW( input.Bind( state, StateBinding{ .control = static_cast<MouseButton>( 9 ), .value = 1.0f } ), Failure );
-  EXPECT_THROW( input.Unbind( action, Key::Count ), Failure );
+  EXPECT_FAILURE( input.Bind( state, ActionBinding{ .control = Key::A } ) );
+  EXPECT_FAILURE( input.Bind( action, StateBinding{ .control = Key::A, .value = 1.0f } ) );
+  EXPECT_FAILURE( input.Bind( action, ActionBinding{ .control = Key::A, .trigger = Trigger::Changed } ) );
+  EXPECT_FAILURE( input.Bind( action, ActionBinding{ .control = Key::Unknown } ) );
+  EXPECT_FAILURE( input.Bind( state, StateBinding{ .control = static_cast<MouseButton>( 9 ), .value = 1.0f } ) );
+  EXPECT_FAILURE( input.Unbind( action, Key::Count ) );
   EXPECT_FAILURE( input.InputsBoundTo( Key::Unknown ) );
   EXPECT_FAILURE( input.ActionBindings( state ) );
   EXPECT_FAILURE( input.StateBindings( action ) );
@@ -1062,14 +1062,14 @@ TEST_F( InputSystemTest, RebindingMisuseFails ) {
 
   // Built-in inputs have no bindings.
   for ( const InputID builtIn : { input.Quit(), input.MouseMotion() } ) {
-    EXPECT_THROW( input.Bind( builtIn, ActionBinding{ .control = Key::A } ), Failure );
-    EXPECT_THROW( input.Unbind( builtIn, Key::A ), Failure );
-    EXPECT_THROW( input.ClearBindings( builtIn ), Failure );
-    EXPECT_THROW( input.ResetBindings( builtIn ), Failure );
+    EXPECT_FAILURE( input.Bind( builtIn, ActionBinding{ .control = Key::A } ) );
+    EXPECT_FAILURE( input.Unbind( builtIn, Key::A ) );
+    EXPECT_FAILURE( input.ClearBindings( builtIn ) );
+    EXPECT_FAILURE( input.ResetBindings( builtIn ) );
     EXPECT_FAILURE( input.HasDefaultBindings( builtIn ) );
     EXPECT_FAILURE( input.FollowsDefaults( builtIn ) );
   }
-  EXPECT_THROW( input.ClearBindings( 999 ), Failure );
+  EXPECT_FAILURE( input.ClearBindings( 999 ) );
   EXPECT_TRUE( input.ActionBindings( action ).empty() );
 }
 
@@ -1131,17 +1131,17 @@ TEST_F( InputSystemTest, ListenerMisuseFails ) {
   const ListenerID   listener = NewRecorder();
   const ListenerID   bare     = NewRecorder();
 
-  EXPECT_THROW( input.AddListener( 999, Listener( listener ), { jump } ), Failure );
-  EXPECT_THROW( input.AddListener( layer, Listener( listener ), { 999 } ), Failure );
+  EXPECT_FAILURE( input.AddListener( 999, Listener( listener ), { jump } ) );
+  EXPECT_FAILURE( input.AddListener( layer, Listener( listener ), { 999 } ) );
   EXPECT_FALSE( input.HasListener( Listener( listener ) ) );
 
   input.AddListener( layer, Listener( listener ), { jump } );
   EXPECT_TRUE( input.HasListener( Listener( listener ) ) );
 
-  EXPECT_THROW( input.RemoveListener( Listener( bare ) ), Failure );
-  EXPECT_THROW( input.Subscribe( Listener( bare ), jump ), Failure );
-  EXPECT_THROW( input.Unsubscribe( Listener( bare ), jump ), Failure );
-  EXPECT_THROW( input.Subscribe( Listener( listener ), 999 ), Failure );
+  EXPECT_FAILURE( input.RemoveListener( Listener( bare ) ) );
+  EXPECT_FAILURE( input.Subscribe( Listener( bare ), jump ) );
+  EXPECT_FAILURE( input.Unsubscribe( Listener( bare ), jump ) );
+  EXPECT_FAILURE( input.Subscribe( Listener( listener ), 999 ) );
   EXPECT_FAILURE( input.IsSubscribed( Listener( listener ), 999 ) );
   EXPECT_FALSE( input.IsSubscribed( Listener( bare ), jump ) );
   EXPECT_FALSE( input.HasListener( Listener( bare ) ) );
@@ -1154,8 +1154,8 @@ TEST_F( InputSystemTest, AListenerIsRegisteredOnceInOneLayer ) {
   const ListenerID   listener = AddRecorder( top, { jump } );
   input.MapAction( Key::Space, Trigger::Pressed, jump );
 
-  EXPECT_THROW( input.AddListener( top, Listener( listener ), { jump } ), Failure );
-  EXPECT_THROW( input.AddListener( bottom, Listener( listener ), { jump } ), Failure );
+  EXPECT_FAILURE( input.AddListener( top, Listener( listener ), { jump } ) );
+  EXPECT_FAILURE( input.AddListener( bottom, Listener( listener ), { jump } ) );
   Tap( Key::Space );
   EXPECT_EQ( EventsOf( listener ).size(), 1 );
 
@@ -1164,7 +1164,7 @@ TEST_F( InputSystemTest, AListenerIsRegisteredOnceInOneLayer ) {
     system.AddListener( bottom, Listener( listener ), { jump } );
     return CONTINUE;
   } );
-  EXPECT_THROW( Press( Key::Space ), Failure );
+  EXPECT_FAILURE( Press( Key::Space ) );
   EXPECT_EQ( EventsOf( listener ).size(), 2 );
   EXPECT_EQ( EventsOf( adder ).size(), 1 );
 }
@@ -1240,11 +1240,11 @@ TEST_F( InputSystemTest, SetLayerOrderMustListEveryLayerOnce ) {
   const InputLayerID first  = input.CreateLayer();
   const InputLayerID second = input.CreateLayer();
 
-  EXPECT_THROW( input.SetLayerOrder( { first } ), Failure );
-  EXPECT_THROW( input.SetLayerOrder( { first, first } ), Failure );
-  EXPECT_THROW( input.SetLayerOrder( { first, second, first } ), Failure );
-  EXPECT_THROW( input.SetLayerOrder( { first, 999 } ), Failure );
-  EXPECT_THROW( input.SetLayerOrder( { first, 0 } ), Failure );
+  EXPECT_FAILURE( input.SetLayerOrder( { first } ) );
+  EXPECT_FAILURE( input.SetLayerOrder( { first, first } ) );
+  EXPECT_FAILURE( input.SetLayerOrder( { first, second, first } ) );
+  EXPECT_FAILURE( input.SetLayerOrder( { first, 999 } ) );
+  EXPECT_FAILURE( input.SetLayerOrder( { first, 0 } ) );
   EXPECT_EQ( std::vector<InputLayerID>( input.LayerOrder().begin(), input.LayerOrder().end() ), ( std::vector<InputLayerID>{ first, second } ) );
 
   const auto order = std::vector<InputLayerID>{ second, first };
@@ -1652,7 +1652,7 @@ TEST_F( InputSystemTest, AHandlerThatThrowsEndsTheDispatch ) {
     return CONTINUE;
   } );
 
-  EXPECT_THROW( Press( Key::Space ), Failure );
+  EXPECT_FAILURE( Press( Key::Space ) );
 
   // Not stuck in dispatch: changes apply at once and later events are delivered.
   input.Unsubscribe( Listener( listener ), jump );
@@ -1670,15 +1670,15 @@ TEST_F( InputSystemTest, BuiltInInputsAreDistinctAndCannotBeMapped ) {
     for ( size_t j = i + 1; j < builtIns.size(); ++j )
       EXPECT_NE( builtIns[i], builtIns[j] );
 
-    EXPECT_THROW( input.MapAction( Key::A, Trigger::Pressed, builtIns[i] ), Failure );
-    EXPECT_THROW( input.MapState( Key::A, builtIns[i], 1.0f ), Failure );
+    EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Pressed, builtIns[i] ) );
+    EXPECT_FAILURE( input.MapState( Key::A, builtIns[i], 1.0f ) );
     EXPECT_FAILURE( input.State( builtIns[i] ) );
   }
 
   // Actions and states never reuse their IDs.
   EXPECT_FALSE( std::ranges::contains( builtIns, input.NewAction( "test.action", "Test.Action" ) ) );
   EXPECT_FALSE( std::ranges::contains( builtIns, input.NewState( "test.state", "Test.State" ) ) );
-  EXPECT_THROW( input.MapAction( Key::A, Trigger::Occurred, input.NewAction( "test.occurred", "Test.Occurred" ) ), Failure );
+  EXPECT_FAILURE( input.MapAction( Key::A, Trigger::Occurred, input.NewAction( "test.occurred", "Test.Occurred" ) ) );
 }
 
 TEST_F( InputSystemTest, BuiltInInputsCarryTheirData ) {
@@ -1835,10 +1835,10 @@ TEST_F( InputSystemTest, CursorModeAndTextInputFailForWindowsThatAreNotOpen ) {
   const WindowID closed = windows.OpenWindow( WindowDesc{} );
   windows.CloseWindow( closed );
   for ( const WindowID window : { WindowID{ 0 }, closed } ) {
-    EXPECT_THROW( input.SetCursorMode( window, CursorMode::Hidden ), Failure );
+    EXPECT_FAILURE( input.SetCursorMode( window, CursorMode::Hidden ) );
     EXPECT_FAILURE( input.CurrentCursorMode( window ) );
-    EXPECT_THROW( input.StartTextInput( window ), Failure );
-    EXPECT_THROW( input.StopTextInput( window ), Failure );
+    EXPECT_FAILURE( input.StartTextInput( window ) );
+    EXPECT_FAILURE( input.StopTextInput( window ) );
     EXPECT_FAILURE( input.IsTextInputActive( window ) );
   }
 }

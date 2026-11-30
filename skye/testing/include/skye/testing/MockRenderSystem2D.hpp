@@ -28,31 +28,31 @@ class MockRenderSystem2D;
 
 // One Render() call.
 struct MockRenderCall {
-  WindowID                       window = 0;
+  WindowID                       window{ NO_WINDOW };
   gfx::View2D                    view;
-  std::vector<gfx::MeshInstance> instances;      // A copy of the span's contents.
-  const gfx::MeshInstance *      data = nullptr; // The span's data pointer, to check where the caller kept them.
+  std::vector<gfx::MeshInstance> instances;       // A copy of the span's contents.
+  const gfx::MeshInstance *      data{ nullptr }; // The span's data pointer, to check where the caller kept them.
 };
 
 // RenderTarget2D that draws nothing and records its Render() calls. Made by MockRenderSystem2D::CreateWindowTarget(),
 // and fails like a real target on Render() outside a frame and on instances of meshes the render system does not have.
 class MockRenderTarget2D final : public gfx::RenderTarget2D {
 private:
-  MockRenderSystem2D &        device_;
-  WindowID                    window_ = 0;
+  MockRenderSystem2D &        system_;
+  WindowID                    window_{ NO_WINDOW };
   std::vector<MockRenderCall> calls_;
 
 public:
-  // Registers with the device.
-  explicit MockRenderTarget2D( MockRenderSystem2D & device, WindowID window );
+  // Registers with the render system.
+  explicit MockRenderTarget2D( MockRenderSystem2D & system, WindowID window );
 
   MockRenderTarget2D( const MockRenderTarget2D & )             = delete;
   MockRenderTarget2D & operator=( const MockRenderTarget2D & ) = delete;
 
-  // Unregisters from the device.
+  // Unregisters from the render system.
   ~MockRenderTarget2D() override;
 
-  // Records the call, here and in the device's frame. Fails if no frame is started or an instance's mesh does not
+  // Records the call, here and in the render system's frame. Fails if no frame is started or an instance's mesh does not
   // exist.
   void Render( const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) override;
 
@@ -63,15 +63,15 @@ public:
   [[nodiscard]] std::span<const MockRenderCall> Calls() const noexcept;
 };
 
-// RenderSystem2D that draws nothing and records its meshes and what its targets were asked to draw, frame by frame,
-// for tests of code that renders. As with every render system, a window it makes a target for is claimed with the
+// RenderSystem2D that draws nothing and records its meshes and what its targets were asked to draw, frame by frame, for
+// tests of code that renders. As with every render system, a window it makes a target for is claimed with the
 // MockWindowManager, so it fails for a window that is not open or is drawn by another render system, and closing the
 // window while it has a target fails. It also fails, as a real backend does, on EndFrame() outside a frame, on
 // BeginFrame() inside one, on invalid mesh geometry or IDs, and on instances of meshes it does not have. Like the SDL
-// one, its hooks (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are protected, and the
-// class is not final so that tests can derive from it and expose them to drive it directly. Its backend ID is BACKEND_ID, and its options are whichever a test describes (none by default), held by a
-// FakeOptions.
-// Given a config manager, it keeps its options in its own config file ("graphics.mock") as real backends do: loaded at
+// one, its hooks (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are protected, and
+// the class is not final so that tests can derive from it and expose them to drive it directly. Its backend ID is
+// BACKEND_ID, and its options are whichever a test describes (none by default), held by a FakeOptions. Given a config
+// manager, it keeps its options in its own config file (named by GraphicsConfigName()) as real backends do: loaded at
 // construction, saved by SaveConfig() and removed by RestoreDefaults(). Without one it has no file: SaveConfig() writes
 // nothing and RestoreDefaults() only resets the options.
 class MockRenderSystem2D : public gfx::RenderSystem2D {
@@ -82,8 +82,8 @@ public:
 
   // What was still alive in a render system once its destructor had released everything: all zero if it did.
   struct Leftovers {
-    size_t meshes  = 0;
-    size_t targets = 0;
+    size_t meshes{ 0 };
+    size_t targets{ 0 };
   };
 
   // A live mesh's geometry, copied from UploadMesh().

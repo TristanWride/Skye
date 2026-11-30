@@ -1,5 +1,6 @@
 #include "skye/Event.hpp"
 #include "skye/Util.hpp"
+#include "skye/testing/ExpectFailure.hpp"
 
 #include <gtest/gtest.h>
 
@@ -197,7 +198,7 @@ TEST( EventSystemTest, DuplicateSubscribeFails ) {
   auto listener = Recorder<Ping>{};
   events.Subscribe( listener );
 
-  EXPECT_THROW( events.Subscribe( listener ), skye::util::Failure );
+  EXPECT_FAILURE( events.Subscribe( listener ) );
 
   events.Queue( Ping{ 1 } );
   events.ProcessEvents();
@@ -210,7 +211,7 @@ TEST( EventSystemTest, SameListenerMaySubscribeToEachOfItsTypes ) {
   events.Subscribe<Ping>( listener );
   events.Subscribe<Pong>( listener );
 
-  EXPECT_THROW( events.Subscribe<Pong>( listener ), skye::util::Failure );
+  EXPECT_FAILURE( events.Subscribe<Pong>( listener ) );
 }
 
 TEST( EventSystemTest, UnsubscribedListenerReceivesNothing ) {
@@ -468,7 +469,7 @@ TEST( EventSystemTest, RunawayQueueingFailsAtTheLimit ) {
   EXPECT_EQ( events.MaxEventsPerPass(), 50u );
 
   events.Queue( Ping{ 0 } );
-  EXPECT_THROW( events.ProcessEvents(), skye::util::Failure );
+  EXPECT_FAILURE( events.ProcessEvents() );
   EXPECT_EQ( ping.received.size() + pong.received.size(), 50u );
 
   // The failed pass dropped the rest, and the system is usable again.

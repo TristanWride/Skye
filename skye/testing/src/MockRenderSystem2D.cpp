@@ -139,23 +139,23 @@ std::span<const MockRenderSystem2D::RenderCall> MockRenderSystem2D::LastFrame() 
   return frames_[FrameCount() - 1];
 }
 
-MockRenderTarget2D::MockRenderTarget2D( MockRenderSystem2D & device, WindowID window )
-  : device_{ device }
+MockRenderTarget2D::MockRenderTarget2D( MockRenderSystem2D & system, WindowID window )
+  : system_{ system }
   , window_{ window } {
-  device_.targets_.push_back( this );
+  system_.targets_.push_back( this );
 }
 
 MockRenderTarget2D::~MockRenderTarget2D() {
-  std::erase( device_.targets_, this );
+  std::erase( system_.targets_, this );
 }
 
 void MockRenderTarget2D::Render( const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) {
-  if ( !device_.inFrame_ ) util::Fail( "Render() was called outside a frame." );
+  if ( !system_.inFrame_ ) util::Fail( "Render() was called outside a frame." );
   for ( const gfx::MeshInstance & instance : instances )
-    if ( !device_.meshes_.contains( instance.mesh ) ) util::Fail( "Render() was given an instance of mesh {}, which does not exist.", instance.mesh );
+    if ( !system_.meshes_.contains( instance.mesh ) ) util::Fail( "Render() was given an instance of mesh {}, which does not exist.", instance.mesh );
 
   const auto call = MockRenderCall{ .window = window_, .view = view, .instances = { instances.begin(), instances.end() }, .data = instances.data() };
-  device_.frames_.back().push_back( call );
+  system_.frames_.back().push_back( call );
   calls_.push_back( call );
 }
 

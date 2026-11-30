@@ -167,7 +167,7 @@ OptionSet::OptionSet( std::vector<OptionDescriptor> descriptors )
   : descriptors_{ std::move( descriptors ) } {
   for ( auto descriptor = descriptors_.begin(); descriptor != descriptors_.end(); ++descriptor ) {
     ValidateDescriptor( *descriptor );
-    if ( std::ranges::find( descriptors_.begin(), descriptor, descriptor->text.key, [&]( const OptionDescriptor & existing ) { return existing.text.key; } ) != descriptor )
+    if ( std::ranges::find( descriptors_.begin(), descriptor, descriptor->text.key, []( const OptionDescriptor & existing ) { return existing.text.key; } ) != descriptor )
       util::Fail( "An option with the key '{}' already exists.", descriptor->text.key );
 
     values_.push_back( descriptor->defaultValue );

@@ -21,7 +21,7 @@
 #include <utility>
 #include <variant>
 
-namespace skye::gfx {
+namespace skye::sdl {
 
 namespace {
 
@@ -35,11 +35,11 @@ struct GPUInstance {
   std::array<float, 2> position{};
   std::array<float, 2> scale{};
   std::array<float, 4> colour{};
-  float                rotation = 0;
-  float                depth    = 0;
+  float                rotation{ 0 };
+  float                depth{ 0 };
 };
 
-static_assert( sizeof( GPUInstance ) == 40 && std::is_trivially_copyable_v<GPUInstance> );
+static_assert( sizeof( GPUInstance ) == sizeof( gfx::MeshInstance ) && std::is_trivially_copyable_v<GPUInstance> );
 
 // Mesh2D.hlsl's View constant buffer.
 struct ViewUniforms {
@@ -68,25 +68,29 @@ constexpr SDL_GPUTextureFormat SWAPCHAIN_FORMAT = SDL_GPU_TEXTUREFORMAT_B8G8R8A8
 // The depth buffer is cleared to this, behind every instance.
 constexpr float CLEAR_DEPTH = 1;
 
-// The step between consecutive instances' depths, 2^-24: the spacing of floats in [0.5, 1), so every depth down to 0.5
-// is exact. In D24_UNORM, depth d is stored as d * ( 2^24 - 1 ) rounded, which keeps each of these depths 1 apart while
-// ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
-constexpr float DEPTH_STEP = 1.0f / 16777216.0f;
+// The step between consecutive instances' depths, 2^-DEPTH_BITS: the spacing of floats in [0.5, 1), so every depth down
+// to 0.5 is exact. In D24_UNORM, depth d is stored as d * ( 2^DEPTH_BITS - 1 ) rounded, which keeps each of these
+// depths 1 apart while ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
+constexpr float DEPTH_STEP = 1.0f / static_cast<float>( uint64_t{ 1 } << SDLGPURenderSystem2D::DEPTH_BITS );
 
-// An ANTIALIASING choice: its saved key, display text and samples per pixel.
-struct AntialiasingChoice {
-  std::string_view   key;
-  std::string_view   label;
-  uint32_t           samples  = 1;
-  SDL_GPUSampleCount sdlCount = SDL_GPU_SAMPLECOUNT_1; // SDL's name for the samples.
+// Textures are 2D, with one layer (or depth slice) and one mip level, and one colour target is drawn into at a time.
+constexpr uint32_t TEXTURE_LAYERS      = 1;
+constexpr uint32_t TEXTURE_LEVELS      = 1;
+constexpr uint32_t COLOUR_TARGET_COUNT = 1;
+
+using AntialiasingChoice = SDLGPURenderSystem2D::AntialiasingChoice;
+
+// SDL's name for each sample count an ANTIALIASING choice has.
+struct SampleCountName {
+  uint32_t           samples{ 1 };
+  SDL_GPUSampleCount sdlCount{ SDL_GPU_SAMPLECOUNT_1 };
 };
 
-// Every ANTIALIASING choice, fewest samples first; those the GPU cannot do are left out.
-constexpr auto ANTIALIASING_CHOICES = std::array{
-  AntialiasingChoice{ .key = "off", .label = "Off", .samples = 1, .sdlCount = SDL_GPU_SAMPLECOUNT_1 },
-  AntialiasingChoice{ .key = "msaa2", .label = "MSAA 2x", .samples = 2, .sdlCount = SDL_GPU_SAMPLECOUNT_2 },
-  AntialiasingChoice{ .key = "msaa4", .label = "MSAA 4x", .samples = 4, .sdlCount = SDL_GPU_SAMPLECOUNT_4 },
-  AntialiasingChoice{ .key = "msaa8", .label = "MSAA 8x", .samples = 8, .sdlCount = SDL_GPU_SAMPLECOUNT_8 },
+constexpr auto SAMPLE_COUNT_NAMES = std::array{
+  SampleCountName{ .samples = 1, .sdlCount = SDL_GPU_SAMPLECOUNT_1 },
+  SampleCountName{ .samples = 2, .sdlCount = SDL_GPU_SAMPLECOUNT_2 },
+  SampleCountName{ .samples = 4, .sdlCount = SDL_GPU_SAMPLECOUNT_4 },
+  SampleCountName{ .samples = 8, .sdlCount = SDL_GPU_SAMPLECOUNT_8 },
 };
 
 // ANTIALIASING's default samples per pixel, or the most below it the GPU can do.
@@ -98,7 +102,11 @@ constexpr const char * FRAGMENT_ENTRY_POINT     = "PSMain";
 constexpr uint32_t     VERTEX_UNIFORM_BUFFERS   = 1;
 constexpr uint32_t     FRAGMENT_UNIFORM_BUFFERS = 0;
 
-// The vertex attribute locations of Mesh2D.hlsl's inputs.
+// The slot the view's uniform buffer is pushed into: the first of the VERTEX_UNIFORM_BUFFERS the vertex shader reads.
+constexpr uint32_t VIEW_UNIFORM_SLOT = 0;
+
+// The vertex attribute locations of Mesh2D.hlsl's inputs: the LOCATION( n ) of its VertexInput fields, which are also
+// their TEXCOORDn semantics, so each must match the shader.
 constexpr uint32_t POSITION_LOCATION          = 0;
 constexpr uint32_t INSTANCE_POSITION_LOCATION = 1;
 constexpr uint32_t SCALE_LOCATION             = 2;
@@ -127,7 +135,7 @@ constexpr float NDC_SPAN = 2;
 template <class Supported>
 [[nodiscard]] std::vector<AntialiasingChoice> OfferedAntialiasing( const Supported & supported ) {
   auto offered = std::vector<AntialiasingChoice>{};
-  for ( const AntialiasingChoice & choice : ANTIALIASING_CHOICES )
+  for ( const AntialiasingChoice & choice : SDLGPURenderSystem2D::ANTIALIASING_CHOICES )
     if ( choice.samples == 1 || supported( choice.samples ) ) offered.push_back( choice );
   return offered;
 }
@@ -161,7 +169,7 @@ static_assert( SDL_GPU_PRESENTMODE_VSYNC == 0 );
 
 // Releases a fence of the device it holds.
 struct FenceDeleter {
-  SDL_GPUDevice * device = nullptr;
+  SDL_GPUDevice * device{ nullptr };
 
   void operator()( SDL_GPUFence * fence ) const noexcept {
     SDL_ReleaseGPUFence( device, fence );
@@ -169,7 +177,7 @@ struct FenceDeleter {
 };
 
 // Returns whether the instance is mirrored: an odd number of negative scale components reverses its winding.
-[[nodiscard]] bool IsMirrored( const MeshInstance & instance ) noexcept {
+[[nodiscard]] bool IsMirrored( const gfx::MeshInstance & instance ) noexcept {
   return ( instance.scale[0] < 0 ) != ( instance.scale[1] < 0 );
 }
 
@@ -181,8 +189,8 @@ struct FenceDeleter {
 
 // Returns SDL's name for a sample count of 1, 2, 4 or 8.
 [[nodiscard]] SDL_GPUSampleCount SampleCountOf( uint32_t samples ) noexcept {
-  const auto found = std::ranges::find( ANTIALIASING_CHOICES, samples, &AntialiasingChoice::samples );
-  return found == ANTIALIASING_CHOICES.end() ? SDL_GPU_SAMPLECOUNT_1 : found->sdlCount;
+  const auto found = std::ranges::find( SAMPLE_COUNT_NAMES, samples, &SampleCountName::samples );
+  return found == SAMPLE_COUNT_NAMES.end() ? SDL_GPU_SAMPLECOUNT_1 : found->sdlCount;
 }
 
 }
@@ -215,10 +223,10 @@ void SDLGPURenderSystem2D::TextureDeleter::operator()( SDL_GPUTexture * texture 
   SDL_ReleaseGPUTexture( device, texture );
 }
 
-SDLGPURenderSystem2D::SDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config )
-  : RenderSystem2D{ registry, windows }
+SDLGPURenderSystem2D::SDLGPURenderSystem2D( EntityRegistry & registry, SDLWindowManager & windows, ConfigManager & config )
+  : gfx::RenderSystem2D{ registry, windows }
   , windows_{ windows }
-  , config_{ config.HandlerFor( GraphicsConfigName( BACKEND_ID ) ) } {
+  , config_{ config.HandlerFor( gfx::GraphicsConfigName( BACKEND_ID ) ) } {
   // The draw commands are uploaded byte for byte as SDL's.
   static_assert( sizeof( DrawCommand ) == sizeof( SDL_GPUIndexedIndirectDrawCommand ) );
   static_assert( offsetof( DrawCommand, indexCount ) == offsetof( SDL_GPUIndexedIndirectDrawCommand, num_indices ) );
@@ -273,10 +281,10 @@ SDLGPURenderSystem2D::SDLGPURenderSystem2D( EntityRegistry & registry, window::S
       break;
     }
   }
-  if ( depthFormat_ == 0 ) util::Fail( "The GPU supports neither D32_FLOAT nor D24_UNORM depth targets." );
+  if ( !depthFormat_ ) util::Fail( "The GPU supports neither D32_FLOAT nor D24_UNORM depth targets." );
 
   // Every format drawn at once must take a count for it to be offered. The default is the most up to 4.
-  const auto formats   = std::array{ IMAGE_FORMAT, SWAPCHAIN_FORMAT, static_cast<SDL_GPUTextureFormat>( depthFormat_ ) };
+  const auto formats   = std::array{ IMAGE_FORMAT, SWAPCHAIN_FORMAT, static_cast<SDL_GPUTextureFormat>( *depthFormat_ ) };
   const auto supported = [&]( uint32_t samples ) {
     return std::ranges::all_of( formats, [&]( SDL_GPUTextureFormat format ) {
       return SDL_GPUTextureSupportsSampleCount( device_.get(), format, SampleCountOf( samples ) );
@@ -355,11 +363,11 @@ size_t SDLGPURenderSystem2D::StoredVertexCount() const noexcept {
   return positions_.data.size();
 }
 
-void SDLGPURenderSystem2D::UploadMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
+void SDLGPURenderSystem2D::UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( mesh == 0 ) util::Fail( "Mesh ID 0 is never valid." );
-  ValidateMeshGeometry( positions, indices );
+  gfx::ValidateMeshGeometry( positions, indices );
 
-  const size_t index = MeshIDAllocator::IndexOf( mesh );
+  const size_t index = gfx::MeshIDAllocator::IndexOf( mesh );
   if ( index < meshes_.size() && meshes_[index].id != 0 )
     util::Fail( "Mesh {}'s slot is taken by mesh {}.", mesh, meshes_[index].id );
 
@@ -381,11 +389,11 @@ void SDLGPURenderSystem2D::UploadMesh( MeshID mesh, std::span<const std::array<f
   indices_.data.insert( indices_.data.end(), indices.begin(), indices.end() );
 }
 
-void SDLGPURenderSystem2D::DiscardMesh( MeshID mesh ) {
+void SDLGPURenderSystem2D::DiscardMesh( gfx::MeshID mesh ) {
   const MeshRange & range = RangeOf( mesh );
   deadVertices_ += range.vertexCount;
   deadIndices_ += range.indexCount;
-  meshes_[MeshIDAllocator::IndexOf( mesh )] = MeshRange{};
+  meshes_[gfx::MeshIDAllocator::IndexOf( mesh )] = MeshRange{};
 
   // Compacting only once the holes outweigh the live geometry keeps its cost amortised over the destroys that made them.
   if ( deadVertices_ * COMPACTION_HOLE_DIVISOR > positions_.data.size() || deadIndices_ * COMPACTION_HOLE_DIVISOR > indices_.data.size() ) Compact();
@@ -399,7 +407,7 @@ void SDLGPURenderSystem2D::BeginFrame() {
     util::Fail( "Could not acquire a GPU command buffer: {}", SDL_GetError() );
 }
 
-std::unique_ptr<RenderTarget2D> SDLGPURenderSystem2D::CreateWindowTarget( WindowID window ) {
+std::unique_ptr<gfx::RenderTarget2D> SDLGPURenderSystem2D::CreateWindowTarget( WindowID window ) {
   return std::make_unique<SDLGPURenderTarget2D>( *this, window, windows_.NativeWindow( window ) );
 }
 
@@ -418,7 +426,7 @@ void SDLGPURenderSystem2D::EndFrame() {
   if ( optionsChanged_ ) ApplyOptions();
 }
 
-std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
+std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2> size, const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) {
   if ( commandBuffer_ != nullptr ) util::Fail( "RenderToImage() was called during a frame." );
   if ( size[0] <= 0 || size[1] <= 0 )
     util::Fail( "Image size ( {}, {} ) must be positive.", size[0], size[1] );
@@ -435,8 +443,8 @@ std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2>
   textureInfo.usage                = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET;
   textureInfo.width                = width;
   textureInfo.height               = height;
-  textureInfo.layer_count_or_depth = 1;
-  textureInfo.num_levels           = 1;
+  textureInfo.layer_count_or_depth = TEXTURE_LAYERS;
+  textureInfo.num_levels           = TEXTURE_LEVELS;
   const auto texture               = Texture{ SDL_CreateGPUTexture( device_.get(), &textureInfo ), TextureDeleter{ device_.get() } };
   if ( texture == nullptr )
     util::Fail( "Could not create an offscreen texture: {}", SDL_GetError() );
@@ -472,7 +480,7 @@ std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2>
   source.texture              = texture.get();
   source.w                    = width;
   source.h                    = height;
-  source.d                    = 1;
+  source.d                    = TEXTURE_LAYERS;
   auto destination            = SDL_GPUTextureTransferInfo{};
   destination.transfer_buffer = download.get();
   SDL_DownloadFromGPUTexture( copy, &source, &destination );
@@ -483,7 +491,7 @@ std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2>
     util::Fail( "Could not submit the offscreen render: {}", SDL_GetError() );
 
   SDL_GPUFence * fences[] = { fence.get() };
-  if ( !SDL_WaitForGPUFences( device_.get(), true, fences, 1 ) )
+  if ( !SDL_WaitForGPUFences( device_.get(), true, fences, static_cast<uint32_t>( std::size( fences ) ) ) )
     util::Fail( "Could not wait for the offscreen render: {}", SDL_GetError() );
 
   const void * mapped = SDL_MapGPUTransferBuffer( device_.get(), download.get(), false );
@@ -592,8 +600,8 @@ size_t SDLGPURenderSystem2D::PipelineFor( uint32_t format ) {
   info.rasterizer_state.fill_mode                    = SDL_GPU_FILLMODE_FILL;
   info.rasterizer_state.cull_mode                    = SDL_GPU_CULLMODE_BACK;
   info.target_info.color_target_descriptions         = &colourTarget;
-  info.target_info.num_color_targets                 = 1;
-  info.target_info.depth_stencil_format              = static_cast<SDL_GPUTextureFormat>( depthFormat_ );
+  info.target_info.num_color_targets                 = COLOUR_TARGET_COUNT;
+  info.target_info.depth_stencil_format              = static_cast<SDL_GPUTextureFormat>( *depthFormat_ );
   info.target_info.has_depth_stencil_target          = true;
   info.multisample_state.sample_count                = sampleCount;
 
@@ -632,8 +640,8 @@ void SDLGPURenderSystem2D::ReserveTargets( TargetTextures & targets, uint32_t fo
   info.type                 = SDL_GPU_TEXTURETYPE_2D;
   info.width                = size[0];
   info.height               = size[1];
-  info.layer_count_or_depth = 1;
-  info.num_levels           = 1;
+  info.layer_count_or_depth = TEXTURE_LAYERS;
+  info.num_levels           = TEXTURE_LEVELS;
   info.sample_count         = SampleCountOf( sampleCount_ );
 
   auto colour = Texture{ nullptr, TextureDeleter{ device_.get() } };
@@ -645,7 +653,7 @@ void SDLGPURenderSystem2D::ReserveTargets( TargetTextures & targets, uint32_t fo
       util::Fail( "Could not create a {} x {} multisampled colour texture: {}", size[0], size[1], SDL_GetError() );
   }
 
-  info.format = static_cast<SDL_GPUTextureFormat>( depthFormat_ );
+  info.format = static_cast<SDL_GPUTextureFormat>( *depthFormat_ );
   info.usage  = SDL_GPU_TEXTUREUSAGE_DEPTH_STENCIL_TARGET;
   auto depth  = Texture{ SDL_CreateGPUTexture( device_.get(), &info ), TextureDeleter{ device_.get() } };
   if ( depth == nullptr )
@@ -654,15 +662,15 @@ void SDLGPURenderSystem2D::ReserveTargets( TargetTextures & targets, uint32_t fo
   targets = TargetTextures{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
 }
 
-void SDLGPURenderSystem2D::CheckMesh( MeshID mesh ) const {
-  const size_t index = MeshIDAllocator::IndexOf( mesh );
+void SDLGPURenderSystem2D::CheckMesh( gfx::MeshID mesh ) const {
+  const size_t index = gfx::MeshIDAllocator::IndexOf( mesh );
   if ( mesh == 0 || index >= meshes_.size() || meshes_[index].id != mesh )
     util::Fail( "Mesh {} does not exist.", mesh );
 }
 
-const SDLGPURenderSystem2D::MeshRange & SDLGPURenderSystem2D::RangeOf( MeshID mesh ) const {
+const SDLGPURenderSystem2D::MeshRange & SDLGPURenderSystem2D::RangeOf( gfx::MeshID mesh ) const {
   CheckMesh( mesh );
-  return meshes_[MeshIDAllocator::IndexOf( mesh )];
+  return meshes_[gfx::MeshIDAllocator::IndexOf( mesh )];
 }
 
 void SDLGPURenderSystem2D::Compact() {
@@ -691,8 +699,8 @@ void SDLGPURenderSystem2D::Compact() {
   deadIndices_        = 0;
 }
 
-size_t SDLGPURenderSystem2D::BucketOf( const MeshInstance & instance ) const noexcept {
-  return ( IsMirrored( instance ) ? meshes_.size() : 0 ) + MeshIDAllocator::IndexOf( instance.mesh );
+size_t SDLGPURenderSystem2D::BucketOf( const gfx::MeshInstance & instance ) const noexcept {
+  return ( IsMirrored( instance ) ? meshes_.size() : 0 ) + gfx::MeshIDAllocator::IndexOf( instance.mesh );
 }
 
 void SDLGPURenderSystem2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
@@ -710,7 +718,7 @@ void SDLGPURenderSystem2D::AddCommand( const MeshRange & range, uint32_t instanc
   ++batches_.back().commandCount;
 }
 
-void SDLGPURenderSystem2D::BuildCommands( std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::BuildCommands( std::span<const gfx::MeshInstance> instances ) {
   commands_.clear();
   batches_.clear();
   if ( instances.size() > MAX_INSTANCES_PER_RENDER )
@@ -720,9 +728,9 @@ void SDLGPURenderSystem2D::BuildCommands( std::span<const MeshInstance> instance
   // Buckets go unmirrored then mirrored, so each mirroring's commands are consecutive and draw as one batch.
   bucketStarts_.assign( BUCKETS_PER_MESH * meshes_.size(), 0 );
   opaqueCount_ = 0;
-  for ( const MeshInstance & instance : instances ) {
+  for ( const gfx::MeshInstance & instance : instances ) {
     CheckMesh( instance.mesh ); // Fails for a mesh that does not exist, before anything is drawn.
-    if ( !IsOpaque( instance ) ) continue;
+    if ( !gfx::IsOpaque( instance ) ) continue;
 
     ++bucketStarts_[BucketOf( instance )];
     ++opaqueCount_;
@@ -739,9 +747,9 @@ void SDLGPURenderSystem2D::BuildCommands( std::span<const MeshInstance> instance
   }
 
   // Translucent instances keep their order, after the opaque ones in the instance buffer.
-  const MeshInstance * previous = nullptr;
-  for ( const MeshInstance & instance : instances ) {
-    if ( IsOpaque( instance ) ) continue;
+  const gfx::MeshInstance * previous = nullptr;
+  for ( const gfx::MeshInstance & instance : instances ) {
+    if ( gfx::IsOpaque( instance ) ) continue;
 
     const bool mirrored = IsMirrored( instance );
     if ( previous != nullptr && previous->mesh == instance.mesh && IsMirrored( *previous ) == mirrored )
@@ -753,20 +761,20 @@ void SDLGPURenderSystem2D::BuildCommands( std::span<const MeshInstance> instance
   }
 }
 
-void SDLGPURenderSystem2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::WriteInstances( std::byte * destination, std::span<const gfx::MeshInstance> instances ) {
   const auto write = [&]( size_t slot, size_t index ) {
-    const MeshInstance & instance = instances[index];
-    const auto           gpu      = GPUInstance{ .position = instance.position, .scale = instance.scale, .colour = instance.colour, .rotation = instance.rotation, .depth = InstanceDepth( index ) };
+    const gfx::MeshInstance & instance = instances[index];
+    const auto                gpu      = GPUInstance{ .position = instance.position, .scale = instance.scale, .colour = instance.colour, .rotation = instance.rotation, .depth = InstanceDepth( index ) };
     std::memcpy( destination + slot * sizeof( GPUInstance ), &gpu, sizeof( gpu ) );
   };
 
   // Walking down from the top fills each bucket front to back.
   for ( size_t index = instances.size(); index-- > 0; )
-    if ( IsOpaque( instances[index] ) ) write( bucketStarts_[BucketOf( instances[index] )]++, index );
+    if ( gfx::IsOpaque( instances[index] ) ) write( bucketStarts_[BucketOf( instances[index] )]++, index );
 
   size_t slot = opaqueCount_;
   for ( size_t index = 0; index < instances.size(); ++index )
-    if ( !IsOpaque( instances[index] ) ) write( slot++, index );
+    if ( !gfx::IsOpaque( instances[index] ) ) write( slot++, index );
 }
 
 bool SDLGPURenderSystem2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
@@ -791,7 +799,7 @@ void SDLGPURenderSystem2D::ReserveUpload( size_t bytes ) {
   if ( bytes > MAX_BUFFER_BYTES )
     util::Fail( "{} bytes are more than one upload can take.", bytes );
 
-  const size_t capacity = std::min( std::bit_ceil( std::max( bytes, MIN_CAPACITY * sizeof( MeshInstance ) ) ), MAX_BUFFER_BYTES );
+  const size_t capacity = std::min( std::bit_ceil( std::max( bytes, MIN_CAPACITY * sizeof( gfx::MeshInstance ) ) ), MAX_BUFFER_BYTES );
   const auto   info     = SDL_GPUTransferBufferCreateInfo{ .usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD, .size = static_cast<uint32_t>( capacity ), .props = 0 };
   auto         upload   = TransferBuffer{ SDL_CreateGPUTransferBuffer( device_.get(), &info ), TransferBufferDeleter{ device_.get() } };
   if ( upload == nullptr )
@@ -801,7 +809,7 @@ void SDLGPURenderSystem2D::ReserveUpload( size_t bytes ) {
   uploadCapacity_ = capacity;
 }
 
-void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) {
   BuildCommands( instances );
 
   if ( !instances.empty() ) {
@@ -874,7 +882,7 @@ void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Dra
   depthTarget.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
   depthTarget.cycle            = true;
 
-  SDL_GPURenderPass * pass = SDL_BeginGPURenderPass( commandBuffer, &colourTarget, 1, &depthTarget );
+  SDL_GPURenderPass * pass = SDL_BeginGPURenderPass( commandBuffer, &colourTarget, COLOUR_TARGET_COUNT, &depthTarget );
   if ( pass == nullptr )
     util::Fail( "Could not begin a render pass: {}", SDL_GetError() );
 
@@ -895,7 +903,7 @@ void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Dra
       SDL_BindGPUGraphicsPipeline( pass, pipelines.pipelines[PipelineIndex( batch.translucent, batch.mirrored )].get() );
       SDL_BindGPUVertexBuffers( pass, POSITION_SLOT, vertexBuffers, static_cast<uint32_t>( std::size( vertexBuffers ) ) );
       SDL_BindGPUIndexBuffer( pass, &indexBuffer, SDL_GPU_INDEXELEMENTSIZE_32BIT );
-      SDL_PushGPUVertexUniformData( commandBuffer, 0, &uniforms, sizeof( uniforms ) );
+      SDL_PushGPUVertexUniformData( commandBuffer, VIEW_UNIFORM_SLOT, &uniforms, sizeof( uniforms ) );
       SDL_DrawGPUIndexedPrimitivesIndirect( pass, indirectBuffer_.get(), static_cast<uint32_t>( batch.firstCommand * sizeof( DrawCommand ) ), batch.commandCount );
     }
   }
@@ -903,17 +911,17 @@ void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const Dra
   SDL_EndGPURenderPass( pass );
 }
 
-SDLGPURenderTarget2D::SDLGPURenderTarget2D( SDLGPURenderSystem2D & device, WindowID window, SDL_Window * native )
-  : device_{ device }
+SDLGPURenderTarget2D::SDLGPURenderTarget2D( SDLGPURenderSystem2D & system, WindowID window, SDL_Window * native )
+  : system_{ system }
   , window_{ window }
   , native_{ native } {
-  device_.targets_.push_back( this );
+  system_.targets_.push_back( this );
 }
 
 SDLGPURenderTarget2D::~SDLGPURenderTarget2D() {
   // The window is still open, as targets must be destroyed first.
-  if ( claimed_ ) SDL_ReleaseWindowFromGPUDevice( device_.device_.get(), native_ );
-  std::erase( device_.targets_, this );
+  if ( claimed_ ) SDL_ReleaseWindowFromGPUDevice( system_.device_.get(), native_ );
+  std::erase( system_.targets_, this );
 }
 
 bool SDLGPURenderTarget2D::IsClaimed() const noexcept {
@@ -932,8 +940,8 @@ std::optional<std::array<uint32_t, 2>> SDLGPURenderTarget2D::TextureSize() const
   return textures_.size;
 }
 
-void SDLGPURenderTarget2D::Render( const View2D & view, std::span<const MeshInstance> instances ) {
-  if ( device_.commandBuffer_ == nullptr ) util::Fail( "Render() was called outside a frame." );
+void SDLGPURenderTarget2D::Render( const gfx::View2D & view, std::span<const gfx::MeshInstance> instances ) {
+  if ( system_.commandBuffer_ == nullptr ) util::Fail( "Render() was called outside a frame." );
   if ( !Claim() ) return;
 
   if ( !acquired_ ) {
@@ -941,13 +949,13 @@ void SDLGPURenderTarget2D::Render( const View2D & view, std::span<const MeshInst
     // window's, is what the textures must match: the swapchain may lag a resize.
     auto textureWidth  = uint32_t{ 0 };
     auto textureHeight = uint32_t{ 0 };
-    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( device_.commandBuffer_.get(), native_, &texture_, &textureWidth, &textureHeight ) )
+    if ( !SDL_WaitAndAcquireGPUSwapchainTexture( system_.commandBuffer_.get(), native_, &texture_, &textureWidth, &textureHeight ) )
       util::Fail( "Could not acquire window {}'s swapchain texture: {}", window_, SDL_GetError() );
     acquired_ = true;
 
     if ( texture_ != nullptr ) {
-      if ( !pipeline_ ) pipeline_ = device_.PipelineFor( SDL_GetGPUSwapchainTextureFormat( device_.device_.get(), native_ ) );
-      device_.ReserveTargets( textures_, device_.pipelines_[*pipeline_].format, { textureWidth, textureHeight } );
+      if ( !pipeline_ ) pipeline_ = system_.PipelineFor( SDL_GetGPUSwapchainTextureFormat( system_.device_.get(), native_ ) );
+      system_.ReserveTargets( textures_, system_.pipelines_[*pipeline_].format, { textureWidth, textureHeight } );
     }
   }
 
@@ -971,7 +979,7 @@ void SDLGPURenderTarget2D::Render( const View2D & view, std::span<const MeshInst
     .clear       = !cleared_,
     .keepSamples = true,
   };
-  device_.Draw( device_.commandBuffer_.get(), target, view, instances );
+  system_.Draw( system_.commandBuffer_.get(), target, view, instances );
   cleared_ = true;
 }
 
@@ -986,20 +994,20 @@ bool SDLGPURenderTarget2D::Claim() {
     util::Fail( "Could not get window {}'s size: {}", window_, SDL_GetError() );
   if ( ( SDL_GetWindowFlags( native_ ) & SDL_WINDOW_MINIMIZED ) != 0 || width <= 0 || height <= 0 ) return false;
 
-  if ( !SDL_ClaimWindowForGPUDevice( device_.device_.get(), native_ ) )
+  if ( !SDL_ClaimWindowForGPUDevice( system_.device_.get(), native_ ) )
     util::Fail( "Could not claim window {} for the GPU: {}", window_, SDL_GetError() );
 
   claimed_ = true;
-  if ( !device_.vsync_ ) ApplyPresentMode();
+  if ( !system_.vsync_ ) ApplyPresentMode();
   return true;
 }
 
 void SDLGPURenderTarget2D::ApplyPresentMode() {
   // Mailbox replaces the queued frame rather than tearing, so it is preferred to immediate; vsync is always supported.
   auto mode = SDL_GPU_PRESENTMODE_VSYNC;
-  if ( !device_.vsync_ ) {
+  if ( !system_.vsync_ ) {
     for ( const SDL_GPUPresentMode unsynced : { SDL_GPU_PRESENTMODE_MAILBOX, SDL_GPU_PRESENTMODE_IMMEDIATE } ) {
-      if ( SDL_WindowSupportsGPUPresentMode( device_.device_.get(), native_, unsynced ) ) {
+      if ( SDL_WindowSupportsGPUPresentMode( system_.device_.get(), native_, unsynced ) ) {
         mode = unsynced;
         break;
       }
@@ -1008,14 +1016,14 @@ void SDLGPURenderTarget2D::ApplyPresentMode() {
   if ( static_cast<uint32_t>( mode ) == presentMode_ ) return;
 
   // A refusal is no reason to stop rendering: the window keeps presenting as it did.
-  if ( !SDL_SetGPUSwapchainParameters( device_.device_.get(), native_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode ) ) {
+  if ( !SDL_SetGPUSwapchainParameters( system_.device_.get(), native_, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode ) ) {
     SDL_LogWarn( SDL_LOG_CATEGORY_GPU, "Could not change window %u's present mode: %s", window_, SDL_GetError() );
     return;
   }
   presentMode_ = static_cast<uint32_t>( mode );
 }
 
-std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config ) {
+std::unique_ptr<gfx::RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, SDLWindowManager & windows, ConfigManager & config ) {
   return std::make_unique<SDLGPURenderSystem2D>( registry, windows, config );
 }
 

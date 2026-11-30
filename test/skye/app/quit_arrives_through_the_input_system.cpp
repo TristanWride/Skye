@@ -32,7 +32,7 @@ using skye::window::WindowDesc;
 
 // Queued by the Quit input's listener, to check that the runner delivers queued events before Iterate().
 struct QuitHandled {
-  uint32_t frame = 0;
+  uint32_t frame{ 0 };
 };
 
 // Listens for the Quit input, recording the frame in which it arrived and queueing a QuitHandled. Frames count from 1;
