@@ -30,6 +30,17 @@ using skye::testing::MockStorage;
 using skye::testing::MockWindowManager;
 using skye::util::Failure;
 
+// MockRenderSystem2D with its protected hooks made public, so tests can drive it directly.
+class TestableMockRenderSystem2D : public MockRenderSystem2D {
+public:
+  using MockRenderSystem2D::BeginFrame;
+  using MockRenderSystem2D::CreateWindowTarget;
+  using MockRenderSystem2D::DiscardMesh;
+  using MockRenderSystem2D::EndFrame;
+  using MockRenderSystem2D::MockRenderSystem2D;
+  using MockRenderSystem2D::UploadMesh;
+};
+
 constexpr auto CONFIG_PATH = "config/graphics/mock.ini";
 
 const auto DESCRIPTORS = std::vector<OptionDescriptor>{
@@ -41,7 +52,7 @@ const auto DESCRIPTORS = std::vector<OptionDescriptor>{
 TEST( MockRenderSystem2DConfigTest, HasNoFileWithoutAConfigManager ) {
   auto registry = EntityRegistry{};
   auto windows  = MockWindowManager{};
-  auto device   = MockRenderSystem2D{ registry, windows, DESCRIPTORS };
+  auto device   = TestableMockRenderSystem2D{ registry, windows, DESCRIPTORS };
   device.GetOptions().Set( 0, false );
 
   EXPECT_TRUE( device.SaveConfig() );
@@ -51,19 +62,19 @@ TEST( MockRenderSystem2DConfigTest, HasNoFileWithoutAConfigManager ) {
 }
 
 TEST( MockRenderSystem2DConfigTest, LoadsSavesAndRestoresItsOwnFile ) {
-  auto storage = MockStorage{};
-  auto config  = ConfigManager{ storage };
+  auto storage  = MockStorage{};
+  auto config   = ConfigManager{ storage };
   auto registry = EntityRegistry{};
   auto windows  = MockWindowManager{};
   storage.PutFile( CONFIG_PATH, "vsync = false\nbloom = true\n" );
-  auto device = MockRenderSystem2D{ registry, windows, config, DESCRIPTORS };
+  auto device = TestableMockRenderSystem2D{ registry, windows, config, DESCRIPTORS };
 
   EXPECT_EQ( device.GetOptions().Get( 0 ), OptionValue{ false } );
   const std::vector<std::string> messages = device.TakeConfigMessages();
   ASSERT_EQ( messages.size(), 1u );
   EXPECT_TRUE( messages[0].contains( "bloom" ) ) << messages[0];
   auto otherRegistry = EntityRegistry{};
-  EXPECT_THROW( ( MockRenderSystem2D{ otherRegistry, windows, config } ), Failure ); // The name is taken.
+  EXPECT_THROW( ( TestableMockRenderSystem2D{ otherRegistry, windows, config } ), Failure ); // The name is taken.
 
   ASSERT_TRUE( device.SaveConfig() );
   EXPECT_EQ( storage.FileContents( CONFIG_PATH ), "vsync = false\n" );
@@ -83,12 +94,12 @@ const auto TRIANGLE_INDICES   = std::vector<uint32_t>{ 0, 1, 2 };
 TEST( MockRenderSystem2DTargetTest, RecordsEachTargetsCallsAndTheFrame ) {
   auto registry = EntityRegistry{};
   auto windows  = MockWindowManager{};
-  auto device   = MockRenderSystem2D{ registry, windows };
+  auto device   = TestableMockRenderSystem2D{ registry, windows };
   device.UploadMesh( 1, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
-  const skye::WindowID first  = windows.OpenWindow( skye::window::WindowDesc{} );
-  const skye::WindowID second = windows.OpenWindow( skye::window::WindowDesc{} );
-  const std::unique_ptr<skye::gfx::RenderTarget2D> a = device.CreateWindowTarget( first );
-  const std::unique_ptr<skye::gfx::RenderTarget2D> b = device.CreateWindowTarget( second );
+  const skye::WindowID                             first  = windows.OpenWindow( skye::window::WindowDesc{} );
+  const skye::WindowID                             second = windows.OpenWindow( skye::window::WindowDesc{} );
+  const std::unique_ptr<skye::gfx::RenderTarget2D> a      = device.CreateWindowTarget( first );
+  const std::unique_ptr<skye::gfx::RenderTarget2D> b      = device.CreateWindowTarget( second );
   const std::vector<skye::gfx::MeshInstance>       instances{ skye::gfx::MeshInstance{ .mesh = 1 } };
 
   EXPECT_THROW( a->Render( skye::gfx::View2D{}, instances ), Failure ); // Outside a frame.
@@ -108,11 +119,11 @@ TEST( MockRenderSystem2DTargetTest, RecordsEachTargetsCallsAndTheFrame ) {
 }
 
 TEST( MockRenderSystem2DTargetTest, FailsToCloseAWindowItDraws ) {
-  auto registry = EntityRegistry{};
-  auto windows  = MockWindowManager{};
-  auto device   = MockRenderSystem2D{ registry, windows };
-  const skye::WindowID window = windows.OpenWindow( skye::window::WindowDesc{} );
-  const auto           camera = registry.CreateEntity();
+  auto                 registry = EntityRegistry{};
+  auto                 windows  = MockWindowManager{};
+  auto                 device   = TestableMockRenderSystem2D{ registry, windows };
+  const skye::WindowID window   = windows.OpenWindow( skye::window::WindowDesc{} );
+  const auto           camera   = registry.CreateEntity();
 
   device.AddComponent( camera, skye::gfx::Camera2D{ .window = window } );
   EXPECT_TRUE( windows.IsClaimed( window ) );

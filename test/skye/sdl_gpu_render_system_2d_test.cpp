@@ -1,10 +1,10 @@
 #include "skye/Config.hpp"
+#include "skye/Entity.hpp"
 #include "skye/IDConfig.hpp"
 #include "skye/MenuText.hpp"
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/Entity.hpp"
 #include "skye/gfx/Components2D.hpp"
 #include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/RenderTarget2D.hpp"
@@ -54,6 +54,17 @@ using Pixel     = std::array<uint8_t, 4>;
 using Positions = std::vector<std::array<float, 2>>;
 using Indices   = std::vector<uint32_t>;
 
+// SDLGPURenderSystem2D with its protected hooks made public, so tests can drive it directly.
+class TestableSDLGPURenderSystem2D : public SDLGPURenderSystem2D {
+public:
+  using SDLGPURenderSystem2D::BeginFrame;
+  using SDLGPURenderSystem2D::CreateWindowTarget;
+  using SDLGPURenderSystem2D::DiscardMesh;
+  using SDLGPURenderSystem2D::EndFrame;
+  using SDLGPURenderSystem2D::SDLGPURenderSystem2D;
+  using SDLGPURenderSystem2D::UploadMesh;
+};
+
 // A unit square centred on the origin: bottom-left, bottom-right, top-left, top-right, as two counter-clockwise
 // triangles.
 const auto SQUARE_POSITIONS = Positions{ { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } };
@@ -87,11 +98,11 @@ constexpr auto IMAGE_VIEW = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColo
 // config manager over empty storage.
 class SDLGPURenderSystem2DTest : public ::testing::TestWithParam<std::string> {
 protected:
-  EntityRegistry                  registry;
-  MockStorage                     storage;
-  ConfigManager                   config{ storage };
-  std::optional<SDLWindowManager> windows;
-  std::optional<SDLGPURenderSystem2D> device;
+  EntityRegistry                              registry;
+  MockStorage                                 storage;
+  ConfigManager                               config{ storage };
+  std::optional<SDLWindowManager>             windows;
+  std::optional<TestableSDLGPURenderSystem2D> device;
   // The window targets made so far, by window. Each must go before its window closes (see CloseWindow()).
   std::map<WindowID, std::unique_ptr<RenderTarget2D>> targets;
 
@@ -1022,14 +1033,12 @@ TEST_P( SDLGPURenderSystem2DTest, DrawsAWindowForOneRenderSystemAtATime ) {
   EXPECT_NO_THROW( other.AddComponent( otherCamera, skye::gfx::Camera2D{ .window = window } ) );
 }
 
-TEST_P( SDLGPURenderSystem2DTest, IsMadeByItsChoiceOnlyForAnSDLWindowManager ) {
+TEST_P( SDLGPURenderSystem2DTest, IsMadeByItsChoice ) {
   auto otherStorage = MockStorage{};
   auto otherConfig  = ConfigManager{ otherStorage };
   auto entities     = EntityRegistry{};
-  auto mockWindows  = skye::testing::MockWindowManager{};
 
   EXPECT_EQ( skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.name, "sdl_gpu" );
-  EXPECT_THROW( ( skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.create( entities, mockWindows, otherConfig ) ), Failure );
 
   const std::unique_ptr<skye::gfx::RenderSystem2D> made = skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.create( entities, *windows, otherConfig );
   EXPECT_EQ( made->BackendID(), "sdl_gpu" );

@@ -38,7 +38,7 @@ struct MockRenderCall {
 // and fails like a real target on Render() outside a frame and on instances of meshes the render system does not have.
 class MockRenderTarget2D final : public gfx::RenderTarget2D {
 private:
-  MockRenderSystem2D &      device_;
+  MockRenderSystem2D &        device_;
   WindowID                    window_ = 0;
   std::vector<MockRenderCall> calls_;
 
@@ -68,13 +68,13 @@ public:
 // MockWindowManager, so it fails for a window that is not open or is drawn by another render system, and closing the
 // window while it has a target fails. It also fails, as a real backend does, on EndFrame() outside a frame, on
 // BeginFrame() inside one, on invalid mesh geometry or IDs, and on instances of meshes it does not have. Like the SDL
-// one, its hooks (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are public, so tests
-// can drive it directly. Its backend ID is BACKEND_ID, and its options are whichever a test describes (none by default), held by a
+// one, its hooks (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are protected, and the
+// class is not final so that tests can derive from it and expose them to drive it directly. Its backend ID is BACKEND_ID, and its options are whichever a test describes (none by default), held by a
 // FakeOptions.
 // Given a config manager, it keeps its options in its own config file ("graphics.mock") as real backends do: loaded at
 // construction, saved by SaveConfig() and removed by RestoreDefaults(). Without one it has no file: SaveConfig() writes
 // nothing and RestoreDefaults() only resets the options.
-class MockRenderSystem2D final : public gfx::RenderSystem2D {
+class MockRenderSystem2D : public gfx::RenderSystem2D {
 public:
   static constexpr std::string_view BACKEND_ID = "mock";
 
@@ -144,24 +144,6 @@ public:
   // remove it; the options are reset regardless.
   [[nodiscard]] std::expected<void, std::string> RestoreDefaults() override;
 
-  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
-  [[nodiscard]] std::vector<std::string> TakeConfigMessages() override;
-
-  // Records the mesh. Fails if the ID is 0 or in use, or the geometry is invalid.
-  void UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
-
-  // Forgets the mesh. Fails if there is no such mesh.
-  void DiscardMesh( gfx::MeshID mesh ) override;
-
-  // Starts recording a frame. Fails if a frame is already started.
-  void BeginFrame() override;
-
-  // Ends the frame. Fails if no frame is started.
-  void EndFrame() override;
-
-  // Makes a MockRenderTarget2D for the window. Fails if the window is not open (in debug builds).
-  [[nodiscard]] std::unique_ptr<gfx::RenderTarget2D> CreateWindowTarget( WindowID window ) override;
-
   // Returns how many meshes are alive.
   [[nodiscard]] size_t MeshCount() const noexcept;
 
@@ -192,6 +174,25 @@ public:
 
   // Returns the Render() calls of the latest ended frame. Fails if no frame has ended.
   [[nodiscard]] std::span<const RenderCall> LastFrame() const;
+
+protected:
+  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
+  [[nodiscard]] std::vector<std::string> TakeBackendConfigMessages() override;
+
+  // Records the mesh. Fails if the ID is 0 or in use, or the geometry is invalid.
+  void UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
+
+  // Forgets the mesh. Fails if there is no such mesh.
+  void DiscardMesh( gfx::MeshID mesh ) override;
+
+  // Starts recording a frame. Fails if a frame is already started.
+  void BeginFrame() override;
+
+  // Ends the frame. Fails if no frame is started.
+  void EndFrame() override;
+
+  // Makes a MockRenderTarget2D for the window. Fails if the window is not open (in debug builds).
+  [[nodiscard]] std::unique_ptr<gfx::RenderTarget2D> CreateWindowTarget( WindowID window ) override;
 };
 
 }

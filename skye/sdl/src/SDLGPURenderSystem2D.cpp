@@ -339,11 +339,8 @@ std::expected<void, std::string> SDLGPURenderSystem2D::RestoreDefaults() {
   return RestoreDefaultOptions( *this, config_ );
 }
 
-std::vector<std::string> SDLGPURenderSystem2D::TakeConfigMessages() {
-  // The choice of this backend was reported first, before it could read its own file.
-  std::vector<std::string> messages = TakeAddedConfigMessages();
-  std::ranges::move( std::exchange( configMessages_, {} ), std::back_inserter( messages ) );
-  return messages;
+std::vector<std::string> SDLGPURenderSystem2D::TakeBackendConfigMessages() {
+  return std::exchange( configMessages_, {} );
 }
 
 uint32_t SDLGPURenderSystem2D::SampleCount() const noexcept {
@@ -1018,12 +1015,8 @@ void SDLGPURenderTarget2D::ApplyPresentMode() {
   presentMode_ = static_cast<uint32_t>( mode );
 }
 
-
-std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config ) {
-  auto * sdlWindows = dynamic_cast<window::SDLWindowManager *>( &windows );
-  if ( sdlWindows == nullptr ) util::Fail( "The SDL_GPU render system needs an SDL window manager." );
-
-  return std::make_unique<SDLGPURenderSystem2D>( registry, *sdlWindows, config );
+std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config ) {
+  return std::make_unique<SDLGPURenderSystem2D>( registry, windows, config );
 }
 
 }

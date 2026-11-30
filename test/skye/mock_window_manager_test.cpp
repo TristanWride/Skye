@@ -289,47 +289,39 @@ TEST_F( MockWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
   EXPECT_THROW( windows.CheckID( stale ), Failure );
 }
 
-TEST_F( MockWindowManagerTest, ClaimsWindowsForOneOwnerAtATime ) {
+TEST_F( MockWindowManagerTest, ClaimsAWindowOnlyOnce ) {
   const WindowID window = windows.OpenWindow( WindowDesc{} );
   const WindowID other  = windows.OpenWindow( WindowDesc{} );
-  const int      first  = 0;
-  const int      second = 0;
   EXPECT_FALSE( windows.IsClaimed( window ) );
 
-  windows.ClaimWindow( window, &first );
+  windows.ClaimWindow( window );
   EXPECT_TRUE( windows.IsClaimed( window ) );
   EXPECT_FALSE( windows.IsClaimed( other ) );
-  EXPECT_THROW( windows.ClaimWindow( window, &second ), Failure );
-  EXPECT_THROW( windows.ClaimWindow( window, &first ), Failure );
-  EXPECT_NO_THROW( windows.ClaimWindow( other, &second ) );
+  EXPECT_THROW( windows.ClaimWindow( window ), Failure );
+  EXPECT_NO_THROW( windows.ClaimWindow( other ) );
 
-  // Only the owner lets go.
-  EXPECT_THROW( windows.ReleaseWindow( window, &second ), Failure );
-  EXPECT_TRUE( windows.IsClaimed( window ) );
-  windows.ReleaseWindow( window, &first );
+  windows.ReleaseWindow( window );
   EXPECT_FALSE( windows.IsClaimed( window ) );
-  EXPECT_THROW( windows.ReleaseWindow( window, &first ), Failure );
-  EXPECT_NO_THROW( windows.ClaimWindow( window, &second ) );
+  EXPECT_THROW( windows.ReleaseWindow( window ), Failure );
+  EXPECT_NO_THROW( windows.ClaimWindow( window ) );
 }
 
 TEST_F( MockWindowManagerTest, FailsToClaimAWindowThatIsNotOpen ) {
   if constexpr ( !skye::ID_GENERATIONS ) GTEST_SKIP() << "Closed windows are only detected when ID generations are enabled.";
 
   const WindowID window = windows.OpenWindow( WindowDesc{} );
-  const int      owner  = 0;
   windows.CloseWindow( window );
 
-  EXPECT_THROW( windows.ClaimWindow( window, &owner ), Failure );
+  EXPECT_THROW( windows.ClaimWindow( window ), Failure );
 }
 
 TEST_F( MockWindowManagerTest, FailsToCloseAClaimedWindow ) {
   const WindowID window = windows.OpenWindow( WindowDesc{} );
-  const int      owner  = 0;
-  windows.ClaimWindow( window, &owner );
+  windows.ClaimWindow( window );
 
   EXPECT_THROW( windows.CloseWindow( window ), Failure );
   EXPECT_TRUE( windows.IsOpen( window ) );
 
-  windows.ReleaseWindow( window, &owner );
+  windows.ReleaseWindow( window );
   EXPECT_NO_THROW( windows.CloseWindow( window ) );
 }

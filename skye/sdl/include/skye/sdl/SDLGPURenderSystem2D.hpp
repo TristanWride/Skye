@@ -69,7 +69,8 @@ class SDLGPURenderTarget2D;
 // the same way.
 //
 // The hooks RenderSystem2D calls (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are
-// public here, so tests can drive the backend directly; games use only the RenderSystem2D interface.
+// protected, as in every backend: games use only the RenderSystem2D interface. The class is not final so that tests can
+// derive from it and expose the hooks to drive the backend directly.
 //
 // One SDLGPURenderTarget2D per window (see CreateWindowTarget()) holds the window's SDL_Window, so drawing never looks
 // a window up. It claims the window for the GPU lazily, the first time it is rendered, presenting with vsync unless the
@@ -98,7 +99,7 @@ class SDLGPURenderTarget2D;
 // takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
 // every pipeline and window target, which are remade at the new count as they are next drawn.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLGPURenderSystem2D final : public RenderSystem2D, private Options, private window::SDLWindowObserver {
+class SDLGPURenderSystem2D : public RenderSystem2D, private Options, private window::SDLWindowObserver {
 private:
   friend class SDLGPURenderTarget2D;
 
@@ -258,8 +259,8 @@ private:
   std::vector<DrawBatch>               batches_;
   std::vector<uint32_t>                bucketStarts_;     // By BucketOf(): where the next opaque instance of each goes.
   uint32_t                             opaqueCount_{ 0 }; // The current Draw()'s opaque instances.
-  std::vector<SDLGPURenderTarget2D *>  targets_; // The live render targets, not owned.
-  CommandBuffer                        commandBuffer_; // The current frame's; null between frames.
+  std::vector<SDLGPURenderTarget2D *>  targets_;          // The live render targets, not owned.
+  CommandBuffer                        commandBuffer_;    // The current frame's; null between frames.
 
 public:
   // Registers the components with the registry (see RenderSystem2D), registers the backend's config file with the config
@@ -293,9 +294,6 @@ public:
   // the storage could not remove it; the options are reset regardless.
   [[nodiscard]] std::expected<void, std::string> RestoreDefaults() override;
 
-  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
-  [[nodiscard]] std::vector<std::string> TakeConfigMessages() override;
-
   // Returns the name of the SDL_GPU driver in use, such as "vulkan" or "direct3d12".
   [[nodiscard]] const char * DriverName() const;
 
@@ -311,6 +309,24 @@ public:
 
   // Returns how many vertices the shared streams hold, destroyed meshes' not yet compacted away included.
   [[nodiscard]] size_t StoredVertexCount() const noexcept;
+
+  // Draws the instances through the view into a new offscreen image of the given pixel size (the coordinates
+  // View2D::zoom is measured in), the way Render() draws into a window, waits for the GPU and returns the image as RGBA8
+  // rows, top row first. For tests and screenshots. Fails during a frame, if the size is not positive, an instance's
+  // mesh does not exist, there are more than MAX_INSTANCES_PER_RENDER instances or SDL fails.
+  [[nodiscard]] std::vector<uint8_t> RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances );
+
+  // Returns how many indirect draws the latest Render() or RenderToImage() issued, for tests: 0 with no instances and,
+  // with none mirrored, 1 per pass (opaque, translucent) that has instances.
+  [[nodiscard]] size_t LastDrawCount() const noexcept;
+
+  // Returns how many draw commands the latest Render() or RenderToImage() issued, for tests: one per (mesh, mirroring)
+  // pair among the opaque instances, plus one per run of translucent ones sharing a mesh and mirroring.
+  [[nodiscard]] size_t LastCommandCount() const noexcept;
+
+protected:
+  // Returns the messages about what loading the saved options skipped since the last call, and forgets them.
+  [[nodiscard]] std::vector<std::string> TakeBackendConfigMessages() override;
 
   // Copies the mesh into the shared streams; it is uploaded before the next draw. Fails if the ID is 0 or its slot is
   // taken, the geometry is invalid, or the streams would outgrow what SDL can address.
@@ -329,20 +345,6 @@ public:
   // Submits the frame, presenting every target rendered in it, then puts options changed during the frame into use.
   // Fails if no frame is started or SDL fails.
   void EndFrame() override;
-
-  // Draws the instances through the view into a new offscreen image of the given pixel size (the coordinates
-  // View2D::zoom is measured in), the way Render() draws into a window, waits for the GPU and returns the image as RGBA8
-  // rows, top row first. For tests and screenshots. Fails during a frame, if the size is not positive, an instance's
-  // mesh does not exist, there are more than MAX_INSTANCES_PER_RENDER instances or SDL fails.
-  [[nodiscard]] std::vector<uint8_t> RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances );
-
-  // Returns how many indirect draws the latest Render() or RenderToImage() issued, for tests: 0 with no instances and,
-  // with none mirrored, 1 per pass (opaque, translucent) that has instances.
-  [[nodiscard]] size_t LastDrawCount() const noexcept;
-
-  // Returns how many draw commands the latest Render() or RenderToImage() issued, for tests: one per (mesh, mirroring)
-  // pair among the opaque instances, plus one per run of translucent ones sharing a mesh and mirroring.
-  [[nodiscard]] size_t LastCommandCount() const noexcept;
 
 private:
   // Returns every option's descriptor, by ID.
@@ -415,18 +417,18 @@ private:
   friend class SDLGPURenderSystem2D;
 
 private:
-  SDLGPURenderSystem2D &               device_;
-  WindowID                       window_ = 0;
-  SDL_Window *                   native_ = nullptr;
-  bool                           claimed_{ false }; // Whether the window is claimed for the GPU: lazily, when first drawn.
+  SDLGPURenderSystem2D & device_;
+  WindowID               window_ = 0;
+  SDL_Window *           native_ = nullptr;
+  bool                   claimed_{ false }; // Whether the window is claimed for the GPU: lazily, when first drawn.
   // Index into the device's pipelines for the swapchain's format, found once SDL has made the swapchain: a window
   // claimed while minimised may have none yet.
-  std::optional<size_t>          pipeline_;
-  SDLGPURenderSystem2D::TargetTextures textures_;                // Made the first time the window is drawn, then kept.
-  uint32_t                       presentMode_{ 0 };        // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
-  SDL_GPUTexture *               texture_{ nullptr };      // Borrowed from SDL until the frame is submitted; null if none this frame.
-  bool                           acquired_{ false };       // Whether the texture was asked for this frame (it may still be null).
-  bool                           cleared_{ false };        // Whether a Render() this frame has cleared it.
+  std::optional<size_t>                pipeline_;
+  SDLGPURenderSystem2D::TargetTextures textures_;           // Made the first time the window is drawn, then kept.
+  uint32_t                             presentMode_{ 0 };   // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
+  SDL_GPUTexture *                     texture_{ nullptr }; // Borrowed from SDL until the frame is submitted; null if none this frame.
+  bool                                 acquired_{ false };  // Whether the texture was asked for this frame (it may still be null).
+  bool                                 cleared_{ false };   // Whether a Render() this frame has cleared it.
 
 public:
   // Registers with the device. Made by the device, for the open window with this SDL_Window.
@@ -464,10 +466,10 @@ private:
   void ApplyPresentMode();
 };
 
-// Makes an SDLGPURenderSystem2D, for RenderSystem2DChoice. The window manager must be an SDLWindowManager: fails if not.
-[[nodiscard]] std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config );
+// Makes an SDLGPURenderSystem2D, for RenderSystem2DChoice.
+[[nodiscard]] std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config );
 
 // The SDL_GPU render system as a choice for FindRenderSystem2D(), saved under its backend ID, "sdl_gpu".
-inline constexpr RenderSystem2DChoice SDL_GPU_RENDER_SYSTEM_2D{ .name = SDLGPURenderSystem2D::BACKEND_ID, .create = &MakeSDLGPURenderSystem2D };
+inline constexpr RenderSystem2DChoice<window::SDLWindowManager> SDL_GPU_RENDER_SYSTEM_2D{ .name = SDLGPURenderSystem2D::BACKEND_ID, .create = &MakeSDLGPURenderSystem2D };
 
 }

@@ -6,22 +6,22 @@
 
 namespace skye::window {
 
-void WindowManager::ClaimWindow( WindowID window, const void * owner ) {
+void WindowManager::ClaimWindow( WindowID window ) {
   if ( !IsOpen( window ) ) util::Fail( "Window {} is not open, so it cannot be claimed.", window );
   if ( IsClaimed( window ) ) util::Fail( "Window {} is already claimed: a window can be drawn by only one render system.", window );
 
-  claims_.emplace_back( window, owner );
+  claims_.push_back( window );
 }
 
-void WindowManager::ReleaseWindow( WindowID window, const void * owner ) {
-  const auto found = std::ranges::find( claims_, std::pair{ window, owner } );
-  if ( found == claims_.end() ) util::Fail( "Window {} is not claimed by this owner.", window );
+void WindowManager::ReleaseWindow( WindowID window ) {
+  const auto found = std::ranges::find( claims_, window );
+  if ( found == claims_.end() ) util::Fail( "Window {} is not claimed.", window );
 
   claims_.erase( found );
 }
 
 bool WindowManager::IsClaimed( WindowID window ) const noexcept {
-  return std::ranges::any_of( claims_, [window]( const auto & claim ) { return claim.first == window; } );
+  return std::ranges::contains( claims_, window );
 }
 
 void WindowManager::CheckUnclaimed( WindowID window ) const {

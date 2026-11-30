@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <format>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -64,8 +65,11 @@ void RenderSystem2D::AddConfigMessage( std::string message ) {
   addedMessages_.push_back( std::move( message ) );
 }
 
-std::vector<std::string> RenderSystem2D::TakeAddedConfigMessages() {
-  return std::exchange( addedMessages_, {} );
+std::vector<std::string> RenderSystem2D::TakeConfigMessages() {
+  // The choice of backend was reported first, before the backend could read its own file.
+  std::vector<std::string> messages = std::exchange( addedMessages_, {} );
+  std::ranges::move( TakeBackendConfigMessages(), std::back_inserter( messages ) );
+  return messages;
 }
 
 MeshID RenderSystem2D::CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
@@ -168,8 +172,8 @@ void RenderSystem2D::SetCameraTarget( EntityID entity, WindowID window ) {
   if ( index >= cameraTargets_.size() ) cameraTargets_.resize( index + 1 );
 
   // Acquired before the old one is let go, so a failure leaves the camera as it was.
-  WindowTarget & target   = AcquireTarget( window );
-  WindowTarget * previous = std::exchange( cameraTargets_[index].target, &target );
+  WindowTarget & target        = AcquireTarget( window );
+  WindowTarget * previous      = std::exchange( cameraTargets_[index].target, &target );
   cameraTargets_[index].window = window;
   if ( previous != nullptr ) ReleaseTarget( *previous );
 }
@@ -186,12 +190,12 @@ RenderSystem2D::WindowTarget & RenderSystem2D::AcquireTarget( WindowID window ) 
   auto found = std::ranges::find( targets_, window, []( const std::unique_ptr<WindowTarget> & entry ) { return entry->window; } );
   if ( found == targets_.end() ) {
     // Claimed first, so a window that is not open or is drawn by another render system fails before a target is made.
-    windows_.ClaimWindow( window, this );
+    windows_.ClaimWindow( window );
     try {
       auto entry = std::make_unique<WindowTarget>( WindowTarget{ .window = window, .target = CreateWindowTarget( window ) } );
       found      = targets_.insert( targets_.end(), std::move( entry ) );
     } catch ( ... ) {
-      windows_.ReleaseWindow( window, this );
+      windows_.ReleaseWindow( window );
       throw;
     }
   }
@@ -209,31 +213,30 @@ void RenderSystem2D::ReleaseTarget( WindowTarget & target ) {
 
 void RenderSystem2D::DestroyTarget( WindowTarget & target ) {
   target.target.reset();
-  windows_.ReleaseWindow( target.window, this );
+  windows_.ReleaseWindow( target.window );
 }
 
-std::unique_ptr<RenderSystem2D> FindRenderSystem2D( std::span<const RenderSystem2DChoice> choices, EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config ) {
-  if ( choices.empty() ) util::Fail( "There is no render system to choose from." );
+RenderSystem2DSelection SelectRenderSystem2D( std::span<const std::string_view> names, ConfigManager & config ) {
+  if ( names.empty() ) util::Fail( "There is no render system to choose from." );
 
   // Read and let go of at once, so the name is free for the menu that will write the choice.
-  auto                       messages = std::vector<std::string>{};
+  auto                       selection = RenderSystem2DSelection{};
   std::optional<std::string> saved;
   {
     const ConfigHandler handler = config.HandlerFor( RENDER_SYSTEM_CONFIG_NAME );
-    messages.assign( handler.Problems().begin(), handler.Problems().end() );
+    selection.messages.assign( handler.Problems().begin(), handler.Problems().end() );
     for ( const ConfigPair & pair : handler.Pairs() )
       if ( pair.key == RENDER_SYSTEM_2D_KEY ) saved = pair.value;
   }
 
-  const auto found = saved ? std::ranges::find( choices, *saved, &RenderSystem2DChoice::name ) : choices.end();
-  if ( saved && found == choices.end() )
-    messages.push_back( std::format( "Saved render system '{}': '{}' is not available, using '{}'.", RENDER_SYSTEM_CONFIG_NAME, *saved, choices.front().name ) );
+  if ( !saved ) return selection;
 
-  const RenderSystem2DChoice &    choice = found == choices.end() ? choices.front() : *found;
-  std::unique_ptr<RenderSystem2D> system = choice.create( registry, windows, config );
-  for ( std::string & message : messages )
-    system->AddConfigMessage( std::move( message ) );
-  return system;
+  const auto found = std::ranges::find( names, *saved );
+  if ( found == names.end() )
+    selection.messages.push_back( std::format( "Saved render system '{}': '{}' is not available, using '{}'.", RENDER_SYSTEM_CONFIG_NAME, *saved, names.front() ) );
+  else
+    selection.index = static_cast<size_t>( found - names.begin() );
+  return selection;
 }
 
 }

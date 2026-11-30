@@ -101,7 +101,7 @@ TEST_F( RenderSystem2DTest, StoresComponents ) {
   EXPECT_EQ( render.GetComponent<Transform2D>( entity ), ( Transform2D{ .position = { 1, 2 }, .scale = { 3, 4 }, .rotation = 0.5f } ) );
 
   render.GetComponent<Mesh2D>( entity ).layer = 7;
-  const RenderSystem2D & constRender            = render;
+  const RenderSystem2D & constRender          = render;
   EXPECT_EQ( constRender.GetComponent<Mesh2D>( entity ).layer, 7 );
 
   render.RemoveComponent<Mesh2D>( entity );
@@ -549,10 +549,10 @@ TEST_F( RenderSystem2DTest, FailsIfAComponentTypeIsTaken ) {
 }
 
 TEST_F( RenderSystem2DTest, FailsToDrawAWindowAnotherRenderSystemDraws ) {
-  auto otherRegistry = EntityRegistry{};
-  auto other         = MockRenderSystem2D{ otherRegistry, windows };
-  const EntityID camera      = otherRegistry.CreateEntity();
-  const EntityID otherCamera = registry.CreateEntity();
+  auto           otherRegistry = EntityRegistry{};
+  auto           other         = MockRenderSystem2D{ otherRegistry, windows };
+  const EntityID camera        = otherRegistry.CreateEntity();
+  const EntityID otherCamera   = registry.CreateEntity();
   other.AddComponent( camera, Camera2D{ .window = window } );
 
   // The window is the other system's: this one makes no target for it, and the camera is not added.
@@ -569,9 +569,9 @@ TEST_F( RenderSystem2DTest, FailsToDrawAWindowAnotherRenderSystemDraws ) {
 }
 
 TEST_F( RenderSystem2DTest, FailsToRetargetACameraToAWindowAnotherRenderSystemDraws ) {
-  auto otherRegistry = EntityRegistry{};
-  auto other         = MockRenderSystem2D{ otherRegistry, windows };
-  const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
+  auto           otherRegistry = EntityRegistry{};
+  auto           other         = MockRenderSystem2D{ otherRegistry, windows };
+  const WindowID second        = windows.OpenWindow( WindowDesc{ .title = "Second" } );
   other.AddComponent( otherRegistry.CreateEntity(), Camera2D{ .window = second } );
   const EntityID camera = AddCamera( Camera2D{ .window = window } );
 

@@ -20,6 +20,7 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -156,9 +157,10 @@ public:
   // including after a restart. Returns why if the storage could not remove it; the options are reset regardless.
   [[nodiscard]] virtual std::expected<void, std::string> RestoreDefaults() = 0;
 
-  // Returns the messages about what loading the saved config skipped (the backend's options, and the choice of
-  // backend, see AddConfigMessage()) since the last call, and forgets them, for the platform layer to log.
-  [[nodiscard]] virtual std::vector<std::string> TakeConfigMessages() = 0;
+  // Returns the messages about what loading the saved config skipped (the choice of backend, see AddConfigMessage(),
+  // then the backend's options, see TakeBackendConfigMessages()) since the last call, and forgets them, for the
+  // platform layer to log.
+  [[nodiscard]] std::vector<std::string> TakeConfigMessages();
 
   // Adds a message for TakeConfigMessages() to return, for what was skipped before this system existed, such as a saved
   // backend choice that is not available (see FindRenderSystem2D()).
@@ -229,9 +231,9 @@ protected:
   // the hooks use. Safe to call again: it then does nothing.
   void ReleaseResources();
 
-  // Returns the messages added by AddConfigMessage() since the last call, and forgets them. Implementations return them
-  // first from TakeConfigMessages().
-  [[nodiscard]] std::vector<std::string> TakeAddedConfigMessages();
+  // Returns the messages about what loading the backend's saved options skipped since the last call, and forgets them.
+  // TakeConfigMessages() returns them after the messages added by AddConfigMessage().
+  [[nodiscard]] virtual std::vector<std::string> TakeBackendConfigMessages() = 0;
 
   // Stores a mesh under an ID, for targets to draw: its vertices' positions in local space, and counter-clockwise
   // triangles as indices into them. The spans need only stay valid during the call. Called with IDs this class chose and
@@ -294,12 +296,14 @@ private:
   void DestroyTarget( WindowTarget & target );
 };
 
-// How to make one implementation of RenderSystem2D, by the name it is saved under.
+// How to make one implementation of RenderSystem2D, by the name it is saved under. Windows is the window manager type
+// the implementation needs (a platform's own, or a mock), so a factory takes it as it is and never casts.
+template <class Windows>
 struct RenderSystem2DChoice {
   // Makes the implementation, which reads its own saved options while it is constructed, as each does.
-  using Factory = std::unique_ptr<RenderSystem2D> ( * )( EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config );
+  using Factory = std::unique_ptr<RenderSystem2D> ( * )( EntityRegistry & registry, Windows & windows, ConfigManager & config );
 
-  std::string_view name;           // The saved choice: lower case and never translated, such as "sdl_gpu".
+  std::string_view name; // The saved choice: lower case and never translated, such as "sdl_gpu".
   Factory          create = nullptr;
 };
 
@@ -311,12 +315,33 @@ inline constexpr std::string_view RENDER_SYSTEM_CONFIG_NAME = "graphics";
 // The key the choice is saved under: the name of one of the choices.
 inline constexpr std::string_view RENDER_SYSTEM_2D_KEY = "render_system_2d";
 
-// Makes the 2D render system the user chose: reads the saved name (RENDER_SYSTEM_2D_KEY in RENDER_SYSTEM_CONFIG_NAME)
-// and makes the choice with that name. With nothing saved, or a name that is none of the choices, it makes the first
-// choice, the default; an unknown name is reported through the system's TakeConfigMessages(), as are problems reading
-// the file. The choices are given explicitly by the platform layer (nothing registers itself at static initialisation).
-// The saved name is only read here: writing it will come with a menu to choose the render system. Fails if there are no
-// choices. The registry, window manager and config manager must outlive the render system.
-[[nodiscard]] std::unique_ptr<RenderSystem2D> FindRenderSystem2D( std::span<const RenderSystem2DChoice> choices, EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config );
+// What choosing a render system found: which choice to make, and what to report about how it was chosen.
+struct RenderSystem2DSelection {
+  size_t                   index = 0;
+  std::vector<std::string> messages;
+};
+
+// Reads the saved name (RENDER_SYSTEM_2D_KEY in RENDER_SYSTEM_CONFIG_NAME) and picks the choice with that name. With
+// nothing saved, or a name that is none of the choices, it picks the first, the default; an unknown name and problems
+// reading the file are in the messages. The names are those of the choices, in order. Fails if there are none. The saved
+// name is only read here: writing it will come with a menu to choose the render system.
+[[nodiscard]] RenderSystem2DSelection SelectRenderSystem2D( std::span<const std::string_view> names, ConfigManager & config );
+
+// Makes the 2D render system the user chose: the choice SelectRenderSystem2D() picks, with its messages reported through
+// the system's TakeConfigMessages(). The choices are given explicitly by the platform layer (nothing registers itself at
+// static initialisation). Fails if there are no choices. The registry, window manager and config manager must outlive
+// the render system.
+template <class Windows>
+[[nodiscard]] std::unique_ptr<RenderSystem2D> FindRenderSystem2D( std::type_identity_t<std::span<const RenderSystem2DChoice<Windows>>> choices, EntityRegistry & registry, Windows & windows, ConfigManager & config ) {
+  auto names = std::vector<std::string_view>{};
+  for ( const RenderSystem2DChoice<Windows> & choice : choices )
+    names.push_back( choice.name );
+
+  RenderSystem2DSelection         selection = SelectRenderSystem2D( names, config );
+  std::unique_ptr<RenderSystem2D> system    = choices[selection.index].create( registry, windows, config );
+  for ( std::string & message : selection.messages )
+    system->AddConfigMessage( std::move( message ) );
+  return system;
+}
 
 }

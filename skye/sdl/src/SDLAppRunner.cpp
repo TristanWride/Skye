@@ -42,15 +42,15 @@ class SDLAppRunner {
 private:
   // In construction order: each service borrows those above it. They are destroyed in reverse, so the app goes first
   // and the services it used outlive it.
-  SDLClock                 clock_;
-  FrameTimer               frameTimer_;
-  SDLStorage               storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
-  EntityRegistry           registry_;
-  EventSystem              events_;
-  ConfigManager            config_{ storage_ };
-  window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
-  input::SDLInputService   service_{ windows_ };
-  input::InputSystem       input_{ registry_, service_, config_ };
+  SDLClock                             clock_;
+  FrameTimer                           frameTimer_;
+  SDLStorage                           storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
+  EntityRegistry                       registry_;
+  EventSystem                          events_;
+  ConfigManager                        config_{ storage_ };
+  window::SDLWindowManager             windows_; // Initialises SDL's video subsystem, making this the main thread.
+  input::SDLInputService               service_{ windows_ };
+  input::InputSystem                   input_{ registry_, service_, config_ };
   std::unique_ptr<gfx::RenderSystem2D> render_; // The saved choice among the SDL layer's; reads its saved options itself.
   AppContext                           context_;
   std::unique_ptr<App>                 app_;

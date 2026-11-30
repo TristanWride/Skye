@@ -7,7 +7,6 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace skye::window {
@@ -51,7 +50,7 @@ struct WindowDesc {
 // Not thread-safe. Platform implementations may require every call on the main thread (SDL does).
 class WindowManager {
 private:
-  std::vector<std::pair<WindowID, const void *>> claims_; // Few: one per window being drawn.
+  std::vector<WindowID> claims_; // Few: one per window being drawn.
 
 public:
   virtual ~WindowManager() = default;
@@ -150,16 +149,15 @@ public:
   // Requests that the window be raised above other windows and given input focus.
   virtual void Raise( WindowID window ) = 0;
 
-  // Claims the open window for the owner, which stands for whatever draws it: a render system claims each window it
-  // makes a render target for, so a window is drawn by at most one render system. The owner is only compared, never
-  // dereferenced. A claimed window cannot be closed. Fails if the window is not open or is already claimed, by this
-  // owner or another.
-  void ClaimWindow( WindowID window, const void * owner );
+  // Claims the open window for whatever draws it: a render system claims each window it makes a render target for, so a
+  // window is drawn by at most one render system. A claimed window cannot be closed. Fails if the window is not open or
+  // is already claimed.
+  void ClaimWindow( WindowID window );
 
-  // Lets go of the owner's claim on the window. Fails if the owner does not hold it.
-  void ReleaseWindow( WindowID window, const void * owner );
+  // Lets go of the claim on the window. Fails if the window is not claimed.
+  void ReleaseWindow( WindowID window );
 
-  // Returns whether anything has claimed the window.
+  // Returns whether the window is claimed.
   [[nodiscard]] bool IsClaimed( WindowID window ) const noexcept;
 
 protected:

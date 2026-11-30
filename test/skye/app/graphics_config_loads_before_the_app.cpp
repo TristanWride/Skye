@@ -104,7 +104,7 @@ std::unique_ptr<App> skye::CreateApp( AppContext & context, std::span<char * con
 
   RenderSystem2D & device = context.render;
   auto             app    = std::make_unique<GraphicsApp>( device ); // Cleans up if a check fails.
-  const auto         fail   = [&]( std::string_view why ) {
+  const auto       fail   = [&]( std::string_view why ) {
     ReportFailure( why );
     return nullptr;
   };

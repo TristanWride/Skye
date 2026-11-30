@@ -54,10 +54,8 @@ std::expected<void, std::string> MockRenderSystem2D::RestoreDefaults() {
   return RestoreDefaultOptions( options_, *config_ );
 }
 
-std::vector<std::string> MockRenderSystem2D::TakeConfigMessages() {
-  std::vector<std::string> messages = TakeAddedConfigMessages();
-  std::ranges::move( std::exchange( configMessages_, {} ), std::back_inserter( messages ) );
-  return messages;
+std::vector<std::string> MockRenderSystem2D::TakeBackendConfigMessages() {
+  return std::exchange( configMessages_, {} );
 }
 
 void MockRenderSystem2D::UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
