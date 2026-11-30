@@ -185,10 +185,6 @@ public:
     meshIDs_.CheckID( mesh );
   }
 
-  // Returns whether the mesh is alive: created and not yet destroyed. Without generations (release builds) a destroyed
-  // mesh's reused ID looks alive, so use it to answer a question, never to decide whether to draw.
-  [[nodiscard]] bool IsMeshAlive( MeshID mesh ) const noexcept;
-
   // Gives the entity a T component. A camera also gets its window's target, made if the window has none yet. Fails if
   // the entity is not alive or already has a T, or (for a camera) if the window is not open or another render system
   // draws it.

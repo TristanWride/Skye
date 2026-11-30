@@ -131,8 +131,8 @@ TEST_F( RenderSystem2DTest, ForwardsMeshCreationWithItsGeometry ) {
 
   EXPECT_NE( square, 0u );
   EXPECT_NE( triangle, square );
-  EXPECT_TRUE( render.IsMeshAlive( square ) );
-  EXPECT_TRUE( render.IsMeshAlive( triangle ) );
+  EXPECT_TRUE( renderSystem.HasMesh( square ) );
+  EXPECT_TRUE( renderSystem.HasMesh( triangle ) );
   ASSERT_EQ( renderSystem.MeshCount(), 2u );
   EXPECT_EQ( renderSystem.MeshOf( square ), ExpectedMesh( SQUARE_POSITIONS, SQUARE_INDICES ) );
   EXPECT_EQ( renderSystem.MeshOf( triangle ), ExpectedMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES ) );
@@ -141,7 +141,6 @@ TEST_F( RenderSystem2DTest, ForwardsMeshCreationWithItsGeometry ) {
 TEST_F( RenderSystem2DTest, ForwardsMeshDestruction ) {
   render.DestroyMesh( square );
 
-  EXPECT_FALSE( render.IsMeshAlive( square ) );
   EXPECT_FALSE( renderSystem.HasMesh( square ) );
   EXPECT_EQ( renderSystem.MeshCount(), 0u );
 }

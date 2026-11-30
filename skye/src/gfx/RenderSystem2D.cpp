@@ -95,10 +95,6 @@ void RenderSystem2D::DestroyMesh( MeshID mesh ) {
   liveMeshes_[MeshIDAllocator::IndexOf( mesh )] = 0;
 }
 
-bool RenderSystem2D::IsMeshAlive( MeshID mesh ) const noexcept {
-  return meshIDs_.IsAlive( mesh );
-}
-
 void RenderSystem2D::Render() {
   GatherInstances();
   GatherCameras();
