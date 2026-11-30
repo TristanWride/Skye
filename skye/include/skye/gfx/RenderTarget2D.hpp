@@ -8,7 +8,7 @@
 
 namespace skye::gfx {
 
-// One mesh to draw, in world space: the plain data RenderSystem gathers from the ECS each frame and hands to backends.
+// One mesh to draw, in world space: the plain data RenderSystem2D gathers from the ECS each frame and hands to backends.
 // Tightly packed, 40 bytes, with no padding, so backends can copy them cheaply.
 struct MeshInstance {
   std::array<float, 2> position{};   // World units (y-up), where the mesh's local origin goes.
@@ -39,9 +39,10 @@ struct View2D {
 // own rule later.
 [[nodiscard]] bool IsOpaque( const MeshInstance & instance ) noexcept;
 
-// Draws 2D meshes into one render target: today a window's swapchain. Made by GraphicsDevice2D (see
-// CreateWindowTarget()), which owns the meshes the instances name, and used only between that device's BeginFrame() and
-// EndFrame(). A target is bound to its window for good, so drawing never looks a window up.
+// Draws 2D meshes into one render target: today a window's swapchain. An implementation detail of RenderSystem2D: each
+// implementation makes its own kind (see RenderSystem2D::CreateWindowTarget()) and owns the meshes the instances name,
+// and RenderSystem2D draws with them only between its BeginFrame() and EndFrame(). A target is bound to its window for
+// good, so drawing never looks a window up.
 //
 // The first Render() of a target in a frame clears it to the view's clear colour; later ones draw over it. Instances
 // come in draw order, bottom first, and the result is as if each were drawn over the ones before it, translucent ones
@@ -50,13 +51,13 @@ struct View2D {
 // Triangles that wind counter-clockwise in world space (y-up) are front faces; back faces are culled. An instance
 // whose scale has exactly one negative component is mirrored, which reverses its winding, so for it the triangles that
 // were counter-clockwise in the mesh are kept.
-// A target must be destroyed before the device that made it and before its window is closed, and not during a frame in
+// A target must be destroyed before the render system that made it and before its window is closed, and not during a frame in
 // which it was rendered. Not thread-safe.
 class RenderTarget2D {
 public:
   virtual ~RenderTarget2D() = default;
 
-  // Draws the instances through the view. The span need only stay valid during the call. Fails if the device has no
+  // Draws the instances through the view. The span need only stay valid during the call. Fails if the render system has no
   // frame started or an instance's mesh does not exist.
   virtual void Render( const View2D & view, std::span<const MeshInstance> instances ) = 0;
 };

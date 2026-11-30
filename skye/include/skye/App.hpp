@@ -5,7 +5,7 @@
 #include "skye/Entity.hpp"
 #include "skye/Event.hpp"
 #include "skye/FrameTime.hpp"
-#include "skye/gfx/RenderSystem.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -32,14 +32,14 @@ enum class AppResult : uint8_t {
 //
 // Each system keeps its own saved config and reads it when the runner creates it, before CreateApp(), so the first
 // frame uses the saved choices. Options menus change values at once and keep them only when asked: a graphics menu
-// goes through render.Device() (GetOptions(), then SaveConfig() or RestoreDefaults()), a controls menu through
+// goes through render (GetOptions(), then SaveConfig() or RestoreDefaults()), a controls menu through
 // input (rebinding, then SaveConfig() or RestoreDefaults()). Games never touch those files themselves.
 struct AppContext {
   EntityRegistry &        registry;
   EventSystem &           events;
   input::InputSystem &    input; // Also the saved controls.
   window::WindowManager & windows;
-  gfx::RenderSystem &     render; // Games draw by giving entities its components; Device() has the graphics options.
+  gfx::RenderSystem2D &   render; // Games draw by giving entities its components; GetOptions() has the graphics options.
   ConfigManager &         config; // Every system's config files; games may take handlers for their own.
   const Clock &           clock;  // For the rare "now" in the middle of a frame; gameplay uses the FrameTime Iterate() receives.
 };
@@ -83,7 +83,7 @@ public:
 //   2. EventSystem::ProcessEvents(), which delivers every queued event, including those queued by input handlers
 //      since the last frame and by the previous Iterate().
 //   3. Iterate( frame ).
-//   4. gfx::RenderSystem::Render(), if Iterate() returned Continue, which draws the components as Iterate() left them.
+//   4. gfx::RenderSystem2D::Render(), if Iterate() returned Continue, which draws the components as Iterate() left them.
 //      With the SDL runner it waits for each rendered window's vsync, which paces the loop to the display.
 // So Iterate() sees everything the frame's input produced. Time is the game's to use as it likes: it gets the frame's
 // time and builds anything more (a fixed timestep, a time scale) from it. Input events are stamped on the same clock,

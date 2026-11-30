@@ -4,13 +4,15 @@
 #include "skye/Options.hpp"
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/gfx/GraphicsDevice2D.hpp"
+#include "skye/Entity.hpp"
+#include "skye/gfx/Components2D.hpp"
 #include "skye/gfx/MeshID.hpp"
 #include "skye/gfx/RenderTarget2D.hpp"
-#include "skye/sdl/SDLGPUDevice2D.hpp"
+#include "skye/sdl/SDLGPURenderSystem2D.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 #include "skye/testing/ExpectFailure.hpp"
 #include "skye/testing/MockStorage.hpp"
+#include "skye/testing/MockWindowManager.hpp"
 #include "skye/window/WindowManager.hpp"
 
 #include <SDL3/SDL.h>
@@ -33,13 +35,14 @@ namespace {
 
 using skye::ChoiceDomain;
 using skye::ConfigManager;
+using skye::EntityRegistry;
 using skye::OptionChoice;
 using skye::WindowID;
 using skye::gfx::MeshID;
 using skye::gfx::MeshIDAllocator;
 using skye::gfx::MeshInstance;
 using skye::gfx::RenderTarget2D;
-using skye::gfx::SDLGPUDevice2D;
+using skye::gfx::SDLGPURenderSystem2D;
 using skye::gfx::SDLGPURenderTarget2D;
 using skye::gfx::View2D;
 using skye::testing::MockStorage;
@@ -82,12 +85,13 @@ constexpr auto IMAGE_VIEW = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColo
 // windows. Windows open hidden unless a test shows one. Skips if the driver cannot create a device here, for example
 // on a machine without a GPU or without that API. Every test starts with the SQUARE and TRIANGLE meshes, and with a
 // config manager over empty storage.
-class SDLGPUDevice2DTest : public ::testing::TestWithParam<std::string> {
+class SDLGPURenderSystem2DTest : public ::testing::TestWithParam<std::string> {
 protected:
+  EntityRegistry                  registry;
   MockStorage                     storage;
   ConfigManager                   config{ storage };
   std::optional<SDLWindowManager> windows;
-  std::optional<SDLGPUDevice2D>   device;
+  std::optional<SDLGPURenderSystem2D> device;
   // The window targets made so far, by window. Each must go before its window closes (see CloseWindow()).
   std::map<WindowID, std::unique_ptr<RenderTarget2D>> targets;
 
@@ -96,7 +100,7 @@ protected:
     ASSERT_TRUE( SDL_SetHint( SDL_HINT_GPU_DRIVER, GetParam().c_str() ) );
     windows.emplace();
     try {
-      device.emplace( *windows, config );
+      device.emplace( registry, *windows, config );
     } catch ( const Failure & ) {
       GTEST_SKIP() << "No " << GetParam() << " GPU device can be created here.";
     }
@@ -112,11 +116,11 @@ protected:
 
   // Sets the antialiasing option to the most samples per pixel the GPU offers up to the count, as it takes effect.
   void SetSamples( uint32_t samples ) {
-    const auto & domain = std::get<ChoiceDomain>( device->GetOptions().Descriptors()[SDLGPUDevice2D::ANTIALIASING].domain );
+    const auto & domain = std::get<ChoiceDomain>( device->GetOptions().Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].domain );
     auto         choice = uint32_t{ 0 };
     for ( uint32_t index = 0; index < domain.choices.size(); ++index )
       if ( SamplesOf( domain.choices[index].key ) <= samples ) choice = index;
-    device->GetOptions().Set( SDLGPUDevice2D::ANTIALIASING, OptionChoice{ choice } );
+    device->GetOptions().Set( SDLGPURenderSystem2D::ANTIALIASING, OptionChoice{ choice } );
   }
 
   // Returns the samples per pixel of an antialiasing choice's key.
@@ -131,14 +135,14 @@ protected:
   void RecreateDevice() {
     targets.clear();
     device.reset();
-    device.emplace( *windows, config );
+    device.emplace( registry, *windows, config );
     CreateMeshes();
   }
 
   // Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each device.
   void CreateMeshes() {
-    device->CreateMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES );
-    device->CreateMesh( TRIANGLE, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
+    device->UploadMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES );
+    device->UploadMesh( TRIANGLE, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   }
 
   // Returns the window's render target, making it on first use.
@@ -245,42 +249,42 @@ Pixel WorldPixel( const std::vector<uint8_t> & image, float x, float y ) {
 
 }
 
-INSTANTIATE_TEST_SUITE_P( Drivers, SDLGPUDevice2DTest, ::testing::Values( "vulkan", "direct3d12" ), []( const auto & info ) { return info.param; } );
+INSTANTIATE_TEST_SUITE_P( Drivers, SDLGPURenderSystem2DTest, ::testing::Values( "vulkan", "direct3d12" ), []( const auto & info ) { return info.param; } );
 
-TEST( SDLGPUDevice2DDepthTest, GivesEachInstanceAnExactDecreasingDepth ) {
+TEST( SDLGPURenderSystem2DDepthTest, GivesEachInstanceAnExactDecreasingDepth ) {
   constexpr double STEP = 1.0 / 16777216.0; // 2^-24.
-  for ( const size_t index : { size_t{ 0 }, size_t{ 1 }, size_t{ 99'999 }, size_t{ 1'000'000 }, SDLGPUDevice2D::MAX_INSTANCES_PER_RENDER - 1 } )
-    EXPECT_EQ( static_cast<double>( SDLGPUDevice2D::InstanceDepth( index ) ), 1.0 - static_cast<double>( index + 1 ) * STEP ) << index;
+  for ( const size_t index : { size_t{ 0 }, size_t{ 1 }, size_t{ 99'999 }, size_t{ 1'000'000 }, SDLGPURenderSystem2D::MAX_INSTANCES_PER_RENDER - 1 } )
+    EXPECT_EQ( static_cast<double>( SDLGPURenderSystem2D::InstanceDepth( index ) ), 1.0 - static_cast<double>( index + 1 ) * STEP ) << index;
 
-  EXPECT_LT( SDLGPUDevice2D::InstanceDepth( 0 ), 1.0f ); // In front of the clear depth.
-  EXPECT_GE( SDLGPUDevice2D::InstanceDepth( SDLGPUDevice2D::MAX_INSTANCES_PER_RENDER - 1 ), 0.5f );
-  EXPECT_GE( SDLGPUDevice2D::MAX_INSTANCES_PER_RENDER, 100'000u );
+  EXPECT_LT( SDLGPURenderSystem2D::InstanceDepth( 0 ), 1.0f ); // In front of the clear depth.
+  EXPECT_GE( SDLGPURenderSystem2D::InstanceDepth( SDLGPURenderSystem2D::MAX_INSTANCES_PER_RENDER - 1 ), 0.5f );
+  EXPECT_GE( SDLGPURenderSystem2D::MAX_INSTANCES_PER_RENDER, 100'000u );
 }
 
-TEST( SDLGPUDevice2DDepthTest, KeepsDepthsApartInD24Unorm ) {
+TEST( SDLGPURenderSystem2DDepthTest, KeepsDepthsApartInD24Unorm ) {
   // D24_UNORM stores depth d as d * ( 2^24 - 1 ), rounded to nearest (or, as Vulkan allows, towards zero): every pair of
   // neighbouring instances, and the first instance and the clear depth, must still differ.
   constexpr double MAX_UNORM = 16777215.0;
   const auto       stored    = []( size_t index, bool nearest ) {
-    const double scaled = static_cast<double>( SDLGPUDevice2D::InstanceDepth( index ) ) * MAX_UNORM;
+    const double scaled = static_cast<double>( SDLGPURenderSystem2D::InstanceDepth( index ) ) * MAX_UNORM;
     return nearest ? std::round( scaled ) : std::floor( scaled );
   };
 
   for ( const bool nearest : { true, false } ) {
     EXPECT_LT( stored( 0, nearest ), MAX_UNORM );
-    for ( size_t index = 1; index < SDLGPUDevice2D::MAX_INSTANCES_PER_RENDER; index += index < 1000 ? 1 : 997 )
+    for ( size_t index = 1; index < SDLGPURenderSystem2D::MAX_INSTANCES_PER_RENDER; index += index < 1000 ? 1 : 997 )
       EXPECT_LT( stored( index, nearest ), stored( index - 1, nearest ) ) << index;
-    const size_t last = SDLGPUDevice2D::MAX_INSTANCES_PER_RENDER - 1;
+    const size_t last = SDLGPURenderSystem2D::MAX_INSTANCES_PER_RENDER - 1;
     EXPECT_LT( stored( last, nearest ), stored( last - 1, nearest ) );
   }
 }
 
-TEST_P( SDLGPUDevice2DTest, CreatesADeviceOnTheRequestedDriver ) {
+TEST_P( SDLGPURenderSystem2DTest, CreatesADeviceOnTheRequestedDriver ) {
   EXPECT_EQ( std::string{ device->DriverName() }, GetParam() );
   EXPECT_EQ( device->TargetCount(), 0u );
 }
 
-TEST_P( SDLGPUDevice2DTest, RendersFramesIntoAHiddenWindow ) {
+TEST_P( SDLGPURenderSystem2DTest, RendersFramesIntoAHiddenWindow ) {
   const WindowID window = OpenHidden();
   EXPECT_FALSE( Target( window ).IsClaimed() ); // Claimed lazily.
 
@@ -289,7 +293,7 @@ TEST_P( SDLGPUDevice2DTest, RendersFramesIntoAHiddenWindow ) {
   EXPECT_TRUE( Target( window ).IsClaimed() );
 }
 
-TEST_P( SDLGPUDevice2DTest, RendersSeveralWindowsAndCamerasInOneFrame ) {
+TEST_P( SDLGPURenderSystem2DTest, RendersSeveralWindowsAndCamerasInOneFrame ) {
   const WindowID a = OpenHidden();
   const WindowID b = OpenHidden( { 200, 100 } );
 
@@ -306,7 +310,7 @@ TEST_P( SDLGPUDevice2DTest, RendersSeveralWindowsAndCamerasInOneFrame ) {
   EXPECT_TRUE( Target( b ).IsClaimed() );
 }
 
-TEST_P( SDLGPUDevice2DTest, RendersIntoMinimisedWindowsWithoutFailing ) {
+TEST_P( SDLGPURenderSystem2DTest, RendersIntoMinimisedWindowsWithoutFailing ) {
   // One window is claimed before it is minimised (its swapchain then gives no texture), the other only afterwards.
   const WindowID claimedFirst   = OpenHidden();
   const WindowID minimisedFirst = OpenHidden();
@@ -332,7 +336,7 @@ TEST_P( SDLGPUDevice2DTest, RendersIntoMinimisedWindowsWithoutFailing ) {
   EXPECT_NO_THROW( RenderFrame( minimisedFirst, SOME_INSTANCES ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, ReleasesAWindowsClaimWhenItsTargetIsDestroyed ) {
+TEST_P( SDLGPURenderSystem2DTest, ReleasesAWindowsClaimWhenItsTargetIsDestroyed ) {
   const WindowID closing = OpenHidden();
   const WindowID staying = OpenHidden();
   RenderFrame( closing, SOME_INSTANCES );
@@ -351,7 +355,7 @@ TEST_P( SDLGPUDevice2DTest, ReleasesAWindowsClaimWhenItsTargetIsDestroyed ) {
   EXPECT_TRUE( Target( reopened ).IsClaimed() );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsToCloseAWindowThatStillHasATarget ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsToCloseAWindowThatStillHasATarget ) {
   const WindowID unclaimed = OpenHidden();
   Target( unclaimed );
   EXPECT_THROW( windows->CloseWindow( unclaimed ), Failure ); // Even before it is first rendered.
@@ -370,7 +374,7 @@ TEST_P( SDLGPUDevice2DTest, FailsToCloseAWindowThatStillHasATarget ) {
   EXPECT_EQ( device->TargetCount(), 0u );
 }
 
-TEST_P( SDLGPUDevice2DTest, ReleasesEveryClaimWhenTheTargetsAndDeviceAreDestroyed ) {
+TEST_P( SDLGPURenderSystem2DTest, ReleasesEveryClaimWhenTheTargetsAndDeviceAreDestroyed ) {
   const WindowID a = OpenHidden();
   const WindowID b = OpenHidden();
   RenderFrame( a, SOME_INSTANCES );
@@ -381,12 +385,12 @@ TEST_P( SDLGPUDevice2DTest, ReleasesEveryClaimWhenTheTargetsAndDeviceAreDestroye
 
   // The windows outlive the device and close normally; a new device can claim them again.
   windows->CloseWindow( a );
-  device.emplace( *windows, config );
+  device.emplace( registry, *windows, config );
   CreateMeshes();
   EXPECT_NO_THROW( RenderFrame( b, SOME_INSTANCES ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsOutsideAFrame ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsOutsideAFrame ) {
   const WindowID window = OpenHidden();
   EXPECT_THROW( Target( window ).Render( View2D{}, SOME_INSTANCES ), Failure );
   EXPECT_THROW( device->EndFrame(), Failure );
@@ -397,7 +401,7 @@ TEST_P( SDLGPUDevice2DTest, FailsOutsideAFrame ) {
   EXPECT_FAILURE( device->RenderToImage( { 0, 4 }, View2D{}, SOME_INSTANCES ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsToMakeATargetForAClosedWindow ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsToMakeATargetForAClosedWindow ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Closed windows are only detected when ID generations are enabled.";
 
@@ -406,25 +410,25 @@ TEST_P( SDLGPUDevice2DTest, FailsToMakeATargetForAClosedWindow ) {
   EXPECT_FAILURE( device->CreateWindowTarget( window ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsForInvalidMeshesAndIDs ) {
-  EXPECT_THROW( device->CreateMesh( 0, SQUARE_POSITIONS, SQUARE_INDICES ), Failure );
-  EXPECT_THROW( device->CreateMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES ), Failure );
-  EXPECT_THROW( device->CreateMesh( MeshIDAllocator::MakeID( 1, 1 ), SQUARE_POSITIONS, SQUARE_INDICES ), Failure ); // SQUARE's slot.
-  EXPECT_THROW( device->CreateMesh( 3, Positions{}, SQUARE_INDICES ), Failure );
-  EXPECT_THROW( device->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1 } ), Failure );
-  EXPECT_THROW( device->CreateMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1, 4 } ), Failure );
-  EXPECT_THROW( device->DestroyMesh( 3 ), Failure );
+TEST_P( SDLGPURenderSystem2DTest, FailsForInvalidMeshesAndIDs ) {
+  EXPECT_THROW( device->UploadMesh( 0, SQUARE_POSITIONS, SQUARE_INDICES ), Failure );
+  EXPECT_THROW( device->UploadMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES ), Failure );
+  EXPECT_THROW( device->UploadMesh( MeshIDAllocator::MakeID( 1, 1 ), SQUARE_POSITIONS, SQUARE_INDICES ), Failure ); // SQUARE's slot.
+  EXPECT_THROW( device->UploadMesh( 3, Positions{}, SQUARE_INDICES ), Failure );
+  EXPECT_THROW( device->UploadMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1 } ), Failure );
+  EXPECT_THROW( device->UploadMesh( 3, SQUARE_POSITIONS, Indices{ 0, 1, 4 } ), Failure );
+  EXPECT_THROW( device->DiscardMesh( 3 ), Failure );
   EXPECT_FAILURE( RenderImage( { Instance( 3, { 0, 0 }, { 1, 1 }, RED ) } ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsForStaleMeshIDs ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsForStaleMeshIDs ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
-  EXPECT_THROW( device->DestroyMesh( MeshIDAllocator::MakeID( 1, 1 ) ), Failure ); // SQUARE's slot, at another generation.
+  EXPECT_THROW( device->DiscardMesh( MeshIDAllocator::MakeID( 1, 1 ) ), Failure ); // SQUARE's slot, at another generation.
 }
 
-TEST_P( SDLGPUDevice2DTest, RendersARectangleAndATriangleIntoAnImage ) {
+TEST_P( SDLGPURenderSystem2DTest, RendersARectangleAndATriangleIntoAnImage ) {
   const auto view      = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColour = { 0, 0, 1, 1 } };
   const auto instances = std::vector<MeshInstance>{
     Instance( SQUARE, { 0, 2.5f }, { 10, 5 }, RED ),                                                            // The top half, red.
@@ -450,7 +454,7 @@ TEST_P( SDLGPUDevice2DTest, RendersARectangleAndATriangleIntoAnImage ) {
   EXPECT_EQ( blended[3], 255 );
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsInterleavedMeshesInOrderWithOneIndirectDraw ) {
+TEST_P( SDLGPURenderSystem2DTest, DrawsInterleavedMeshesInOrderWithOneIndirectDraw ) {
   // Square, square, triangle, square: three draw commands, the first for two instances and the last starting at the
   // fourth. Each instance covers the centre of the one before, so a wrong first instance shows the wrong colour.
   const auto instances = std::vector<MeshInstance>{
@@ -469,7 +473,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsInterleavedMeshesInOrderWithOneIndirectDraw ) {
   EXPECT_EQ( WorldPixel( image, 0, 0 ), BLUE );
 }
 
-TEST_P( SDLGPUDevice2DTest, FollowsTheViewScaleAndRotation ) {
+TEST_P( SDLGPURenderSystem2DTest, FollowsTheViewScaleAndRotation ) {
   // The camera at ( 10, 0 ) puts an instance there at the image's centre. Rotating an 8 x 2 square a quarter turn
   // makes it 2 wide and 8 tall.
   const auto view      = View2D{ .position = { 10, 0 }, .zoom = 10, .clearColour = { 0, 0, 0, 1 } };
@@ -484,8 +488,8 @@ TEST_P( SDLGPUDevice2DTest, FollowsTheViewScaleAndRotation ) {
   EXPECT_EQ( PixelAt( image, 100, 80, 50 ), BLACK );                           // Right of the centre, outside.
 }
 
-TEST_P( SDLGPUDevice2DTest, CullsClockwiseTriangles ) {
-  device->CreateMesh( 3, TRIANGLE_POSITIONS, CLOCKWISE_INDICES );
+TEST_P( SDLGPURenderSystem2DTest, CullsClockwiseTriangles ) {
+  device->UploadMesh( 3, TRIANGLE_POSITIONS, CLOCKWISE_INDICES );
 
   const std::vector<uint8_t> image = RenderImage( {
     Instance( TRIANGLE, { -2.5f, 0 }, { 2, 2 }, GREEN ),
@@ -496,9 +500,9 @@ TEST_P( SDLGPUDevice2DTest, CullsClockwiseTriangles ) {
   EXPECT_EQ( WorldPixel( image, 2.5f, 0 ), BLACK );  // Clockwise: culled.
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsMirroredInstancesFrontFaces ) {
-  device->CreateMesh( 3, CORNER_POSITIONS, TRIANGLE_INDICES );
-  device->CreateMesh( 4, CORNER_POSITIONS, CLOCKWISE_INDICES );
+TEST_P( SDLGPURenderSystem2DTest, DrawsMirroredInstancesFrontFaces ) {
+  device->UploadMesh( 3, CORNER_POSITIONS, TRIANGLE_INDICES );
+  device->UploadMesh( 4, CORNER_POSITIONS, CLOCKWISE_INDICES );
 
   // Mirrored in x, the corner covers x from -4 to 0; mirrored in both (a half turn), it covers the negative quadrant.
   const std::vector<uint8_t> image = RenderImage( {
@@ -513,7 +517,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsMirroredInstancesFrontFaces ) {
   EXPECT_EQ( WorldPixel( image, 1, -1 ), BLACK );
 }
 
-TEST_P( SDLGPUDevice2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances ) {
+TEST_P( SDLGPURenderSystem2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances ) {
   const auto instances = std::vector<MeshInstance>{
     Instance( SQUARE, { 0, 0 }, { 10, 10 }, RED ),
     Instance( SQUARE, { 0, 0 }, { -8, 8 }, GREEN ),
@@ -536,7 +540,7 @@ TEST_P( SDLGPUDevice2DTest, KeepsTheOrderAcrossMirroredAndUnmirroredInstances ) 
   EXPECT_EQ( device->LastDrawCount(), 0u );
 }
 
-TEST_P( SDLGPUDevice2DTest, GroupsInterleavedOpaqueMeshesIntoOneCommandEach ) {
+TEST_P( SDLGPURenderSystem2DTest, GroupsInterleavedOpaqueMeshesIntoOneCommandEach ) {
   // Squares and triangles alternate, each over the one before; grouped by mesh, they still stack in order.
   const auto instances = std::vector<MeshInstance>{
     Instance( SQUARE, { 0, 0 }, { 10, 10 }, RED ),
@@ -559,7 +563,7 @@ TEST_P( SDLGPUDevice2DTest, GroupsInterleavedOpaqueMeshesIntoOneCommandEach ) {
   EXPECT_EQ( WorldPixel( image, -3, 3 ), BLUE );
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsLaterOpaqueInstancesOnTop ) {
+TEST_P( SDLGPURenderSystem2DTest, DrawsLaterOpaqueInstancesOnTop ) {
   // Two squares of one mesh overlap in the middle; whichever comes later covers it, though the opaque pass draws them
   // in the other order.
   const MeshInstance left  = Instance( SQUARE, { -1, 0 }, { 4, 4 }, RED );
@@ -576,7 +580,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsLaterOpaqueInstancesOnTop ) {
   EXPECT_EQ( WorldPixel( redOnTop, 2.5f, 0 ), GREEN );
 }
 
-TEST_P( SDLGPUDevice2DTest, BlendsTranslucentInstancesOverOpaqueOnes ) {
+TEST_P( SDLGPURenderSystem2DTest, BlendsTranslucentInstancesOverOpaqueOnes ) {
   const std::vector<uint8_t> image = RenderImage( {
     Instance( SQUARE, { 0, 0 }, { 4, 4 }, RED ),
     Translucent( SQUARE, { 2, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f ),
@@ -590,7 +594,7 @@ TEST_P( SDLGPUDevice2DTest, BlendsTranslucentInstancesOverOpaqueOnes ) {
   ExpectNear( WorldPixel( image, 3, 0 ), { 0, 128, 0 } );   // Half green over black.
 }
 
-TEST_P( SDLGPUDevice2DTest, CoversTranslucentInstancesWithLaterOpaqueOnes ) {
+TEST_P( SDLGPURenderSystem2DTest, CoversTranslucentInstancesWithLaterOpaqueOnes ) {
   // The opaque square comes later, so it is on top though it is drawn first.
   const std::vector<uint8_t> image = RenderImage( {
     Translucent( SQUARE, { 2, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f ),
@@ -601,7 +605,7 @@ TEST_P( SDLGPUDevice2DTest, CoversTranslucentInstancesWithLaterOpaqueOnes ) {
   ExpectNear( WorldPixel( image, 3, 0 ), { 0, 128, 0 } );
 }
 
-TEST_P( SDLGPUDevice2DTest, BlendsTranslucentInstancesInOrder ) {
+TEST_P( SDLGPURenderSystem2DTest, BlendsTranslucentInstancesInOrder ) {
   // Half green then half red: red at half, green at a quarter. The other order swaps them.
   const MeshInstance green = Translucent( SQUARE, { 0, 0 }, { 4, 4 }, { 0, 1, 0 }, 0.5f );
   const MeshInstance red   = Translucent( TRIANGLE, { 0, 0 }, { 2, 2 }, { 1, 0, 0 }, 0.5f );
@@ -620,9 +624,9 @@ TEST_P( SDLGPUDevice2DTest, BlendsTranslucentInstancesInOrder ) {
   EXPECT_EQ( device->LastCommandCount(), 3u );
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsMirroredInstancesInBothPasses ) {
-  device->CreateMesh( 3, CORNER_POSITIONS, TRIANGLE_INDICES );
-  device->CreateMesh( 4, CORNER_POSITIONS, CLOCKWISE_INDICES );
+TEST_P( SDLGPURenderSystem2DTest, DrawsMirroredInstancesInBothPasses ) {
+  device->UploadMesh( 3, CORNER_POSITIONS, TRIANGLE_INDICES );
+  device->UploadMesh( 4, CORNER_POSITIONS, CLOCKWISE_INDICES );
 
   // Mirrored in x, the opaque corner covers x from -4 to 0 and y from 0 to 4; mirrored in y, the translucent one covers
   // x from 0 to 4 and y from -4 to 0. The clockwise mesh is culled in both passes, though mirrored.
@@ -640,7 +644,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsMirroredInstancesInBothPasses ) {
   EXPECT_EQ( device->LastDrawCount(), 2u ); // The mirrored pipeline of each pass.
 }
 
-TEST_P( SDLGPUDevice2DTest, MakesTargetsSizedToTheSwapchainAndRemakesThemOnResize ) {
+TEST_P( SDLGPURenderSystem2DTest, MakesTargetsSizedToTheSwapchainAndRemakesThemOnResize ) {
   const WindowID window = OpenShown( { 320, 240 } );
   EXPECT_FALSE( Target( window ).TextureSize() ); // Not drawn yet.
   EXPECT_TRUE( RenderUntilTargetsFit( window ) );
@@ -653,7 +657,7 @@ TEST_P( SDLGPUDevice2DTest, MakesTargetsSizedToTheSwapchainAndRemakesThemOnResiz
   EXPECT_TRUE( RenderUntilTargetsFit( window ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, KeepsOtherWindowsTexturesWhenOneCloses ) {
+TEST_P( SDLGPURenderSystem2DTest, KeepsOtherWindowsTexturesWhenOneCloses ) {
   const WindowID closing = OpenShown();
   const WindowID staying = OpenShown();
   ASSERT_TRUE( RenderUntilTargetsFit( closing ) );
@@ -665,11 +669,11 @@ TEST_P( SDLGPUDevice2DTest, KeepsOtherWindowsTexturesWhenOneCloses ) {
   EXPECT_NO_THROW( RenderFrame( staying, SOME_INSTANCES ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, DefaultsTo4xMSAA ) {
+TEST_P( SDLGPURenderSystem2DTest, DefaultsTo4xMSAA ) {
   EXPECT_EQ( device->SampleCount(), 4u );
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsAtEverySampleCount ) {
+TEST_P( SDLGPURenderSystem2DTest, DrawsAtEverySampleCount ) {
   // A rotated square, opaque, under a translucent one: correct inside at any count, the count never above the request.
   for ( const uint32_t samples : { 1u, 2u, 4u, 8u } ) {
     SetSamples( samples );
@@ -686,7 +690,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsAtEverySampleCount ) {
   }
 }
 
-TEST_P( SDLGPUDevice2DTest, BlendsEdgePixelsWithMSAA ) {
+TEST_P( SDLGPURenderSystem2DTest, BlendsEdgePixelsWithMSAA ) {
   ASSERT_EQ( device->SampleCount(), 4u );
 
   // The square's left edge at x = 0.025 crosses pixel column 50 a quarter of the way in, so some of its samples are
@@ -702,7 +706,7 @@ TEST_P( SDLGPUDevice2DTest, BlendsEdgePixelsWithMSAA ) {
   EXPECT_GT( CountPartialReds( RenderImage( rotated ) ), 50u );
 }
 
-TEST_P( SDLGPUDevice2DTest, DrawsHardEdgesWithoutMSAA ) {
+TEST_P( SDLGPURenderSystem2DTest, DrawsHardEdgesWithoutMSAA ) {
   SetSamples( 1 );
   ASSERT_EQ( device->SampleCount(), 1u );
 
@@ -711,7 +715,7 @@ TEST_P( SDLGPUDevice2DTest, DrawsHardEdgesWithoutMSAA ) {
   EXPECT_EQ( CountPartialReds( RenderImage( { Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ) } ) ), 0u );
 }
 
-TEST_P( SDLGPUDevice2DTest, RemakesTargetsOnResizeAtEverySampleCount ) {
+TEST_P( SDLGPURenderSystem2DTest, RemakesTargetsOnResizeAtEverySampleCount ) {
   for ( const uint32_t samples : { 1u, 8u } ) {
     SetSamples( samples );
     const WindowID window = OpenShown( { 160, 120 } );
@@ -730,7 +734,7 @@ TEST_P( SDLGPUDevice2DTest, RemakesTargetsOnResizeAtEverySampleCount ) {
   }
 }
 
-TEST_P( SDLGPUDevice2DTest, GrowsItsBuffersForManyMeshesAndInstances ) {
+TEST_P( SDLGPURenderSystem2DTest, GrowsItsBuffersForManyMeshesAndInstances ) {
   const WindowID window = OpenHidden();
   RenderFrame( window, SOME_INSTANCES );
 
@@ -738,7 +742,7 @@ TEST_P( SDLGPUDevice2DTest, GrowsItsBuffersForManyMeshesAndInstances ) {
   constexpr uint32_t MESHES = 1000;
   for ( uint32_t i = 0; i < MESHES; ++i ) {
     const float half = 0.01f * static_cast<float>( i + 1 );
-    device->CreateMesh( 3 + i, Positions{ { -half, -half }, { half, -half }, { -half, half }, { half, half } }, SQUARE_INDICES );
+    device->UploadMesh( 3 + i, Positions{ { -half, -half }, { half, -half }, { -half, half }, { half, half } }, SQUARE_INDICES );
   }
 
   auto instances = std::vector<MeshInstance>{};
@@ -753,14 +757,14 @@ TEST_P( SDLGPUDevice2DTest, GrowsItsBuffersForManyMeshesAndInstances ) {
   EXPECT_EQ( WorldPixel( image, 4.5f, -4.5f ), GREEN );
 }
 
-TEST_P( SDLGPUDevice2DTest, DestroysAndRecreatesMeshes ) {
+TEST_P( SDLGPURenderSystem2DTest, DestroysAndRecreatesMeshes ) {
   const WindowID window = OpenHidden();
   RenderFrame( window, SOME_INSTANCES );
 
   // The triangle's slot gets a square under a new ID.
-  device->DestroyMesh( TRIANGLE );
+  device->DiscardMesh( TRIANGLE );
   const MeshID square = MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 );
-  device->CreateMesh( square, SQUARE_POSITIONS, SQUARE_INDICES );
+  device->UploadMesh( square, SQUARE_POSITIONS, SQUARE_INDICES );
 
   const std::vector<uint8_t> image = RenderImage( { Instance( square, { 0, 0 }, { 4, 4 }, GREEN ) } );
   EXPECT_EQ( WorldPixel( image, 0, 1.5f ), GREEN ); // Where the triangle's slope would not reach.
@@ -769,7 +773,7 @@ TEST_P( SDLGPUDevice2DTest, DestroysAndRecreatesMeshes ) {
   // Destroying a mesh mid-frame does not disturb what is already drawn; the geometry is compacted and drawn again.
   device->BeginFrame();
   Target( window ).Render( View2D{ .zoom = 10 }, std::vector{ Instance( SQUARE, { 0, 0 }, { 2, 2 }, RED ), Instance( square, { 1, 1 }, { 1, 1 }, GREEN ) } );
-  device->DestroyMesh( SQUARE );
+  device->DiscardMesh( SQUARE );
   Target( window ).Render( View2D{ .zoom = 10 }, std::vector{ Instance( square, { 0, 0 }, { 1, 1 }, BLUE ) } );
   device->EndFrame();
 
@@ -778,24 +782,24 @@ TEST_P( SDLGPUDevice2DTest, DestroysAndRecreatesMeshes ) {
   EXPECT_EQ( WorldPixel( after, 2.5f, 2.5f ), BLACK );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsForInstancesOfAStaleMeshID ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsForInstancesOfAStaleMeshID ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
-  device->DestroyMesh( TRIANGLE );
-  device->CreateMesh( MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 ), SQUARE_POSITIONS, SQUARE_INDICES );
+  device->DiscardMesh( TRIANGLE );
+  device->UploadMesh( MeshIDAllocator::MakeID( MeshIDAllocator::IndexOf( TRIANGLE ), 1 ), SQUARE_POSITIONS, SQUARE_INDICES );
   EXPECT_FAILURE( RenderImage( { Instance( TRIANGLE, { 0, 0 }, { 1, 1 }, RED ) } ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDestroy ) {
+TEST_P( SDLGPURenderSystem2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDestroy ) {
   const WindowID window = OpenHidden();
   const size_t   before = device->StoredVertexCount();
 
   for ( uint32_t generation = 0; generation < 200; ++generation ) {
     const MeshID mesh = MeshIDAllocator::MakeID( 3, generation );
-    device->CreateMesh( mesh, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
+    device->UploadMesh( mesh, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
     RenderFrame( window, { Instance( mesh, { 0, 0 }, { 1, 1 }, RED ), Instance( SQUARE, { 1, 1 }, { 1, 1 }, BLUE ) } );
-    device->DestroyMesh( mesh );
+    device->DiscardMesh( mesh );
     EXPECT_LE( device->StoredVertexCount(), 2 * before + TRIANGLE_POSITIONS.size() );
   }
 
@@ -810,7 +814,7 @@ namespace {
 
 // Returns the antialiasing option's choices.
 const std::vector<skye::MenuText> & AntialiasingChoices( skye::Options & options ) {
-  return std::get<ChoiceDomain>( options.Descriptors()[SDLGPUDevice2D::ANTIALIASING].domain ).choices;
+  return std::get<ChoiceDomain>( options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].domain ).choices;
 }
 
 // Returns the antialiasing choice with the key, or nothing if it is not offered.
@@ -844,22 +848,22 @@ const auto ROTATED_SQUARE = std::vector{ Instance( SQUARE, { 0, 0 }, { 6, 6 }, R
 
 }
 
-TEST_P( SDLGPUDevice2DTest, DescribesItsOptions ) {
+TEST_P( SDLGPURenderSystem2DTest, DescribesItsOptions ) {
   skye::Options & options = device->GetOptions();
   EXPECT_EQ( device->BackendID(), "sdl_gpu" );
   ASSERT_EQ( options.Descriptors().size(), 2u );
 
-  const skye::OptionDescriptor & antialiasing = options.Descriptors()[SDLGPUDevice2D::ANTIALIASING];
-  EXPECT_EQ( antialiasing.text, ( skye::MenuText{ .key = std::string{ SDLGPUDevice2D::ANTIALIASING_KEY }, .label = std::string{ SDLGPUDevice2D::ANTIALIASING_LABEL } } ) );
+  const skye::OptionDescriptor & antialiasing = options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING];
+  EXPECT_EQ( antialiasing.text, ( skye::MenuText{ .key = std::string{ SDLGPURenderSystem2D::ANTIALIASING_KEY }, .label = std::string{ SDLGPURenderSystem2D::ANTIALIASING_LABEL } } ) );
   EXPECT_NO_THROW( skye::ValidateDescriptor( antialiasing ) );
-  EXPECT_EQ( skye::FindOption( options, SDLGPUDevice2D::ANTIALIASING_KEY ), SDLGPUDevice2D::ANTIALIASING );
+  EXPECT_EQ( skye::FindOption( options, SDLGPURenderSystem2D::ANTIALIASING_KEY ), SDLGPURenderSystem2D::ANTIALIASING );
 
-  const skye::OptionDescriptor & vsync = options.Descriptors()[SDLGPUDevice2D::VSYNC];
-  EXPECT_EQ( vsync.text, ( skye::MenuText{ .key = std::string{ SDLGPUDevice2D::VSYNC_KEY }, .label = std::string{ SDLGPUDevice2D::VSYNC_LABEL } } ) );
+  const skye::OptionDescriptor & vsync = options.Descriptors()[SDLGPURenderSystem2D::VSYNC];
+  EXPECT_EQ( vsync.text, ( skye::MenuText{ .key = std::string{ SDLGPURenderSystem2D::VSYNC_KEY }, .label = std::string{ SDLGPURenderSystem2D::VSYNC_LABEL } } ) );
   EXPECT_EQ( vsync.domain, skye::OptionDomain{ skye::BoolDomain{} } );
   EXPECT_EQ( vsync.defaultValue, skye::OptionValue{ true } );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
-  EXPECT_EQ( skye::FindOption( options, SDLGPUDevice2D::VSYNC_KEY ), SDLGPUDevice2D::VSYNC );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( skye::FindOption( options, SDLGPURenderSystem2D::VSYNC_KEY ), SDLGPURenderSystem2D::VSYNC );
 
   // Off always comes first; the rest are MSAA counts in increasing order, each labelled.
   const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
@@ -871,7 +875,7 @@ TEST_P( SDLGPUDevice2DTest, DescribesItsOptions ) {
     EXPECT_EQ( choices[msaa4->index].label, "MSAA 4x" );
 }
 
-TEST_P( SDLGPUDevice2DTest, OffersOnlySampleCountsTheGPUSupports ) {
+TEST_P( SDLGPURenderSystem2DTest, OffersOnlySampleCountsTheGPUSupports ) {
   skye::Options & options = device->GetOptions();
   for ( const uint32_t samples : { 2u, 4u, 8u } )
     EXPECT_EQ( AntialiasingChoice( options, "msaa" + std::to_string( samples ) ).has_value(), DeviceSupportsSamples( samples ) ) << samples;
@@ -879,7 +883,7 @@ TEST_P( SDLGPUDevice2DTest, OffersOnlySampleCountsTheGPUSupports ) {
   // Each one offered draws, at exactly its count.
   const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
   for ( uint32_t index = 0; index < choices.size(); ++index ) {
-    options.Set( SDLGPUDevice2D::ANTIALIASING, OptionChoice{ index } );
+    options.Set( SDLGPURenderSystem2D::ANTIALIASING, OptionChoice{ index } );
     EXPECT_EQ( device->SampleCount(), SamplesOf( choices[index].key ) );
 
     const std::vector<uint8_t> image = RenderImage( ROTATED_SQUARE );
@@ -888,21 +892,21 @@ TEST_P( SDLGPUDevice2DTest, OffersOnlySampleCountsTheGPUSupports ) {
   }
 }
 
-TEST_P( SDLGPUDevice2DTest, DefaultsToMSAA4OrTheMostBelowIt ) {
+TEST_P( SDLGPURenderSystem2DTest, DefaultsToMSAA4OrTheMostBelowIt ) {
   skye::Options &                     options = device->GetOptions();
   const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
-  const auto &                        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPUDevice2D::ANTIALIASING].defaultValue );
+  const auto &                        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].defaultValue );
 
   // The default is the last choice with at most 4 samples.
   auto expected = uint32_t{ 0 };
   for ( uint32_t index = 0; index < choices.size(); ++index )
     if ( SamplesOf( choices[index].key ) <= 4 ) expected = index;
   EXPECT_EQ( initial.index, expected );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::ANTIALIASING ), skye::OptionValue{ initial } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::ANTIALIASING ), skye::OptionValue{ initial } );
   EXPECT_EQ( device->SampleCount(), SamplesOf( choices[expected].key ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, ChangesAntialiasingBetweenFrames ) {
+TEST_P( SDLGPURenderSystem2DTest, ChangesAntialiasingBetweenFrames ) {
   skye::Options &                   options = device->GetOptions();
   const std::optional<OptionChoice> msaa    = AntialiasingChoice( options, "msaa4" );
   if ( !msaa ) GTEST_SKIP() << "No MSAA 4x here.";
@@ -912,18 +916,18 @@ TEST_P( SDLGPUDevice2DTest, ChangesAntialiasingBetweenFrames ) {
   const WindowID window = OpenShown();
   ASSERT_TRUE( RenderUntilTargetsFit( window ) );
 
-  options.Set( SDLGPUDevice2D::ANTIALIASING, off );
+  options.Set( SDLGPURenderSystem2D::ANTIALIASING, off );
   EXPECT_EQ( device->SampleCount(), 1u );
   EXPECT_EQ( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 0u );
   EXPECT_TRUE( RenderUntilTargetsFit( window ) );
 
-  options.Set( SDLGPUDevice2D::ANTIALIASING, *msaa );
+  options.Set( SDLGPURenderSystem2D::ANTIALIASING, *msaa );
   EXPECT_EQ( device->SampleCount(), 4u );
   EXPECT_GT( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 50u );
   EXPECT_TRUE( RenderUntilTargetsFit( window ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, DefersChangesMadeDuringAFrameUntilItEnds ) {
+TEST_P( SDLGPURenderSystem2DTest, DefersChangesMadeDuringAFrameUntilItEnds ) {
   skye::Options & options = device->GetOptions();
   const auto      off     = *AntialiasingChoice( options, "off" );
   const uint32_t  before  = device->SampleCount();
@@ -932,11 +936,11 @@ TEST_P( SDLGPUDevice2DTest, DefersChangesMadeDuringAFrameUntilItEnds ) {
   const WindowID window = OpenHidden();
   device->BeginFrame();
   Target( window ).Render( View2D{ .zoom = 10 }, SOME_INSTANCES );
-  options.Set( SDLGPUDevice2D::ANTIALIASING, off );
-  options.Set( SDLGPUDevice2D::VSYNC, false );
+  options.Set( SDLGPURenderSystem2D::ANTIALIASING, off );
+  options.Set( SDLGPURenderSystem2D::VSYNC, false );
 
   // Read back at once, but the frame finishes the way it started.
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::ANTIALIASING ), skye::OptionValue{ off } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::ANTIALIASING ), skye::OptionValue{ off } );
   EXPECT_EQ( device->SampleCount(), before );
   EXPECT_NO_THROW( Target( window ).Render( View2D{ .zoom = 20 }, SOME_INSTANCES ) );
   device->EndFrame();
@@ -945,15 +949,15 @@ TEST_P( SDLGPUDevice2DTest, DefersChangesMadeDuringAFrameUntilItEnds ) {
   EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
 }
 
-TEST_P( SDLGPUDevice2DTest, SwitchesVsyncOffAndOn ) {
+TEST_P( SDLGPURenderSystem2DTest, SwitchesVsyncOffAndOn ) {
   skye::Options & options = device->GetOptions();
   const WindowID  window  = OpenShown();
   ASSERT_TRUE( RenderUntilTargetsFit( window ) );
   EXPECT_EQ( Target( window ).WaitsForVsync(), true );
   EXPECT_EQ( Target( OpenHidden() ).WaitsForVsync(), std::nullopt ); // Not claimed yet.
 
-  options.Set( SDLGPUDevice2D::VSYNC, false );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ false } );
+  options.Set( SDLGPURenderSystem2D::VSYNC, false );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ false } );
   for ( int frame = 0; frame < 3; ++frame )
     EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
   EXPECT_TRUE( Target( window ).WaitsForVsync().has_value() );
@@ -963,27 +967,27 @@ TEST_P( SDLGPUDevice2DTest, SwitchesVsyncOffAndOn ) {
   EXPECT_TRUE( RenderUntilTargetsFit( later ) );
   EXPECT_EQ( Target( later ).WaitsForVsync(), Target( window ).WaitsForVsync() );
 
-  options.Set( SDLGPUDevice2D::VSYNC, true );
+  options.Set( SDLGPURenderSystem2D::VSYNC, true );
   EXPECT_NO_THROW( RenderFrame( window, SOME_INSTANCES ) );
   EXPECT_EQ( Target( window ).WaitsForVsync(), true );
   EXPECT_EQ( Target( later ).WaitsForVsync(), true );
 }
 
-TEST_P( SDLGPUDevice2DTest, FailsForInvalidOptionValues ) {
+TEST_P( SDLGPURenderSystem2DTest, FailsForInvalidOptionValues ) {
   skye::Options &         options = device->GetOptions();
-  const skye::OptionValue before  = options.Get( SDLGPUDevice2D::ANTIALIASING );
+  const skye::OptionValue before  = options.Get( SDLGPURenderSystem2D::ANTIALIASING );
   const auto              count   = static_cast<uint32_t>( AntialiasingChoices( options ).size() );
   const uint32_t          samples = device->SampleCount();
 
-  EXPECT_THROW( options.Set( SDLGPUDevice2D::ANTIALIASING, OptionChoice{ count } ), Failure );
-  EXPECT_THROW( options.Set( SDLGPUDevice2D::ANTIALIASING, true ), Failure );
-  EXPECT_THROW( options.Set( SDLGPUDevice2D::ANTIALIASING, int64_t{ 4 } ), Failure );
-  EXPECT_THROW( options.Set( SDLGPUDevice2D::VSYNC, OptionChoice{ 0 } ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderSystem2D::ANTIALIASING, OptionChoice{ count } ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderSystem2D::ANTIALIASING, true ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderSystem2D::ANTIALIASING, int64_t{ 4 } ), Failure );
+  EXPECT_THROW( options.Set( SDLGPURenderSystem2D::VSYNC, OptionChoice{ 0 } ), Failure );
   EXPECT_THROW( options.Set( 2, true ), Failure );
   EXPECT_FAILURE( options.Get( 2 ) );
 
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::ANTIALIASING ), before );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::ANTIALIASING ), before );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_EQ( device->SampleCount(), samples );
 }
 
@@ -994,30 +998,61 @@ constexpr std::string_view CONFIG_PATH = "config/graphics/sdl_gpu.ini";
 
 // Returns the samples per pixel of the antialiasing option's default.
 uint32_t DefaultSamples( skye::Options & options ) {
-  const auto &        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPUDevice2D::ANTIALIASING].defaultValue );
+  const auto &        initial = std::get<OptionChoice>( options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].defaultValue );
   const std::string & key     = AntialiasingChoices( options )[initial.index].key;
   return key == "off" ? 1u : static_cast<uint32_t>( std::stoul( key.substr( 4 ) ) ); // "msaa4" and the like.
 }
 
 }
 
-TEST_P( SDLGPUDevice2DTest, KeepsItsConfigInItsOwnFile ) {
+TEST_P( SDLGPURenderSystem2DTest, DrawsAWindowForOneRenderSystemAtATime ) {
+  auto           otherStorage  = MockStorage{};
+  auto           otherConfig   = ConfigManager{ otherStorage };
+  auto           otherEntities = EntityRegistry{};
+  auto           other         = SDLGPURenderSystem2D{ otherEntities, *windows, otherConfig };
+  const WindowID window        = OpenHidden();
+  const auto     camera        = registry.CreateEntity();
+  const auto     otherCamera   = otherEntities.CreateEntity();
+  device->AddComponent( camera, skye::gfx::Camera2D{ .window = window } );
+
+  EXPECT_THROW( other.AddComponent( otherCamera, skye::gfx::Camera2D{ .window = window } ), Failure );
+  EXPECT_THROW( windows->CloseWindow( window ), Failure );
+
+  device->RemoveComponent<skye::gfx::Camera2D>( camera );
+  EXPECT_NO_THROW( other.AddComponent( otherCamera, skye::gfx::Camera2D{ .window = window } ) );
+}
+
+TEST_P( SDLGPURenderSystem2DTest, IsMadeByItsChoiceOnlyForAnSDLWindowManager ) {
+  auto otherStorage = MockStorage{};
+  auto otherConfig  = ConfigManager{ otherStorage };
+  auto entities     = EntityRegistry{};
+  auto mockWindows  = skye::testing::MockWindowManager{};
+
+  EXPECT_EQ( skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.name, "sdl_gpu" );
+  EXPECT_THROW( ( skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.create( entities, mockWindows, otherConfig ) ), Failure );
+
+  const std::unique_ptr<skye::gfx::RenderSystem2D> made = skye::gfx::SDL_GPU_RENDER_SYSTEM_2D.create( entities, *windows, otherConfig );
+  EXPECT_EQ( made->BackendID(), "sdl_gpu" );
+}
+
+TEST_P( SDLGPURenderSystem2DTest, KeepsItsConfigInItsOwnFile ) {
   EXPECT_EQ( skye::gfx::GraphicsConfigName( device->BackendID() ), "graphics.sdl_gpu" );
   EXPECT_EQ( config.PathFor( "graphics.sdl_gpu" ), CONFIG_PATH );
   EXPECT_TRUE( config.IsTaken( "graphics.sdl_gpu" ) );
   EXPECT_TRUE( device->TakeConfigMessages().empty() );
 
   // One device of a backend per config manager.
-  EXPECT_THROW( ( SDLGPUDevice2D{ *windows, config } ), Failure );
+  auto otherRegistry = EntityRegistry{};
+  EXPECT_THROW( ( SDLGPURenderSystem2D{ otherRegistry, *windows, config } ), Failure );
 }
 
-TEST_P( SDLGPUDevice2DTest, UsesTheSavedOptionsFromConstruction ) {
+TEST_P( SDLGPURenderSystem2DTest, UsesTheSavedOptionsFromConstruction ) {
   storage.PutFile( CONFIG_PATH, "antialiasing = off\nvsync = false\n" );
   RecreateDevice();
 
   skye::Options & options = device->GetOptions();
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::ANTIALIASING ), skye::OptionValue{ *AntialiasingChoice( options, "off" ) } );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ false } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::ANTIALIASING ), skye::OptionValue{ *AntialiasingChoice( options, "off" ) } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ false } );
   EXPECT_TRUE( device->TakeConfigMessages().empty() );
 
   // In use from the first frame.
@@ -1028,25 +1063,25 @@ TEST_P( SDLGPUDevice2DTest, UsesTheSavedOptionsFromConstruction ) {
   EXPECT_TRUE( Target( window ).WaitsForVsync().has_value() );
 }
 
-TEST_P( SDLGPUDevice2DTest, UsesASavedSampleCountFromConstruction ) {
+TEST_P( SDLGPURenderSystem2DTest, UsesASavedSampleCountFromConstruction ) {
   if ( !DeviceSupportsSamples( 2 ) ) GTEST_SKIP() << "No MSAA 2x here.";
   storage.PutFile( CONFIG_PATH, "antialiasing = msaa2\n" );
   RecreateDevice();
 
   EXPECT_EQ( device->SampleCount(), 2u );
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_GT( CountPartialReds( RenderImage( ROTATED_SQUARE ) ), 0u );
 }
 
-TEST_P( SDLGPUDevice2DTest, KeepsTheDefaultsForInvalidOrUnsupportedSavedValues ) {
+TEST_P( SDLGPURenderSystem2DTest, KeepsTheDefaultsForInvalidOrUnsupportedSavedValues ) {
   // MSAA 16x is never offered; MSAA 8x stands in for it where the GPU lacks that too.
   const std::string unsupported = DeviceSupportsSamples( 8 ) ? "msaa16" : "msaa8";
   storage.PutFile( CONFIG_PATH, "antialiasing = " + unsupported + "\nvsync = maybe\nshadows = high\n" );
   RecreateDevice();
 
   skye::Options & options = device->GetOptions();
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::ANTIALIASING ), options.Descriptors()[SDLGPUDevice2D::ANTIALIASING].defaultValue );
-  EXPECT_EQ( options.Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::ANTIALIASING ), options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].defaultValue );
+  EXPECT_EQ( options.Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_EQ( device->SampleCount(), DefaultSamples( options ) );
 
   const std::vector<std::string> messages = device->TakeConfigMessages();
@@ -1057,42 +1092,42 @@ TEST_P( SDLGPUDevice2DTest, KeepsTheDefaultsForInvalidOrUnsupportedSavedValues )
   EXPECT_TRUE( device->TakeConfigMessages().empty() ); // Taken once.
 }
 
-TEST_P( SDLGPUDevice2DTest, ReportsAMalformedSavedLine ) {
+TEST_P( SDLGPURenderSystem2DTest, ReportsAMalformedSavedLine ) {
   storage.PutFile( CONFIG_PATH, "this is not an entry\nvsync = false\n" );
   RecreateDevice();
 
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ false } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ false } );
   const std::vector<std::string> messages = device->TakeConfigMessages();
   ASSERT_EQ( messages.size(), 1u );
   EXPECT_TRUE( messages[0].contains( CONFIG_PATH ) ) << messages[0];
 }
 
-TEST_P( SDLGPUDevice2DTest, SavesTheOptionsThatDifferFromTheDefaults ) {
+TEST_P( SDLGPURenderSystem2DTest, SavesTheOptionsThatDifferFromTheDefaults ) {
   skye::Options & options = device->GetOptions();
-  options.Set( SDLGPUDevice2D::VSYNC, false );
+  options.Set( SDLGPURenderSystem2D::VSYNC, false );
   ASSERT_TRUE( device->SaveConfig() );
   EXPECT_EQ( storage.FileContents( CONFIG_PATH ), "vsync = false\n" );
 
   const OptionChoice off = *AntialiasingChoice( options, "off" );
   if ( DefaultSamples( options ) == 1 ) GTEST_SKIP() << "No MSAA here, so off is the default.";
-  options.Set( SDLGPUDevice2D::ANTIALIASING, off );
+  options.Set( SDLGPURenderSystem2D::ANTIALIASING, off );
   ASSERT_TRUE( device->SaveConfig() );
   EXPECT_EQ( storage.FileContents( CONFIG_PATH ), "antialiasing = off\nvsync = false\n" );
 
   // A new device reads back what was saved.
   RecreateDevice();
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::ANTIALIASING ), skye::OptionValue{ off } );
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ false } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::ANTIALIASING ), skye::OptionValue{ off } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ false } );
   EXPECT_EQ( device->SampleCount(), 1u );
 }
 
-TEST_P( SDLGPUDevice2DTest, RestoresTheDefaultsAndRemovesOnlyItsFile ) {
+TEST_P( SDLGPURenderSystem2DTest, RestoresTheDefaultsAndRemovesOnlyItsFile ) {
   storage.PutFile( "config/controls.ini", "jump = space\n" );
   storage.PutFile( CONFIG_PATH, "antialiasing = off\nvsync = false\n" );
   RecreateDevice();
 
   ASSERT_TRUE( device->RestoreDefaults() );
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_EQ( device->SampleCount(), DefaultSamples( device->GetOptions() ) );
   EXPECT_FALSE( storage.HasFile( CONFIG_PATH ) );
   EXPECT_EQ( storage.FileContents( "config/controls.ini" ), "jump = space\n" );
@@ -1100,15 +1135,15 @@ TEST_P( SDLGPUDevice2DTest, RestoresTheDefaultsAndRemovesOnlyItsFile ) {
 
   // So the defaults come back after a restart too.
   RecreateDevice();
-  EXPECT_EQ( device->GetOptions().Get( SDLGPUDevice2D::VSYNC ), skye::OptionValue{ true } );
+  EXPECT_EQ( device->GetOptions().Get( SDLGPURenderSystem2D::VSYNC ), skye::OptionValue{ true } );
   EXPECT_EQ( device->SampleCount(), DefaultSamples( device->GetOptions() ) );
   EXPECT_TRUE( device->TakeConfigMessages().empty() );
 }
 
-TEST_P( SDLGPUDevice2DTest, WritesNothingUntilAskedTo ) {
+TEST_P( SDLGPURenderSystem2DTest, WritesNothingUntilAskedTo ) {
   skye::Options & options = device->GetOptions();
-  options.Set( SDLGPUDevice2D::VSYNC, false );
-  options.Set( SDLGPUDevice2D::ANTIALIASING, *AntialiasingChoice( options, "off" ) );
+  options.Set( SDLGPURenderSystem2D::VSYNC, false );
+  options.Set( SDLGPURenderSystem2D::ANTIALIASING, *AntialiasingChoice( options, "off" ) );
   RenderFrame( OpenHidden(), SOME_INSTANCES );
   targets.clear();
   device.reset();

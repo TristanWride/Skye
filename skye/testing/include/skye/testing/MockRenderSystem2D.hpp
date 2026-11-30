@@ -1,10 +1,11 @@
 #pragma once
 
 #include "skye/Config.hpp"
+#include "skye/Entity.hpp"
 #include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
-#include "skye/gfx/GraphicsDevice2D.hpp"
 #include "skye/gfx/MeshID.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/gfx/RenderTarget2D.hpp"
 #include "skye/testing/FakeOptions.hpp"
 #include "skye/testing/MockWindowManager.hpp"
@@ -23,7 +24,7 @@
 
 namespace skye::testing {
 
-class MockGraphicsDevice2D;
+class MockRenderSystem2D;
 
 // One Render() call.
 struct MockRenderCall {
@@ -33,17 +34,17 @@ struct MockRenderCall {
   const gfx::MeshInstance *      data = nullptr; // The span's data pointer, to check where the caller kept them.
 };
 
-// RenderTarget2D that draws nothing and records its Render() calls. Made by MockGraphicsDevice2D::CreateWindowTarget(),
-// and fails like a real target on Render() outside a frame and on instances of meshes the device does not have.
+// RenderTarget2D that draws nothing and records its Render() calls. Made by MockRenderSystem2D::CreateWindowTarget(),
+// and fails like a real target on Render() outside a frame and on instances of meshes the render system does not have.
 class MockRenderTarget2D final : public gfx::RenderTarget2D {
 private:
-  MockGraphicsDevice2D &      device_;
+  MockRenderSystem2D &      device_;
   WindowID                    window_ = 0;
   std::vector<MockRenderCall> calls_;
 
 public:
   // Registers with the device.
-  explicit MockRenderTarget2D( MockGraphicsDevice2D & device, WindowID window );
+  explicit MockRenderTarget2D( MockRenderSystem2D & device, WindowID window );
 
   MockRenderTarget2D( const MockRenderTarget2D & )             = delete;
   MockRenderTarget2D & operator=( const MockRenderTarget2D & ) = delete;
@@ -62,22 +63,30 @@ public:
   [[nodiscard]] std::span<const MockRenderCall> Calls() const noexcept;
 };
 
-// GraphicsDevice2D that draws nothing and records its meshes and what its targets were asked to draw, frame by frame,
-// for tests of code that renders (such as gfx::RenderSystem). It knows no windows unless told to (see
-// ObserveWindows()), so it makes targets for any window ID; it still fails, as a real backend does, on EndFrame()
-// outside a frame, on BeginFrame() inside one, on invalid mesh geometry or IDs, and on instances of meshes it does not
-// have. Its backend ID is BACKEND_ID, and its options are whichever a test describes (none by default), held by a
+// RenderSystem2D that draws nothing and records its meshes and what its targets were asked to draw, frame by frame,
+// for tests of code that renders. As with every render system, a window it makes a target for is claimed with the
+// MockWindowManager, so it fails for a window that is not open or is drawn by another render system, and closing the
+// window while it has a target fails. It also fails, as a real backend does, on EndFrame() outside a frame, on
+// BeginFrame() inside one, on invalid mesh geometry or IDs, and on instances of meshes it does not have. Like the SDL
+// one, its hooks (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are public, so tests
+// can drive it directly. Its backend ID is BACKEND_ID, and its options are whichever a test describes (none by default), held by a
 // FakeOptions.
 // Given a config manager, it keeps its options in its own config file ("graphics.mock") as real backends do: loaded at
 // construction, saved by SaveConfig() and removed by RestoreDefaults(). Without one it has no file: SaveConfig() writes
 // nothing and RestoreDefaults() only resets the options.
-class MockGraphicsDevice2D final : public gfx::GraphicsDevice2D, private MockWindowObserver {
+class MockRenderSystem2D final : public gfx::RenderSystem2D {
 public:
   static constexpr std::string_view BACKEND_ID = "mock";
 
   using RenderCall = MockRenderCall;
 
-  // A live mesh's geometry, copied from CreateMesh().
+  // What was still alive in a render system once its destructor had released everything: all zero if it did.
+  struct Leftovers {
+    size_t meshes  = 0;
+    size_t targets = 0;
+  };
+
+  // A live mesh's geometry, copied from UploadMesh().
   struct Mesh {
     std::vector<std::array<float, 2>> positions;
     std::vector<uint32_t>             indices;
@@ -98,27 +107,28 @@ private:
   std::vector<std::string>             configMessages_;
   std::vector<MockRenderTarget2D *>    targets_; // The live targets, not owned.
   size_t                               targetsMade_{ 0 };
-  MockWindowManager *                  windows_{ nullptr };
+  MockWindowManager &                  windows_;
+  Leftovers *                          leftovers_{ nullptr };
 
 public:
-  // Starts with no meshes and no frames recorded, and with the options described, by ID, and no config file. Fails if
-  // a descriptor is invalid or a key repeats.
-  explicit MockGraphicsDevice2D( std::span<const OptionDescriptor> options = {} );
+  // Starts with no meshes and no frames recorded, and with the options described, by ID, and no config file. Registers
+  // the components with the registry. Fails if a descriptor is invalid or a key repeats. The registry and window
+  // manager must outlive it.
+  explicit MockRenderSystem2D( EntityRegistry & registry, MockWindowManager & windows, std::span<const OptionDescriptor> options = {} );
 
   // Starts as the other constructor does, then registers its config file with the config manager and loads the options
-  // from it. Fails as the other does, or if another mock device uses the config manager, which must outlive it.
-  explicit MockGraphicsDevice2D( ConfigManager & config, std::span<const OptionDescriptor> options = {} );
+  // from it. Fails as the other does, or if another mock render system uses the config manager, which must outlive it.
+  explicit MockRenderSystem2D( EntityRegistry & registry, MockWindowManager & windows, ConfigManager & config, std::span<const OptionDescriptor> options = {} );
 
-  MockGraphicsDevice2D( const MockGraphicsDevice2D & )             = delete;
-  MockGraphicsDevice2D & operator=( const MockGraphicsDevice2D & ) = delete;
+  MockRenderSystem2D( const MockRenderSystem2D & )             = delete;
+  MockRenderSystem2D & operator=( const MockRenderSystem2D & ) = delete;
 
-  // Stops observing the windows, if it did.
-  ~MockGraphicsDevice2D() override;
+  // Destroys the targets and meshes (see RenderSystem2D::ReleaseResources()), then reports what is left, if asked to.
+  ~MockRenderSystem2D() override;
 
-  // Makes the device know the windows: from now on CreateWindowTarget() fails for a window that is not open (in debug
-  // builds, where IDs are generational), and closing a window that has a target fails, as the SDL device does. The
-  // manager must outlive the device. Fails if it already observes windows.
-  void ObserveWindows( MockWindowManager & windows );
+  // Makes the destructor store in the leftovers how many meshes and targets were still alive after it released
+  // everything, so a test can check that it did. The leftovers must outlive this system.
+  void ReportLeftoversTo( Leftovers & leftovers ) noexcept;
 
   // Returns BACKEND_ID.
   [[nodiscard]] std::string_view BackendID() const noexcept override;
@@ -138,10 +148,10 @@ public:
   [[nodiscard]] std::vector<std::string> TakeConfigMessages() override;
 
   // Records the mesh. Fails if the ID is 0 or in use, or the geometry is invalid.
-  void CreateMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
+  void UploadMesh( gfx::MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
 
   // Forgets the mesh. Fails if there is no such mesh.
-  void DestroyMesh( gfx::MeshID mesh ) override;
+  void DiscardMesh( gfx::MeshID mesh ) override;
 
   // Starts recording a frame. Fails if a frame is already started.
   void BeginFrame() override;
@@ -149,8 +159,7 @@ public:
   // Ends the frame. Fails if no frame is started.
   void EndFrame() override;
 
-  // Makes a MockRenderTarget2D for the window. Fails if the device observes windows and the window is not open (in
-  // debug builds).
+  // Makes a MockRenderTarget2D for the window. Fails if the window is not open (in debug builds).
   [[nodiscard]] std::unique_ptr<gfx::RenderTarget2D> CreateWindowTarget( WindowID window ) override;
 
   // Returns how many meshes are alive.
@@ -183,10 +192,6 @@ public:
 
   // Returns the Render() calls of the latest ended frame. Fails if no frame has ended.
   [[nodiscard]] std::span<const RenderCall> LastFrame() const;
-
-private:
-  // Fails if the window has a target.
-  void OnWindowClosing( WindowID window ) override;
 };
 
 }

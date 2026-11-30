@@ -4,11 +4,11 @@
 #include "skye/Event.hpp"
 #include "skye/FrameTime.hpp"
 #include "skye/Util.hpp"
-#include "skye/gfx/RenderSystem.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
 #include "skye/sdl/SDLClock.hpp"
-#include "skye/sdl/SDLGPUDevice2D.hpp"
+#include "skye/sdl/SDLGPURenderSystem2D.hpp"
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLStorage.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
@@ -19,6 +19,7 @@
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
 
+#include <array>
 #include <cstddef>
 #include <exception>
 #include <memory>
@@ -26,6 +27,14 @@
 #include <string>
 
 namespace skye {
+
+namespace {
+
+// The 2D render systems this platform has, the first being the default. Listed here, not registered when the program
+// starts, so the choice is plain data.
+constexpr auto RENDER_SYSTEMS_2D = std::array{ gfx::SDL_GPU_RENDER_SYSTEM_2D };
+
+}
 
 // Runs the game's App under SDL's main callbacks, which delegate to it. A class rather than code in the callbacks so
 // that PlatformKey can befriend it. Owns the engine services and the app; SDL holds it as SDL_AppInit()'s appstate.
@@ -42,10 +51,9 @@ private:
   window::SDLWindowManager windows_; // Initialises SDL's video subsystem, making this the main thread.
   input::SDLInputService   service_{ windows_ };
   input::InputSystem       input_{ registry_, service_, config_ };
-  gfx::SDLGPUDevice2D      device_{ windows_, config_ }; // Reads its saved options itself.
-  gfx::RenderSystem        render_{ registry_, device_ };
-  AppContext               context_{ registry_, events_, input_, windows_, render_, config_, clock_ };
-  std::unique_ptr<App>     app_;
+  std::unique_ptr<gfx::RenderSystem2D> render_; // The saved choice among the SDL layer's; reads its saved options itself.
+  AppContext                           context_;
+  std::unique_ptr<App>                 app_;
 
 public:
   // Creates the engine services, each reading its own saved config, then creates the game's app and logs what the
@@ -63,13 +71,15 @@ public:
   [[nodiscard]] AppResult Iterate();
 
 private:
-  // Logs what the graphics device and the input system skipped of their saved config since the last call. The device reports
+  // Logs what the render system and the input system skipped of their saved config since the last call. The render system reports
   // only what it skipped when created; the input system reads the saved controls when created and applies them as the
   // app creates its inputs, which may happen at any time.
   void LogConfigMessages();
 };
 
-SDLAppRunner::SDLAppRunner( std::span<char * const> args ) {
+SDLAppRunner::SDLAppRunner( std::span<char * const> args )
+  : render_{ gfx::FindRenderSystem2D( RENDER_SYSTEMS_2D, registry_, windows_, config_ ) }
+  , context_{ registry_, events_, input_, windows_, *render_, config_, clock_ } {
   app_ = CreateApp( context_, args );
   LogConfigMessages();
   if ( app_ == nullptr ) util::Fail( "CreateApp() returned no app" );
@@ -90,12 +100,12 @@ AppResult SDLAppRunner::Iterate() {
   events_.ProcessEvents();
   const AppResult result = app_->Iterate( frame );
   LogConfigMessages();
-  if ( result == AppResult::Continue ) render_.Render();
+  if ( result == AppResult::Continue ) render_->Render();
   return result;
 }
 
 void SDLAppRunner::LogConfigMessages() {
-  for ( const std::string & message : device_.TakeConfigMessages() )
+  for ( const std::string & message : render_->TakeConfigMessages() )
     SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );
   for ( const std::string & message : input_.TakeConfigMessages() )
     SDL_LogWarn( SDL_LOG_CATEGORY_APPLICATION, "%s", message.c_str() );

@@ -87,6 +87,7 @@ WindowID SDLWindowManager::OpenWindow( const WindowDesc & desc ) {
 
 void SDLWindowManager::CloseWindow( WindowID window ) {
   CheckID( window );
+  CheckUnclaimed( window );
   Slot & slot = slots_[ids_.IndexOf( window )];
   NotifyClosing( slot );
   ids_.DestroyID( window );

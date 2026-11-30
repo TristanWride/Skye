@@ -11,8 +11,7 @@ add_library(skye STATIC
   src/OptionsConfig.cpp
   src/SparseSet.cpp
   src/Util.cpp
-  src/gfx/GraphicsDevice2D.cpp
-  src/gfx/RenderSystem.cpp
+  src/gfx/RenderSystem2D.cpp
   src/gfx/RenderTarget2D.cpp
   src/input/ControlNames.cpp
   src/input/InputSystem.cpp
@@ -30,7 +29,7 @@ if (SKYE_BUILD_TESTING)
     testing/src/FakeOptions.cpp
     testing/src/InputDriver.cpp
     testing/src/MockClock.cpp
-    testing/src/MockGraphicsDevice2D.cpp
+    testing/src/MockRenderSystem2D.cpp
     testing/src/MockInputService.cpp
     testing/src/MockStorage.cpp
     testing/src/MockWindowManager.cpp
@@ -45,7 +44,7 @@ endif ()
 # calls SDL itself (initialising it, creating the window) includes and links SDL directly.
 add_library(skye_sdl STATIC
   sdl/src/SDLClock.cpp
-  sdl/src/SDLGPUDevice2D.cpp
+  sdl/src/SDLGPURenderSystem2D.cpp
   sdl/src/SDLInputCodes.cpp
   sdl/src/SDLInputService.cpp
   sdl/src/SDLStorage.cpp
@@ -55,7 +54,7 @@ add_library(skye::sdl ALIAS skye_sdl)
 target_include_directories(skye_sdl PUBLIC sdl/include)
 target_link_libraries(skye_sdl PUBLIC skye::skye PRIVATE SDL3::SDL3)
 
-# SDLGPUDevice2D's shaders, compiled from HLSL at build time with dxc and embedded in the library as a generated
+# SDLGPURenderSystem2D's shaders, compiled from HLSL at build time with dxc and embedded in the library as a generated
 # header. dxc ships with the Vulkan SDK, whose installer may not set VULKAN_SDK for this shell, so every installed SDK
 # is searched too, newest first. It writes SPIR-V (Vulkan) and DXIL (Direct3D 12); the Vulkan SDK's dxc validates and
 # signs DXIL itself, so no separate dxil.dll is needed.

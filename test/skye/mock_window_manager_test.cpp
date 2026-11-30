@@ -288,3 +288,48 @@ TEST_F( MockWindowManagerTest, CheckIDFailsForClosedAndStaleWindows ) {
   EXPECT_NO_THROW( windows.CheckID( reused ) );
   EXPECT_THROW( windows.CheckID( stale ), Failure );
 }
+
+TEST_F( MockWindowManagerTest, ClaimsWindowsForOneOwnerAtATime ) {
+  const WindowID window = windows.OpenWindow( WindowDesc{} );
+  const WindowID other  = windows.OpenWindow( WindowDesc{} );
+  const int      first  = 0;
+  const int      second = 0;
+  EXPECT_FALSE( windows.IsClaimed( window ) );
+
+  windows.ClaimWindow( window, &first );
+  EXPECT_TRUE( windows.IsClaimed( window ) );
+  EXPECT_FALSE( windows.IsClaimed( other ) );
+  EXPECT_THROW( windows.ClaimWindow( window, &second ), Failure );
+  EXPECT_THROW( windows.ClaimWindow( window, &first ), Failure );
+  EXPECT_NO_THROW( windows.ClaimWindow( other, &second ) );
+
+  // Only the owner lets go.
+  EXPECT_THROW( windows.ReleaseWindow( window, &second ), Failure );
+  EXPECT_TRUE( windows.IsClaimed( window ) );
+  windows.ReleaseWindow( window, &first );
+  EXPECT_FALSE( windows.IsClaimed( window ) );
+  EXPECT_THROW( windows.ReleaseWindow( window, &first ), Failure );
+  EXPECT_NO_THROW( windows.ClaimWindow( window, &second ) );
+}
+
+TEST_F( MockWindowManagerTest, FailsToClaimAWindowThatIsNotOpen ) {
+  if constexpr ( !skye::ID_GENERATIONS ) GTEST_SKIP() << "Closed windows are only detected when ID generations are enabled.";
+
+  const WindowID window = windows.OpenWindow( WindowDesc{} );
+  const int      owner  = 0;
+  windows.CloseWindow( window );
+
+  EXPECT_THROW( windows.ClaimWindow( window, &owner ), Failure );
+}
+
+TEST_F( MockWindowManagerTest, FailsToCloseAClaimedWindow ) {
+  const WindowID window = windows.OpenWindow( WindowDesc{} );
+  const int      owner  = 0;
+  windows.ClaimWindow( window, &owner );
+
+  EXPECT_THROW( windows.CloseWindow( window ), Failure );
+  EXPECT_TRUE( windows.IsOpen( window ) );
+
+  windows.ReleaseWindow( window, &owner );
+  EXPECT_NO_THROW( windows.CloseWindow( window ) );
+}

@@ -8,7 +8,7 @@
 #include "skye/WindowID.hpp"
 #include "skye/gfx/Components2D.hpp"
 #include "skye/gfx/MeshID.hpp"
-#include "skye/gfx/RenderSystem.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/input/InputEvent.hpp"
 #include "skye/input/InputSystem.hpp"
 #include "skye/window/WindowManager.hpp"
@@ -73,7 +73,7 @@ public:
 
     // The camera shows 100 window coordinates per world unit. The rectangle is the square scaled to 3 x 2; the
     // triangle is drawn over it, on a higher layer.
-    skye::gfx::RenderSystem & render = context_.render;
+    skye::gfx::RenderSystem2D & render = context_.render;
     render.AddComponent( camera_, skye::gfx::Camera2D{ .window = window_, .zoom = 100, .clearColour = { 0.1f, 0.1f, 0.15f, 1 } } );
     render.AddComponent( rectangle_, skye::gfx::Transform2D{ .scale = { 3, 2 }, .rotation = 0.3f } );
     render.AddComponent( rectangle_, skye::gfx::Mesh2D{ .mesh = square_, .colour = { 0.9f, 0.5f, 0.2f, 1 } } );

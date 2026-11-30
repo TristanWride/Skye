@@ -60,6 +60,7 @@ void MockWindowManager::RemoveObserver( MockWindowObserver & observer ) {
 
 void MockWindowManager::CloseWindow( WindowID window ) {
   MockWindow & state = Get( window );
+  CheckUnclaimed( window );
   for ( MockWindowObserver * observer : observers_ )
     observer->OnWindowClosing( window );
 

@@ -4,12 +4,11 @@
 #include "skye/Util.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/Components2D.hpp"
-#include "skye/gfx/GraphicsDevice2D.hpp"
 #include "skye/gfx/MeshID.hpp"
-#include "skye/gfx/RenderSystem.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/gfx/RenderTarget2D.hpp"
 #include "skye/testing/ExpectFailure.hpp"
-#include "skye/testing/MockGraphicsDevice2D.hpp"
+#include "skye/testing/MockRenderSystem2D.hpp"
 #include "skye/testing/MockWindowManager.hpp"
 #include "skye/window/WindowManager.hpp"
 
@@ -34,10 +33,10 @@ using skye::gfx::Mesh2D;
 using skye::gfx::MeshID;
 using skye::gfx::MeshIDAllocator;
 using skye::gfx::MeshInstance;
-using skye::gfx::RenderSystem;
+using skye::gfx::RenderSystem2D;
 using skye::gfx::Transform2D;
 using skye::gfx::View2D;
-using skye::testing::MockGraphicsDevice2D;
+using skye::testing::MockRenderSystem2D;
 using skye::testing::MockWindowManager;
 using skye::util::Failure;
 using skye::window::WindowDesc;
@@ -50,18 +49,14 @@ const auto SQUARE_INDICES   = std::vector<uint32_t>{ 0, 1, 2, 2, 1, 3 };
 const auto TRIANGLE_POSITIONS = std::vector<std::array<float, 2>>{ { 0, 1 }, { -1, -1 }, { 1, -1 } };
 const auto TRIANGLE_INDICES   = std::vector<uint32_t>{ 0, 1, 2 };
 
-class RenderSystemTest : public ::testing::Test {
+class RenderSystem2DTest : public ::testing::Test {
 protected:
-  EntityRegistry       registry;
-  MockWindowManager    windows; // Before the device, which observes it.
-  MockGraphicsDevice2D device;
-  RenderSystem         render{ registry, device };
-  WindowID             window = windows.OpenWindow( WindowDesc{ .title = "Main" } );
-  MeshID               square = render.CreateMesh( SQUARE_POSITIONS, SQUARE_INDICES );
-
-  RenderSystemTest() {
-    device.ObserveWindows( windows );
-  }
+  EntityRegistry     registry;
+  MockWindowManager  windows;
+  MockRenderSystem2D device{ registry, windows }; // The system under test, recording what it draws.
+  RenderSystem2D &   render = device;
+  WindowID           window = windows.OpenWindow( WindowDesc{ .title = "Main" } );
+  MeshID             square = render.CreateMesh( SQUARE_POSITIONS, SQUARE_INDICES );
 
   // Creates an entity with a Transform2D and a Mesh2D.
   EntityID AddMesh( Transform2D transform, Mesh2D mesh ) {
@@ -94,7 +89,7 @@ constexpr std::array<float, 4> Colour( float id ) {
 
 }
 
-TEST_F( RenderSystemTest, StoresComponents ) {
+TEST_F( RenderSystem2DTest, StoresComponents ) {
   const EntityID entity = registry.CreateEntity();
   EXPECT_FALSE( render.HasComponent<Transform2D>( entity ) );
 
@@ -106,7 +101,7 @@ TEST_F( RenderSystemTest, StoresComponents ) {
   EXPECT_EQ( render.GetComponent<Transform2D>( entity ), ( Transform2D{ .position = { 1, 2 }, .scale = { 3, 4 }, .rotation = 0.5f } ) );
 
   render.GetComponent<Mesh2D>( entity ).layer = 7;
-  const RenderSystem & constRender            = render;
+  const RenderSystem2D & constRender            = render;
   EXPECT_EQ( constRender.GetComponent<Mesh2D>( entity ).layer, 7 );
 
   render.RemoveComponent<Mesh2D>( entity );
@@ -119,7 +114,7 @@ TEST_F( RenderSystemTest, StoresComponents ) {
   EXPECT_FALSE( render.HasComponent<Transform2D>( other ) );
 }
 
-TEST_F( RenderSystemTest, ComponentDefaults ) {
+TEST_F( RenderSystem2DTest, ComponentDefaults ) {
   EXPECT_EQ( Transform2D{}.scale, ( std::array<float, 2>{ 1, 1 } ) );
   EXPECT_EQ( Transform2D{}.rotation, 0.0f );
   EXPECT_EQ( Mesh2D{}.mesh, 0u );
@@ -129,7 +124,7 @@ TEST_F( RenderSystemTest, ComponentDefaults ) {
   EXPECT_EQ( Camera2D{}.clearColour, ( std::array<float, 4>{ 0, 0, 0, 1 } ) );
 }
 
-TEST_F( RenderSystemTest, ForwardsMeshCreationWithItsGeometry ) {
+TEST_F( RenderSystem2DTest, ForwardsMeshCreationWithItsGeometry ) {
   const MeshID triangle = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
 
   EXPECT_NE( square, 0u );
@@ -137,11 +132,11 @@ TEST_F( RenderSystemTest, ForwardsMeshCreationWithItsGeometry ) {
   EXPECT_TRUE( render.IsMeshAlive( square ) );
   EXPECT_TRUE( render.IsMeshAlive( triangle ) );
   ASSERT_EQ( device.MeshCount(), 2u );
-  EXPECT_EQ( device.MeshOf( square ), ( MockGraphicsDevice2D::Mesh{ .positions = SQUARE_POSITIONS, .indices = SQUARE_INDICES } ) );
-  EXPECT_EQ( device.MeshOf( triangle ), ( MockGraphicsDevice2D::Mesh{ .positions = TRIANGLE_POSITIONS, .indices = TRIANGLE_INDICES } ) );
+  EXPECT_EQ( device.MeshOf( square ), ( MockRenderSystem2D::Mesh{ .positions = SQUARE_POSITIONS, .indices = SQUARE_INDICES } ) );
+  EXPECT_EQ( device.MeshOf( triangle ), ( MockRenderSystem2D::Mesh{ .positions = TRIANGLE_POSITIONS, .indices = TRIANGLE_INDICES } ) );
 }
 
-TEST_F( RenderSystemTest, ForwardsMeshDestruction ) {
+TEST_F( RenderSystem2DTest, ForwardsMeshDestruction ) {
   render.DestroyMesh( square );
 
   EXPECT_FALSE( render.IsMeshAlive( square ) );
@@ -149,7 +144,7 @@ TEST_F( RenderSystemTest, ForwardsMeshDestruction ) {
   EXPECT_EQ( device.MeshCount(), 0u );
 }
 
-TEST_F( RenderSystemTest, RejectsInvalidGeometry ) {
+TEST_F( RenderSystem2DTest, RejectsInvalidGeometry ) {
   const auto none     = std::vector<std::array<float, 2>>{};
   const auto noIndex  = std::vector<uint32_t>{};
   const auto partial  = std::vector<uint32_t>{ 0, 1, 2, 0 };
@@ -166,7 +161,7 @@ TEST_F( RenderSystemTest, RejectsInvalidGeometry ) {
   EXPECT_EQ( MeshIDAllocator::IndexOf( next ), MeshIDAllocator::IndexOf( square ) + 1 );
 }
 
-TEST_F( RenderSystemTest, RejectsDeadAndStaleMeshIDs ) {
+TEST_F( RenderSystem2DTest, RejectsDeadAndStaleMeshIDs ) {
   EXPECT_THROW( render.DestroyMesh( 0 ), Failure );
   EXPECT_THROW( render.DestroyMesh( square + 1 ), Failure ); // Never created.
 
@@ -179,7 +174,7 @@ TEST_F( RenderSystemTest, RejectsDeadAndStaleMeshIDs ) {
   EXPECT_TRUE( device.HasMesh( reused ) );
 }
 
-TEST_F( RenderSystemTest, CheckIDFailsForDeadAndStaleMeshes ) {
+TEST_F( RenderSystem2DTest, CheckIDFailsForDeadAndStaleMeshes ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
@@ -196,7 +191,7 @@ TEST_F( RenderSystemTest, CheckIDFailsForDeadAndStaleMeshes ) {
   EXPECT_THROW( render.CheckID( square ), Failure );
 }
 
-TEST_F( RenderSystemTest, GathersInstancesWithTheirData ) {
+TEST_F( RenderSystem2DTest, GathersInstancesWithTheirData ) {
   const MeshID triangle = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{ .position = { 1, 2 }, .scale = { 3, 4 }, .rotation = 0.25f }, Mesh2D{ .mesh = square, .colour = { 0.1f, 0.2f, 0.3f, 0.4f } } );
@@ -212,7 +207,7 @@ TEST_F( RenderSystemTest, GathersInstancesWithTheirData ) {
                                               } ) );
 }
 
-TEST_F( RenderSystemTest, PassesTheCameraAsTheView ) {
+TEST_F( RenderSystem2DTest, PassesTheCameraAsTheView ) {
   AddCamera( Camera2D{ .window = window, .position = { 5, -6 }, .zoom = 32, .clearColour = { 0.5f, 0.6f, 0.7f, 1 } } );
 
   render.Render();
@@ -223,7 +218,7 @@ TEST_F( RenderSystemTest, PassesTheCameraAsTheView ) {
   EXPECT_TRUE( device.LastFrame()[0].instances.empty() );
 }
 
-TEST_F( RenderSystemTest, ReadsComponentChangesEachFrame ) {
+TEST_F( RenderSystem2DTest, ReadsComponentChangesEachFrame ) {
   const MeshID triangle = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   AddCamera( Camera2D{ .window = window } );
   const EntityID entity = AddMesh( Transform2D{}, Mesh2D{ .mesh = square } );
@@ -240,7 +235,7 @@ TEST_F( RenderSystemTest, ReadsComponentChangesEachFrame ) {
   EXPECT_EQ( device.Frame( 1 )[0].instances[0].mesh, triangle );
 }
 
-TEST_F( RenderSystemTest, SortsByLayerThenEntityIndex ) {
+TEST_F( RenderSystem2DTest, SortsByLayerThenEntityIndex ) {
   const MeshID triangle = render.CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   AddCamera( Camera2D{ .window = window } );
   const EntityID a = AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ), .layer = 2 } );
@@ -259,7 +254,7 @@ TEST_F( RenderSystemTest, SortsByLayerThenEntityIndex ) {
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ), Colour( 5 ), Colour( 4 ), Colour( 1 ), Colour( 3 ) } ) );
 }
 
-TEST_F( RenderSystemTest, ClassifiesInstancesAsOpaqueUnlessAlphaIsBelowOne ) {
+TEST_F( RenderSystem2DTest, ClassifiesInstancesAsOpaqueUnlessAlphaIsBelowOne ) {
   const auto withAlpha = []( float alpha ) { return MeshInstance{ .colour = { 1, 1, 1, alpha } }; };
 
   EXPECT_TRUE( IsOpaque( withAlpha( 1 ) ) );
@@ -272,7 +267,7 @@ TEST_F( RenderSystemTest, ClassifiesInstancesAsOpaqueUnlessAlphaIsBelowOne ) {
   EXPECT_TRUE( IsOpaque( MeshInstance{ .colour = Mesh2D{}.colour } ) ); // Mesh2D's default colour.
 }
 
-TEST_F( RenderSystemTest, OrdersOpaqueAndTranslucentInstancesTogether ) {
+TEST_F( RenderSystem2DTest, OrdersOpaqueAndTranslucentInstancesTogether ) {
   // The device draws opaque instances out of order and derives depth from this order, so opacity must not move them.
   AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = { 1, 0, 0, 0.5f }, .layer = 1 } );
@@ -285,7 +280,7 @@ TEST_F( RenderSystemTest, OrdersOpaqueAndTranslucentInstancesTogether ) {
   EXPECT_EQ( LastColours(), ( std::vector<std::array<float, 4>>{ { 2, 0, 0, 1 }, { 4, 0, 0, 0.5f }, { 1, 0, 0, 0.5f }, { 3, 0, 0, 1 } } ) );
 }
 
-TEST_F( RenderSystemTest, RanksSparseLayersWithEntityIndexTieBreaks ) {
+TEST_F( RenderSystem2DTest, RanksSparseLayersWithEntityIndexTieBreaks ) {
   // Layers far apart, at the extremes of int32_t, sort just as close ones do, entity index breaking ties.
   constexpr int32_t LOWEST  = std::numeric_limits<int32_t>::min();
   constexpr int32_t HIGHEST = std::numeric_limits<int32_t>::max();
@@ -302,7 +297,7 @@ TEST_F( RenderSystemTest, RanksSparseLayersWithEntityIndexTieBreaks ) {
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 3 ), Colour( 5 ), Colour( 6 ), Colour( 2 ), Colour( 1 ), Colour( 4 ) } ) );
 }
 
-TEST_F( RenderSystemTest, RenderFailsForEntitiesOfDestroyedMeshes ) {
+TEST_F( RenderSystem2DTest, RenderFailsForEntitiesOfDestroyedMeshes ) {
   AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ) } );
   render.Render();
@@ -313,14 +308,14 @@ TEST_F( RenderSystemTest, RenderFailsForEntitiesOfDestroyedMeshes ) {
   EXPECT_THROW( render.Render(), Failure );
 }
 
-TEST_F( RenderSystemTest, RenderFailsForEntitiesWithoutAMesh ) {
+TEST_F( RenderSystem2DTest, RenderFailsForEntitiesWithoutAMesh ) {
   AddCamera( Camera2D{ .window = window } );
   AddMesh( Transform2D{}, Mesh2D{ .colour = Colour( 3 ) } ); // Mesh 0, never alive.
 
   EXPECT_THROW( render.Render(), Failure );
 }
 
-TEST_F( RenderSystemTest, RenderFailsForEntitiesOfStaleMeshes ) {
+TEST_F( RenderSystem2DTest, RenderFailsForEntitiesOfStaleMeshes ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Stale IDs are only detected when ID generations are enabled.";
 
@@ -334,7 +329,7 @@ TEST_F( RenderSystemTest, RenderFailsForEntitiesOfStaleMeshes ) {
   EXPECT_THROW( render.Render(), Failure );
 }
 
-TEST_F( RenderSystemTest, RendersEachCameraIntoItsWindow ) {
+TEST_F( RenderSystem2DTest, RendersEachCameraIntoItsWindow ) {
   const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
   AddCamera( Camera2D{ .window = window, .zoom = 1 } );
   AddCamera( Camera2D{ .window = second, .zoom = 2 } );
@@ -343,7 +338,7 @@ TEST_F( RenderSystemTest, RendersEachCameraIntoItsWindow ) {
 
   render.Render();
 
-  const std::span<const MockGraphicsDevice2D::RenderCall> calls = device.LastFrame();
+  const std::span<const MockRenderSystem2D::RenderCall> calls = device.LastFrame();
   ASSERT_EQ( calls.size(), 3u );
   EXPECT_EQ( calls[0].window, window );
   EXPECT_EQ( calls[0].view.zoom, 1.0f );
@@ -351,11 +346,11 @@ TEST_F( RenderSystemTest, RendersEachCameraIntoItsWindow ) {
   EXPECT_EQ( calls[1].view.zoom, 2.0f );
   EXPECT_EQ( calls[2].window, window );
   EXPECT_EQ( calls[2].view.zoom, 3.0f );
-  for ( const MockGraphicsDevice2D::RenderCall & call : calls )
+  for ( const MockRenderSystem2D::RenderCall & call : calls )
     EXPECT_EQ( call.instances.size(), 1u );
 }
 
-TEST_F( RenderSystemTest, RendersNothingIntoWindowsWithoutACamera ) {
+TEST_F( RenderSystem2DTest, RendersNothingIntoWindowsWithoutACamera ) {
   const WindowID noCamera = windows.OpenWindow( WindowDesc{ .title = "No camera" } );
   EXPECT_EQ( windows.Title( noCamera ), "No camera" );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square } );
@@ -367,7 +362,7 @@ TEST_F( RenderSystemTest, RendersNothingIntoWindowsWithoutACamera ) {
   EXPECT_FALSE( device.InFrame() );
 }
 
-TEST_F( RenderSystemTest, FailsToCloseAWindowThatStillHasACamera ) {
+TEST_F( RenderSystem2DTest, FailsToCloseAWindowThatStillHasACamera ) {
   const WindowID other  = windows.OpenWindow( WindowDesc{ .title = "Other" } );
   const EntityID camera = AddCamera( Camera2D{ .window = other } );
 
@@ -385,7 +380,7 @@ TEST_F( RenderSystemTest, FailsToCloseAWindowThatStillHasACamera ) {
   EXPECT_EQ( device.LastFrame()[0].window, window );
 }
 
-TEST_F( RenderSystemTest, FailsToAddACameraForAClosedWindow ) {
+TEST_F( RenderSystem2DTest, FailsToAddACameraForAClosedWindow ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Closed windows are only detected when ID generations are enabled.";
 
@@ -398,7 +393,7 @@ TEST_F( RenderSystemTest, FailsToAddACameraForAClosedWindow ) {
   EXPECT_EQ( device.TargetCount(), 0u );
 }
 
-TEST_F( RenderSystemTest, FailsToRetargetACameraToAClosedWindow ) {
+TEST_F( RenderSystem2DTest, FailsToRetargetACameraToAClosedWindow ) {
   if constexpr ( !skye::ID_GENERATIONS )
     GTEST_SKIP() << "Closed windows are only detected when ID generations are enabled.";
 
@@ -411,7 +406,7 @@ TEST_F( RenderSystemTest, FailsToRetargetACameraToAClosedWindow ) {
   EXPECT_FALSE( device.InFrame() );
 }
 
-TEST_F( RenderSystemTest, MakesOneTargetPerWindowWithCameras ) {
+TEST_F( RenderSystem2DTest, MakesOneTargetPerWindowWithCameras ) {
   const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
   EXPECT_EQ( device.TargetCount(), 0u );
 
@@ -437,7 +432,7 @@ TEST_F( RenderSystemTest, MakesOneTargetPerWindowWithCameras ) {
   windows.CloseWindow( window );
 }
 
-TEST_F( RenderSystemTest, RendersEachWindowThroughItsOwnTarget ) {
+TEST_F( RenderSystem2DTest, RendersEachWindowThroughItsOwnTarget ) {
   const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
   AddCamera( Camera2D{ .window = window, .zoom = 1 } );
   AddCamera( Camera2D{ .window = second, .zoom = 2 } );
@@ -455,7 +450,7 @@ TEST_F( RenderSystemTest, RendersEachWindowThroughItsOwnTarget ) {
   EXPECT_EQ( device.TargetFor( second )->Calls()[0].view.zoom, 2.0f );
 }
 
-TEST_F( RenderSystemTest, ResolvesTheTargetAgainWhenACameraIsRetargeted ) {
+TEST_F( RenderSystem2DTest, ResolvesTheTargetAgainWhenACameraIsRetargeted ) {
   const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
   const EntityID camera = AddCamera( Camera2D{ .window = window } );
   render.Render();
@@ -479,20 +474,23 @@ TEST_F( RenderSystemTest, ResolvesTheTargetAgainWhenACameraIsRetargeted ) {
   EXPECT_EQ( device.TargetsMade(), 2u );
 }
 
-TEST_F( RenderSystemTest, DestroysItsTargetsWhenDestroyed ) {
+TEST_F( RenderSystem2DTest, DestroysItsTargetsWhenDestroyed ) {
   auto otherRegistry = EntityRegistry{};
-  auto otherDevice   = MockGraphicsDevice2D{};
-  auto other         = std::optional<RenderSystem>{};
-  other.emplace( otherRegistry, otherDevice );
+  auto leftovers     = MockRenderSystem2D::Leftovers{ .meshes = 99, .targets = 99 };
+  auto other         = std::optional<MockRenderSystem2D>{};
+  other.emplace( otherRegistry, windows );
+  other->ReportLeftoversTo( leftovers );
   const EntityID camera = otherRegistry.CreateEntity();
   other->AddComponent( camera, Camera2D{ .window = window } );
-  ASSERT_EQ( otherDevice.TargetCount(), 1u );
+  ASSERT_EQ( other->TargetCount(), 1u );
+  ASSERT_TRUE( windows.IsClaimed( window ) );
 
   other.reset();
-  EXPECT_EQ( otherDevice.TargetCount(), 0u );
+  EXPECT_EQ( leftovers.targets, 0u );
+  EXPECT_FALSE( windows.IsClaimed( window ) ); // The window can be closed again.
 }
 
-TEST_F( RenderSystemTest, SkipsEntitiesMissingAComponent ) {
+TEST_F( RenderSystem2DTest, SkipsEntitiesMissingAComponent ) {
   AddCamera( Camera2D{ .window = window } );
   const EntityID transformOnly = registry.CreateEntity();
   render.AddComponent( transformOnly, Transform2D{} );
@@ -505,7 +503,7 @@ TEST_F( RenderSystemTest, SkipsEntitiesMissingAComponent ) {
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ) } ) );
 }
 
-TEST_F( RenderSystemTest, SkipsDestroyedEntities ) {
+TEST_F( RenderSystem2DTest, SkipsDestroyedEntities ) {
   AddCamera( Camera2D{ .window = window } );
   const EntityID destroyed = AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 1 ) } );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square, .colour = Colour( 2 ) } );
@@ -516,7 +514,7 @@ TEST_F( RenderSystemTest, SkipsDestroyedEntities ) {
   EXPECT_EQ( LastColours(), ( std::vector{ Colour( 2 ) } ) );
 }
 
-TEST_F( RenderSystemTest, ReusesTheInstanceArrayAcrossFrames ) {
+TEST_F( RenderSystem2DTest, ReusesTheInstanceArrayAcrossFrames ) {
   AddCamera( Camera2D{ .window = window } );
   const EntityID removed = AddMesh( Transform2D{}, Mesh2D{ .mesh = square } );
   AddMesh( Transform2D{}, Mesh2D{ .mesh = square } );
@@ -531,20 +529,65 @@ TEST_F( RenderSystemTest, ReusesTheInstanceArrayAcrossFrames ) {
   EXPECT_EQ( device.Frame( 1 )[0].data, device.Frame( 0 )[0].data );
 }
 
-TEST_F( RenderSystemTest, DestroysItsMeshesWhenDestroyed ) {
+TEST_F( RenderSystem2DTest, DestroysItsMeshesWhenDestroyed ) {
   auto otherRegistry = EntityRegistry{};
-  auto otherDevice   = MockGraphicsDevice2D{};
-  auto other         = std::optional<RenderSystem>{};
-  other.emplace( otherRegistry, otherDevice );
+  auto leftovers     = MockRenderSystem2D::Leftovers{ .meshes = 99, .targets = 99 };
+  auto other         = std::optional<MockRenderSystem2D>{};
+  other.emplace( otherRegistry, windows );
+  other->ReportLeftoversTo( leftovers );
   const MeshID kept      = other->CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   const MeshID destroyed = other->CreateMesh( TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   other->DestroyMesh( destroyed );
-  ASSERT_TRUE( otherDevice.HasMesh( kept ) );
+  ASSERT_TRUE( other->HasMesh( kept ) );
 
   other.reset();
-  EXPECT_EQ( otherDevice.MeshCount(), 0u );
+  EXPECT_EQ( leftovers.meshes, 0u );
 }
 
-TEST_F( RenderSystemTest, FailsIfAComponentTypeIsTaken ) {
-  EXPECT_THROW( ( RenderSystem{ registry, device } ), Failure );
+TEST_F( RenderSystem2DTest, FailsIfAComponentTypeIsTaken ) {
+  EXPECT_THROW( ( MockRenderSystem2D{ registry, windows } ), Failure );
+}
+
+TEST_F( RenderSystem2DTest, FailsToDrawAWindowAnotherRenderSystemDraws ) {
+  auto otherRegistry = EntityRegistry{};
+  auto other         = MockRenderSystem2D{ otherRegistry, windows };
+  const EntityID camera      = otherRegistry.CreateEntity();
+  const EntityID otherCamera = registry.CreateEntity();
+  other.AddComponent( camera, Camera2D{ .window = window } );
+
+  // The window is the other system's: this one makes no target for it, and the camera is not added.
+  EXPECT_THROW( render.AddComponent( otherCamera, Camera2D{ .window = window } ), Failure );
+  EXPECT_FALSE( render.HasComponent<Camera2D>( otherCamera ) );
+  EXPECT_EQ( device.TargetCount(), 0u );
+  EXPECT_EQ( device.TargetsMade(), 0u );
+  EXPECT_EQ( other.TargetCount(), 1u );
+
+  // Once the other system lets go of the window, this one can draw it.
+  other.RemoveComponent<Camera2D>( camera );
+  EXPECT_NO_THROW( render.AddComponent( otherCamera, Camera2D{ .window = window } ) );
+  EXPECT_THROW( other.AddComponent( camera, Camera2D{ .window = window } ), Failure );
+}
+
+TEST_F( RenderSystem2DTest, FailsToRetargetACameraToAWindowAnotherRenderSystemDraws ) {
+  auto otherRegistry = EntityRegistry{};
+  auto other         = MockRenderSystem2D{ otherRegistry, windows };
+  const WindowID second = windows.OpenWindow( WindowDesc{ .title = "Second" } );
+  other.AddComponent( otherRegistry.CreateEntity(), Camera2D{ .window = second } );
+  const EntityID camera = AddCamera( Camera2D{ .window = window } );
+
+  render.GetComponent<Camera2D>( camera ).window = second;
+  EXPECT_THROW( render.Render(), Failure );
+}
+
+TEST_F( RenderSystem2DTest, ClaimsAWindowOnlyWhileItHasATarget ) {
+  EXPECT_FALSE( windows.IsClaimed( window ) );
+  const EntityID camera = AddCamera( Camera2D{ .window = window } );
+  EXPECT_TRUE( windows.IsClaimed( window ) );
+
+  // A second camera shares the claim, and the last one to go releases it.
+  const EntityID second = AddCamera( Camera2D{ .window = window } );
+  registry.DestroyEntity( camera );
+  EXPECT_TRUE( windows.IsClaimed( window ) );
+  registry.DestroyEntity( second );
+  EXPECT_FALSE( windows.IsClaimed( window ) );
 }

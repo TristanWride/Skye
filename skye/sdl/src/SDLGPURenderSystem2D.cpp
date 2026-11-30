@@ -1,4 +1,4 @@
-#include "skye/sdl/SDLGPUDevice2D.hpp"
+#include "skye/sdl/SDLGPURenderSystem2D.hpp"
 
 #include "skye/OptionsConfig.hpp"
 #include "skye/Util.hpp"
@@ -187,36 +187,37 @@ struct FenceDeleter {
 
 }
 
-void SDLGPUDevice2D::DeviceDeleter::operator()( SDL_GPUDevice * device ) const noexcept {
+void SDLGPURenderSystem2D::DeviceDeleter::operator()( SDL_GPUDevice * device ) const noexcept {
   SDL_DestroyGPUDevice( device );
 }
 
-void SDLGPUDevice2D::ShaderDeleter::operator()( SDL_GPUShader * shader ) const noexcept {
+void SDLGPURenderSystem2D::ShaderDeleter::operator()( SDL_GPUShader * shader ) const noexcept {
   SDL_ReleaseGPUShader( device, shader );
 }
 
-void SDLGPUDevice2D::PipelineDeleter::operator()( SDL_GPUGraphicsPipeline * pipeline ) const noexcept {
+void SDLGPURenderSystem2D::PipelineDeleter::operator()( SDL_GPUGraphicsPipeline * pipeline ) const noexcept {
   SDL_ReleaseGPUGraphicsPipeline( device, pipeline );
 }
 
-void SDLGPUDevice2D::BufferDeleter::operator()( SDL_GPUBuffer * buffer ) const noexcept {
+void SDLGPURenderSystem2D::BufferDeleter::operator()( SDL_GPUBuffer * buffer ) const noexcept {
   SDL_ReleaseGPUBuffer( device, buffer );
 }
 
-void SDLGPUDevice2D::TransferBufferDeleter::operator()( SDL_GPUTransferBuffer * buffer ) const noexcept {
+void SDLGPURenderSystem2D::TransferBufferDeleter::operator()( SDL_GPUTransferBuffer * buffer ) const noexcept {
   SDL_ReleaseGPUTransferBuffer( device, buffer );
 }
 
-void SDLGPUDevice2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept {
+void SDLGPURenderSystem2D::CommandBufferSubmitter::operator()( SDL_GPUCommandBuffer * commandBuffer ) const noexcept {
   SDL_SubmitGPUCommandBuffer( commandBuffer );
 }
 
-void SDLGPUDevice2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
+void SDLGPURenderSystem2D::TextureDeleter::operator()( SDL_GPUTexture * texture ) const noexcept {
   SDL_ReleaseGPUTexture( device, texture );
 }
 
-SDLGPUDevice2D::SDLGPUDevice2D( window::SDLWindowManager & windows, ConfigManager & config )
-  : windows_{ windows }
+SDLGPURenderSystem2D::SDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config )
+  : RenderSystem2D{ registry, windows }
+  , windows_{ windows }
   , config_{ config.HandlerFor( GraphicsConfigName( BACKEND_ID ) ) } {
   // The draw commands are uploaded byte for byte as SDL's.
   static_assert( sizeof( DrawCommand ) == sizeof( SDL_GPUIndexedIndirectDrawCommand ) );
@@ -306,53 +307,58 @@ SDLGPUDevice2D::SDLGPUDevice2D( window::SDLWindowManager & windows, ConfigManage
   windows_.AddObserver( *this );
 }
 
-SDLGPUDevice2D::~SDLGPUDevice2D() {
+SDLGPURenderSystem2D::~SDLGPURenderSystem2D() {
+  // Targets and meshes first, while the frame, the device and the window manager are still here.
+  ReleaseResources();
   commandBuffer_.reset();
   SDL_WaitForGPUIdle( device_.get() );
   windows_.RemoveObserver( *this );
 }
 
-const char * SDLGPUDevice2D::DriverName() const {
+const char * SDLGPURenderSystem2D::DriverName() const {
   return SDL_GetGPUDeviceDriver( device_.get() );
 }
 
-size_t SDLGPUDevice2D::TargetCount() const noexcept {
+size_t SDLGPURenderSystem2D::TargetCount() const noexcept {
   return targets_.size();
 }
 
-std::string_view SDLGPUDevice2D::BackendID() const noexcept {
+std::string_view SDLGPURenderSystem2D::BackendID() const noexcept {
   return BACKEND_ID;
 }
 
-Options & SDLGPUDevice2D::GetOptions() {
+Options & SDLGPURenderSystem2D::GetOptions() {
   return *this;
 }
 
-std::expected<void, std::string> SDLGPUDevice2D::SaveConfig() {
+std::expected<void, std::string> SDLGPURenderSystem2D::SaveConfig() {
   return SaveOptions( *this, config_ );
 }
 
-std::expected<void, std::string> SDLGPUDevice2D::RestoreDefaults() {
+std::expected<void, std::string> SDLGPURenderSystem2D::RestoreDefaults() {
   return RestoreDefaultOptions( *this, config_ );
 }
 
-std::vector<std::string> SDLGPUDevice2D::TakeConfigMessages() {
-  return std::exchange( configMessages_, {} );
+std::vector<std::string> SDLGPURenderSystem2D::TakeConfigMessages() {
+  // The choice of this backend was reported first, before it could read its own file.
+  std::vector<std::string> messages = TakeAddedConfigMessages();
+  std::ranges::move( std::exchange( configMessages_, {} ), std::back_inserter( messages ) );
+  return messages;
 }
 
-uint32_t SDLGPUDevice2D::SampleCount() const noexcept {
+uint32_t SDLGPURenderSystem2D::SampleCount() const noexcept {
   return sampleCount_;
 }
 
-float SDLGPUDevice2D::InstanceDepth( size_t index ) noexcept {
+float SDLGPURenderSystem2D::InstanceDepth( size_t index ) noexcept {
   return 1.0f - static_cast<float>( index + 1 ) * DEPTH_STEP;
 }
 
-size_t SDLGPUDevice2D::StoredVertexCount() const noexcept {
+size_t SDLGPURenderSystem2D::StoredVertexCount() const noexcept {
   return positions_.data.size();
 }
 
-void SDLGPUDevice2D::CreateMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
+void SDLGPURenderSystem2D::UploadMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   if ( mesh == 0 ) util::Fail( "Mesh ID 0 is never valid." );
   ValidateMeshGeometry( positions, indices );
 
@@ -378,7 +384,7 @@ void SDLGPUDevice2D::CreateMesh( MeshID mesh, std::span<const std::array<float, 
   indices_.data.insert( indices_.data.end(), indices.begin(), indices.end() );
 }
 
-void SDLGPUDevice2D::DestroyMesh( MeshID mesh ) {
+void SDLGPURenderSystem2D::DiscardMesh( MeshID mesh ) {
   const MeshRange & range = RangeOf( mesh );
   deadVertices_ += range.vertexCount;
   deadIndices_ += range.indexCount;
@@ -388,7 +394,7 @@ void SDLGPUDevice2D::DestroyMesh( MeshID mesh ) {
   if ( deadVertices_ * COMPACTION_HOLE_DIVISOR > positions_.data.size() || deadIndices_ * COMPACTION_HOLE_DIVISOR > indices_.data.size() ) Compact();
 }
 
-void SDLGPUDevice2D::BeginFrame() {
+void SDLGPURenderSystem2D::BeginFrame() {
   if ( commandBuffer_ != nullptr ) util::Fail( "BeginFrame() was called during a frame." );
 
   commandBuffer_ = CommandBuffer{ SDL_AcquireGPUCommandBuffer( device_.get() ) };
@@ -396,11 +402,11 @@ void SDLGPUDevice2D::BeginFrame() {
     util::Fail( "Could not acquire a GPU command buffer: {}", SDL_GetError() );
 }
 
-std::unique_ptr<RenderTarget2D> SDLGPUDevice2D::CreateWindowTarget( WindowID window ) {
+std::unique_ptr<RenderTarget2D> SDLGPURenderSystem2D::CreateWindowTarget( WindowID window ) {
   return std::make_unique<SDLGPURenderTarget2D>( *this, window, windows_.NativeWindow( window ) );
 }
 
-void SDLGPUDevice2D::EndFrame() {
+void SDLGPURenderSystem2D::EndFrame() {
   if ( commandBuffer_ == nullptr ) util::Fail( "EndFrame() was called outside a frame." );
 
   for ( SDLGPURenderTarget2D * target : targets_ ) {
@@ -415,7 +421,7 @@ void SDLGPUDevice2D::EndFrame() {
   if ( optionsChanged_ ) ApplyOptions();
 }
 
-std::vector<uint8_t> SDLGPUDevice2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
+std::vector<uint8_t> SDLGPURenderSystem2D::RenderToImage( std::array<int32_t, 2> size, const View2D & view, std::span<const MeshInstance> instances ) {
   if ( commandBuffer_ != nullptr ) util::Fail( "RenderToImage() was called during a frame." );
   if ( size[0] <= 0 || size[1] <= 0 )
     util::Fail( "Image size ( {}, {} ) must be positive.", size[0], size[1] );
@@ -493,23 +499,23 @@ std::vector<uint8_t> SDLGPUDevice2D::RenderToImage( std::array<int32_t, 2> size,
   return pixels;
 }
 
-size_t SDLGPUDevice2D::LastDrawCount() const noexcept {
+size_t SDLGPURenderSystem2D::LastDrawCount() const noexcept {
   return batches_.size();
 }
 
-size_t SDLGPUDevice2D::LastCommandCount() const noexcept {
+size_t SDLGPURenderSystem2D::LastCommandCount() const noexcept {
   return commands_.size();
 }
 
-std::span<const OptionDescriptor> SDLGPUDevice2D::Descriptors() const {
+std::span<const OptionDescriptor> SDLGPURenderSystem2D::Descriptors() const {
   return options_.Descriptors();
 }
 
-OptionValue SDLGPUDevice2D::Get( OptionID option ) const {
+OptionValue SDLGPURenderSystem2D::Get( OptionID option ) const {
   return options_.Get( option );
 }
 
-void SDLGPUDevice2D::Set( OptionID option, const OptionValue & value ) {
+void SDLGPURenderSystem2D::Set( OptionID option, const OptionValue & value ) {
   if ( !options_.Set( option, value ) ) return;
 
   // A frame draws one way throughout: its pipelines and targets stay until it is submitted.
@@ -517,7 +523,7 @@ void SDLGPUDevice2D::Set( OptionID option, const OptionValue & value ) {
   if ( commandBuffer_ == nullptr ) ApplyOptions();
 }
 
-void SDLGPUDevice2D::ApplyOptions() {
+void SDLGPURenderSystem2D::ApplyOptions() {
   optionsChanged_ = false;
 
   const uint32_t samples = antialiasingSamples_[std::get<OptionChoice>( options_.Get( ANTIALIASING ) ).index];
@@ -539,13 +545,13 @@ void SDLGPUDevice2D::ApplyOptions() {
   }
 }
 
-void SDLGPUDevice2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
+void SDLGPURenderSystem2D::OnWindowClosing( WindowID window, SDL_Window * native ) {
   const auto found = std::ranges::find( targets_, native, &SDLGPURenderTarget2D::native_ );
   if ( found != targets_.end() )
     util::Fail( "Window {} was closed while it still has a render target.", window );
 }
 
-size_t SDLGPUDevice2D::PipelineFor( uint32_t format ) {
+size_t SDLGPURenderSystem2D::PipelineFor( uint32_t format ) {
   const auto found = std::ranges::find( pipelines_, format, &FormatPipeline::format );
   if ( found != pipelines_.end() ) return static_cast<size_t>( found - pipelines_.begin() );
 
@@ -619,7 +625,7 @@ size_t SDLGPUDevice2D::PipelineFor( uint32_t format ) {
   return pipelines_.size() - 1;
 }
 
-void SDLGPUDevice2D::ReserveTargets( TargetTextures & targets, uint32_t format, std::array<uint32_t, 2> size ) {
+void SDLGPURenderSystem2D::ReserveTargets( TargetTextures & targets, uint32_t format, std::array<uint32_t, 2> size ) {
   if ( targets.depth != nullptr && targets.size == size ) return;
 
   // The old textures go first, so a resize never holds both sizes. SDL keeps them alive while earlier commands use them.
@@ -651,18 +657,18 @@ void SDLGPUDevice2D::ReserveTargets( TargetTextures & targets, uint32_t format, 
   targets = TargetTextures{ .colour = std::move( colour ), .depth = std::move( depth ), .size = size };
 }
 
-void SDLGPUDevice2D::CheckMesh( MeshID mesh ) const {
+void SDLGPURenderSystem2D::CheckMesh( MeshID mesh ) const {
   const size_t index = MeshIDAllocator::IndexOf( mesh );
   if ( mesh == 0 || index >= meshes_.size() || meshes_[index].id != mesh )
     util::Fail( "Mesh {} does not exist.", mesh );
 }
 
-const SDLGPUDevice2D::MeshRange & SDLGPUDevice2D::RangeOf( MeshID mesh ) const {
+const SDLGPURenderSystem2D::MeshRange & SDLGPURenderSystem2D::RangeOf( MeshID mesh ) const {
   CheckMesh( mesh );
   return meshes_[MeshIDAllocator::IndexOf( mesh )];
 }
 
-void SDLGPUDevice2D::Compact() {
+void SDLGPURenderSystem2D::Compact() {
   auto positions = std::vector<std::array<float, 2>>{};
   auto indices   = std::vector<uint32_t>{};
   positions.reserve( positions_.data.size() - deadVertices_ );
@@ -688,11 +694,11 @@ void SDLGPUDevice2D::Compact() {
   deadIndices_        = 0;
 }
 
-size_t SDLGPUDevice2D::BucketOf( const MeshInstance & instance ) const noexcept {
+size_t SDLGPURenderSystem2D::BucketOf( const MeshInstance & instance ) const noexcept {
   return ( IsMirrored( instance ) ? meshes_.size() : 0 ) + MeshIDAllocator::IndexOf( instance.mesh );
 }
 
-void SDLGPUDevice2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
+void SDLGPURenderSystem2D::AddCommand( const MeshRange & range, uint32_t instanceCount, uint32_t firstInstance, bool translucent, bool mirrored ) {
   commands_.push_back( DrawCommand{
     .indexCount    = range.indexCount,
     .instanceCount = instanceCount,
@@ -707,7 +713,7 @@ void SDLGPUDevice2D::AddCommand( const MeshRange & range, uint32_t instanceCount
   ++batches_.back().commandCount;
 }
 
-void SDLGPUDevice2D::BuildCommands( std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::BuildCommands( std::span<const MeshInstance> instances ) {
   commands_.clear();
   batches_.clear();
   if ( instances.size() > MAX_INSTANCES_PER_RENDER )
@@ -750,7 +756,7 @@ void SDLGPUDevice2D::BuildCommands( std::span<const MeshInstance> instances ) {
   }
 }
 
-void SDLGPUDevice2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::WriteInstances( std::byte * destination, std::span<const MeshInstance> instances ) {
   const auto write = [&]( size_t slot, size_t index ) {
     const MeshInstance & instance = instances[index];
     const auto           gpu      = GPUInstance{ .position = instance.position, .scale = instance.scale, .colour = instance.colour, .rotation = instance.rotation, .depth = InstanceDepth( index ) };
@@ -766,7 +772,7 @@ void SDLGPUDevice2D::WriteInstances( std::byte * destination, std::span<const Me
     if ( !IsOpaque( instances[index] ) ) write( slot++, index );
 }
 
-bool SDLGPUDevice2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
+bool SDLGPURenderSystem2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, size_t elementSize, uint32_t usage ) {
   if ( count <= capacity ) return false;
   if ( count > MAX_BUFFER_BYTES / elementSize )
     util::Fail( "{} elements of {} bytes are more than one GPU buffer can hold.", count, elementSize );
@@ -783,7 +789,7 @@ bool SDLGPUDevice2D::Reserve( Buffer & buffer, size_t & capacity, size_t count, 
   return true;
 }
 
-void SDLGPUDevice2D::ReserveUpload( size_t bytes ) {
+void SDLGPURenderSystem2D::ReserveUpload( size_t bytes ) {
   if ( bytes <= uploadCapacity_ ) return;
   if ( bytes > MAX_BUFFER_BYTES )
     util::Fail( "{} bytes are more than one upload can take.", bytes );
@@ -798,7 +804,7 @@ void SDLGPUDevice2D::ReserveUpload( size_t bytes ) {
   uploadCapacity_ = capacity;
 }
 
-void SDLGPUDevice2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances ) {
+void SDLGPURenderSystem2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances ) {
   BuildCommands( instances );
 
   if ( !instances.empty() ) {
@@ -900,7 +906,7 @@ void SDLGPUDevice2D::Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarge
   SDL_EndGPURenderPass( pass );
 }
 
-SDLGPURenderTarget2D::SDLGPURenderTarget2D( SDLGPUDevice2D & device, WindowID window, SDL_Window * native )
+SDLGPURenderTarget2D::SDLGPURenderTarget2D( SDLGPURenderSystem2D & device, WindowID window, SDL_Window * native )
   : device_{ device }
   , window_{ window }
   , native_{ native } {
@@ -959,7 +965,7 @@ void SDLGPURenderTarget2D::Render( const View2D & view, std::span<const MeshInst
 
   // A later Render() of the window this frame loads the multisampled colour, so it is always kept.
   const bool multisampled = textures_.colour != nullptr;
-  const auto target       = SDLGPUDevice2D::DrawTarget{
+  const auto target       = SDLGPURenderSystem2D::DrawTarget{
     .colour      = multisampled ? textures_.colour.get() : texture_,
     .resolve     = multisampled ? texture_ : nullptr,
     .depth       = textures_.depth.get(),
@@ -1010,6 +1016,14 @@ void SDLGPURenderTarget2D::ApplyPresentMode() {
     return;
   }
   presentMode_ = static_cast<uint32_t>( mode );
+}
+
+
+std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config ) {
+  auto * sdlWindows = dynamic_cast<window::SDLWindowManager *>( &windows );
+  if ( sdlWindows == nullptr ) util::Fail( "The SDL_GPU render system needs an SDL window manager." );
+
+  return std::make_unique<SDLGPURenderSystem2D>( registry, *sdlWindows, config );
 }
 
 }

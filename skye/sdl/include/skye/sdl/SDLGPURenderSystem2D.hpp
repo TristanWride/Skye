@@ -1,10 +1,11 @@
 #pragma once
 
 #include "skye/Config.hpp"
+#include "skye/Entity.hpp"
 #include "skye/Options.hpp"
 #include "skye/WindowID.hpp"
 #include "skye/gfx/MeshID.hpp"
-#include "skye/gfx/GraphicsDevice2D.hpp"
+#include "skye/gfx/RenderSystem2D.hpp"
 #include "skye/gfx/RenderTarget2D.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
@@ -33,7 +34,7 @@ namespace skye::gfx {
 
 class SDLGPURenderTarget2D;
 
-// GraphicsDevice2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
+// RenderSystem2D backed by SDL 3's GPU API (SDL_GPU), which runs on Direct3D 12, Vulkan or Metal; it ships SPIR-V and
 // DXIL shaders, so Direct3D 12 and Vulkan.
 //
 // Meshes share GPU buffers: one vertex buffer per vertex attribute stream (today only positions) and one index buffer,
@@ -67,14 +68,17 @@ class SDLGPURenderTarget2D;
 // its swapchain texture, and remade when that size changes. RenderToImage() makes its own for each image, so it draws
 // the same way.
 //
+// The hooks RenderSystem2D calls (UploadMesh(), DiscardMesh(), BeginFrame(), EndFrame() and CreateWindowTarget()) are
+// public here, so tests can drive the backend directly; games use only the RenderSystem2D interface.
+//
 // One SDLGPURenderTarget2D per window (see CreateWindowTarget()) holds the window's SDL_Window, so drawing never looks
 // a window up. It claims the window for the GPU lazily, the first time it is rendered, presenting with vsync unless the
 // VSYNC option is off, so rendering paces the app loop to the display, and releases the claim when destroyed. A window
 // that is minimised or has no area gets no swapchain texture (or is not claimed until it has one), and rendering into
-// it does nothing. Closing a window that still has a target is a bug: the device observes the window manager and
-// fails when it happens. Targets share the device's instance and indirect buffers, which a Render() fills and draws in
+// it does nothing. Closing a window that still has a target is a bug: the window manager fails (RenderSystem2D claims
+// the window), and this system observes it as well, to fail when the manager closes windows itself. Targets share the device's instance and indirect buffers, which a Render() fills and draws in
 // the frame's command buffer before the next one refills them.
-// The window manager must outlive the device, and every target must be destroyed before it. Windows must not be closed
+// The window manager must outlive this system, and every target must be destroyed before it. Windows must not be closed
 // during a frame (between BeginFrame() and EndFrame()), nor targets destroyed during one in which they were rendered.
 //
 // Options (see GetOptions(), backend ID "sdl_gpu"):
@@ -94,7 +98,7 @@ class SDLGPURenderTarget2D;
 // takes effect once EndFrame() has submitted it, so a frame is drawn one way throughout. Changing ANTIALIASING drops
 // every pipeline and window target, which are remade at the new count as they are next drawn.
 // Not thread-safe: SDL requires every call on the main thread.
-class SDLGPUDevice2D final : public GraphicsDevice2D, private Options, private window::SDLWindowObserver {
+class SDLGPURenderSystem2D final : public RenderSystem2D, private Options, private window::SDLWindowObserver {
 private:
   friend class SDLGPURenderTarget2D;
 
@@ -258,20 +262,22 @@ private:
   CommandBuffer                        commandBuffer_; // The current frame's; null between frames.
 
 public:
-  // Registers the backend's config file with the config manager, creates the GPU device, with whichever SDL_GPU driver
+  // Registers the components with the registry (see RenderSystem2D), registers the backend's config file with the config
+  // manager, creates the GPU device, with whichever SDL_GPU driver
   // SDL picks for the shipped shader formats (SDL_HINT_GPU_DRIVER chooses one), picks the depth format, describes the
   // options the GPU supports, sets them to their defaults and then to the saved choices (never failing on the file's
   // contents), and starts observing the window manager. The manager's video subsystem must be up, as it is while the
   // manager lives. Fails with SDL's error if no device can be created, if the GPU has neither D32_FLOAT nor D24_UNORM
-  // depth, or if another renderer of this backend uses the config manager. The window manager and config manager must
+  // depth, or if another renderer of this backend uses the config manager. The registry, window manager and config manager must
   // outlive the renderer.
-  explicit SDLGPUDevice2D( window::SDLWindowManager & windows, ConfigManager & config );
+  explicit SDLGPURenderSystem2D( EntityRegistry & registry, window::SDLWindowManager & windows, ConfigManager & config );
 
-  SDLGPUDevice2D( const SDLGPUDevice2D & )             = delete;
-  SDLGPUDevice2D & operator=( const SDLGPUDevice2D & ) = delete;
+  SDLGPURenderSystem2D( const SDLGPURenderSystem2D & )             = delete;
+  SDLGPURenderSystem2D & operator=( const SDLGPURenderSystem2D & ) = delete;
 
-  // Submits any unfinished frame, waits for the GPU, and stops observing the manager.
-  ~SDLGPUDevice2D() override;
+  // Destroys the targets and meshes (see RenderSystem2D::ReleaseResources()), submits any unfinished frame, waits for the
+  // GPU, and stops observing the manager.
+  ~SDLGPURenderSystem2D() override;
 
   // Returns BACKEND_ID.
   [[nodiscard]] std::string_view BackendID() const noexcept override;
@@ -308,10 +314,10 @@ public:
 
   // Copies the mesh into the shared streams; it is uploaded before the next draw. Fails if the ID is 0 or its slot is
   // taken, the geometry is invalid, or the streams would outgrow what SDL can address.
-  void CreateMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
+  void UploadMesh( MeshID mesh, std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) override;
 
   // Frees the mesh's slot, compacting the streams once destroyed meshes outweigh live ones. Fails if no mesh has the ID.
-  void DestroyMesh( MeshID mesh ) override;
+  void DiscardMesh( MeshID mesh ) override;
 
   // Starts a frame's command buffer. Fails if a frame is already started or SDL fails.
   void BeginFrame() override;
@@ -400,23 +406,23 @@ private:
   void Draw( SDL_GPUCommandBuffer * commandBuffer, const DrawTarget & target, const View2D & view, std::span<const MeshInstance> instances );
 };
 
-// The RenderTarget2D of one window, made by SDLGPUDevice2D::CreateWindowTarget(): the window's swapchain claim, its
+// The RenderTarget2D of one window, made by SDLGPURenderSystem2D::CreateWindowTarget(): the window's swapchain claim, its
 // colour and depth textures and its swapchain texture for the current frame. Holds the SDL_Window and the device, so
 // Render() looks nothing up. Destroying it releases the window's claim.
 // Must be destroyed before the device and before its window is closed.
 class SDLGPURenderTarget2D final : public RenderTarget2D {
 private:
-  friend class SDLGPUDevice2D;
+  friend class SDLGPURenderSystem2D;
 
 private:
-  SDLGPUDevice2D &               device_;
+  SDLGPURenderSystem2D &               device_;
   WindowID                       window_ = 0;
   SDL_Window *                   native_ = nullptr;
   bool                           claimed_{ false }; // Whether the window is claimed for the GPU: lazily, when first drawn.
   // Index into the device's pipelines for the swapchain's format, found once SDL has made the swapchain: a window
   // claimed while minimised may have none yet.
   std::optional<size_t>          pipeline_;
-  SDLGPUDevice2D::TargetTextures textures_;                // Made the first time the window is drawn, then kept.
+  SDLGPURenderSystem2D::TargetTextures textures_;                // Made the first time the window is drawn, then kept.
   uint32_t                       presentMode_{ 0 };        // The SDL_GPUPresentMode its swapchain uses; SDL starts with vsync.
   SDL_GPUTexture *               texture_{ nullptr };      // Borrowed from SDL until the frame is submitted; null if none this frame.
   bool                           acquired_{ false };       // Whether the texture was asked for this frame (it may still be null).
@@ -424,7 +430,7 @@ private:
 
 public:
   // Registers with the device. Made by the device, for the open window with this SDL_Window.
-  explicit SDLGPURenderTarget2D( SDLGPUDevice2D & device, WindowID window, SDL_Window * native );
+  explicit SDLGPURenderTarget2D( SDLGPURenderSystem2D & device, WindowID window, SDL_Window * native );
 
   SDLGPURenderTarget2D( const SDLGPURenderTarget2D & )             = delete;
   SDLGPURenderTarget2D & operator=( const SDLGPURenderTarget2D & ) = delete;
@@ -457,5 +463,11 @@ private:
   // and keeps the present mode if SDL refuses.
   void ApplyPresentMode();
 };
+
+// Makes an SDLGPURenderSystem2D, for RenderSystem2DChoice. The window manager must be an SDLWindowManager: fails if not.
+[[nodiscard]] std::unique_ptr<RenderSystem2D> MakeSDLGPURenderSystem2D( EntityRegistry & registry, window::WindowManager & windows, ConfigManager & config );
+
+// The SDL_GPU render system as a choice for FindRenderSystem2D(), saved under its backend ID, "sdl_gpu".
+inline constexpr RenderSystem2DChoice SDL_GPU_RENDER_SYSTEM_2D{ .name = SDLGPURenderSystem2D::BACKEND_ID, .create = &MakeSDLGPURenderSystem2D };
 
 }

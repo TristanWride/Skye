@@ -19,8 +19,8 @@ struct Transform2D {
   friend bool operator==( const Transform2D &, const Transform2D & ) = default;
 };
 
-// Draws a mesh (made with RenderSystem::CreateMesh()) in one solid colour, placed by the entity's Transform2D. Drawn
-// only for entities that also have a Transform2D. The mesh must be alive when RenderSystem::Render() runs: an entity
+// Draws a mesh (made with RenderSystem2D::CreateMesh()) in one solid colour, placed by the entity's Transform2D. Drawn
+// only for entities that also have a Transform2D. The mesh must be alive when RenderSystem2D::Render() runs: an entity
 // whose mesh is 0, destroyed or stale is a bug, and Render() fails for it.
 struct Mesh2D {
   MeshID               mesh = 0;

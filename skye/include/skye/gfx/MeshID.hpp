@@ -7,7 +7,7 @@
 
 namespace skye::gfx {
 
-// Identifies a mesh created by a RenderSystem. 0 is never a valid mesh.
+// Identifies a mesh created by a RenderSystem2D. 0 is never a valid mesh.
 using MeshID = uint32_t;
 
 // In debug builds, 16 generation bits leave 16 index bits, 65535 meshes alive at once, and a destroyed mesh's ID stays

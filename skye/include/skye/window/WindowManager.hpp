@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace skye::window {
@@ -45,8 +46,13 @@ struct WindowDesc {
 // applications place or maximise windows), so a query straight after a change may not show it.
 // Functions are named OpenWindow() and CloseWindow() because <windows.h> defines CreateWindow and DestroyWindow as
 // macros, which would rename them in any file that includes it.
+// A window can be claimed by what draws it (see ClaimWindow()), so that only one thing draws a window and a window being
+// drawn is not closed from under it. Claims are the manager's own bookkeeping and need no platform support.
 // Not thread-safe. Platform implementations may require every call on the main thread (SDL does).
 class WindowManager {
+private:
+  std::vector<std::pair<WindowID, const void *>> claims_; // Few: one per window being drawn.
+
 public:
   virtual ~WindowManager() = default;
 
@@ -144,7 +150,23 @@ public:
   // Requests that the window be raised above other windows and given input focus.
   virtual void Raise( WindowID window ) = 0;
 
+  // Claims the open window for the owner, which stands for whatever draws it: a render system claims each window it
+  // makes a render target for, so a window is drawn by at most one render system. The owner is only compared, never
+  // dereferenced. A claimed window cannot be closed. Fails if the window is not open or is already claimed, by this
+  // owner or another.
+  void ClaimWindow( WindowID window, const void * owner );
+
+  // Lets go of the owner's claim on the window. Fails if the owner does not hold it.
+  void ReleaseWindow( WindowID window, const void * owner );
+
+  // Returns whether anything has claimed the window.
+  [[nodiscard]] bool IsClaimed( WindowID window ) const noexcept;
+
 protected:
+  // Fails if the window is claimed: implementations call it first in CloseWindow(), since closing a window that is
+  // still drawn is a bug.
+  void CheckUnclaimed( WindowID window ) const;
+
   // Fails unless both components of a window size are positive.
   static void CheckSize( std::array<int32_t, 2> size );
 
