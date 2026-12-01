@@ -74,13 +74,10 @@ std::vector<std::string> RenderSystem2D::TakeConfigMessages() {
 MeshID RenderSystem2D::CreateMesh( std::span<const std::array<float, 2>> positions, std::span<const uint32_t> indices ) {
   ValidateMeshGeometry( positions, indices );
 
-  const MeshID mesh = meshIDs_.CreateID();
-  try {
-    UploadMesh( mesh, positions, indices );
-  } catch ( ... ) {
-    meshIDs_.DestroyID( mesh );
-    throw;
-  }
+  const MeshID     mesh = meshIDs_.CreateID();
+  util::ScopeGuard rollback{ [this, mesh] { meshIDs_.DestroyID( mesh ); } };
+  UploadMesh( mesh, positions, indices );
+  rollback.Dismiss();
 
   const size_t index = MeshIDAllocator::IndexOf( mesh );
   if ( index >= liveMeshes_.size() ) liveMeshes_.resize( index + 1, 0 );
@@ -149,12 +146,9 @@ void RenderSystem2D::GatherCameras() {
 void RenderSystem2D::AddCamera( EntityID entity, Camera2D camera ) {
   const WindowID window = camera.window;
   cameras_.Create( entity, std::move( camera ) );
-  try {
-    SetCameraTarget( entity, window );
-  } catch ( ... ) {
-    cameras_.Destroy( entity );
-    throw;
-  }
+  util::ScopeGuard rollback{ [this, entity] { cameras_.Destroy( entity ); } };
+  SetCameraTarget( entity, window );
+  rollback.Dismiss();
 }
 
 void RenderSystem2D::RemoveCamera( EntityID entity ) {
@@ -186,13 +180,10 @@ RenderSystem2D::WindowTarget & RenderSystem2D::AcquireTarget( WindowID window ) 
   if ( found == targets_.end() ) {
     // Claimed first, so a window that is not open or is drawn by another render system fails before a target is made.
     windows_.ClaimWindow( window );
-    try {
-      auto entry = std::make_unique<WindowTarget>( WindowTarget{ .window = window, .target = CreateWindowTarget( window ) } );
-      found      = targets_.insert( targets_.end(), std::move( entry ) );
-    } catch ( ... ) {
-      windows_.ReleaseWindow( window );
-      throw;
-    }
+    util::ScopeGuard rollback{ [this, window] { windows_.ReleaseWindow( window ); } };
+    auto             entry = std::make_unique<WindowTarget>( WindowTarget{ .window = window, .target = CreateWindowTarget( window ) } );
+    found                  = targets_.insert( targets_.end(), std::move( entry ) );
+    rollback.Dismiss();
   }
 
   ++( *found )->cameras;

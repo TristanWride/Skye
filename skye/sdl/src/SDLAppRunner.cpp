@@ -8,7 +8,9 @@
 #include "skye/input/InputSystem.hpp"
 #include "skye/input/PlatformKey.hpp"
 #include "skye/sdl/SDLClock.hpp"
+#if SKYE_SDL_GPU
 #include "skye/sdl/SDLGPURenderSystem2D.hpp"
+#endif
 #include "skye/sdl/SDLInputService.hpp"
 #include "skye/sdl/SDLStorage.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
@@ -32,7 +34,11 @@ namespace {
 
 // The 2D render systems this platform has, the first being the default. Listed here, not registered when the program
 // starts, so the choice is plain data.
+#if SKYE_SDL_GPU
 constexpr auto RENDER_SYSTEMS_2D = std::array{ SDL_GPU_RENDER_SYSTEM_2D };
+#else
+#error "SDLAppRunner needs a 2D render system: build Skye with SKYE_SDL_GPU on."
+#endif
 
 }
 
@@ -116,8 +122,10 @@ void SDLAppRunner::LogConfigMessages() {
 namespace {
 
 // Runs a callback's work and returns its result, or SDL_APP_FAILURE if it throws. Exceptions must not cross into SDL.
+// Without exceptions there is nothing to catch: util::Fail() has already printed its message and aborted.
 template <class Work>
 SDL_AppResult Guard( Work && work ) noexcept {
+#if __cpp_exceptions
   try {
     return work();
   } catch ( const skye::util::Failure & ) {
@@ -128,6 +136,9 @@ SDL_AppResult Guard( Work && work ) noexcept {
     SDL_LogError( SDL_LOG_CATEGORY_APPLICATION, "Unknown exception" );
   }
   return SDL_APP_FAILURE;
+#else
+  return work();
+#endif
 }
 
 // Returns SDL's equivalent of an app's result. Values outside AppResult are failures.

@@ -149,21 +149,19 @@ public:
   // already has a T, leaving the storage unchanged.
   ComponentID Create( EntityID entity, T value ) {
     const ComponentID componentID = componentIDs_.CreateID();
-    try {
-      const size_t index = ComponentIDAllocator::IndexOf( componentID );
-      if ( index >= slots_.size() )
-        slots_.resize( index + 1 );
+    util::ScopeGuard  rollback{ [this, componentID] { Release( componentID ); } };
 
-      Slot & slot      = slots_[index];
-      slot.entity      = entity;
-      slot.componentID = componentID;
-      slot.value.emplace( std::move( value ) );
-      ++size_;
-      registry_.AddComponent<T>( entity, componentID );
-    } catch ( ... ) {
-      Release( componentID );
-      throw;
-    }
+    const size_t index = ComponentIDAllocator::IndexOf( componentID );
+    if ( index >= slots_.size() )
+      slots_.resize( index + 1 );
+
+    Slot & slot      = slots_[index];
+    slot.entity      = entity;
+    slot.componentID = componentID;
+    slot.value.emplace( std::move( value ) );
+    ++size_;
+    registry_.AddComponent<T>( entity, componentID );
+    rollback.Dismiss();
 
     return componentID;
   }

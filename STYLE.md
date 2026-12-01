@@ -117,7 +117,7 @@ public:
 
 ### Errors
 
-- Terminating errors throw, via `util::Fail`.
+- Terminating errors go through `util::Fail`, which throws when exceptions are enabled and aborts otherwise.
 - Use `std::optional` / `std::expected` only when the caller must react to the error at runtime.
 
 ## Comments
