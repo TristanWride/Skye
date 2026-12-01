@@ -19,7 +19,7 @@ struct KeyMapping {
   Key          key;
 };
 
-// One entry per Skye key; both lookup directions are built from it.
+/// One entry per Skye key; both lookup directions are built from it.
 constexpr auto KEY_MAPPINGS = std::to_array<KeyMapping>( {
   { SDL_SCANCODE_A, Key::A },
   { SDL_SCANCODE_B, Key::B },
@@ -132,7 +132,7 @@ constexpr auto KEY_MAPPINGS = std::to_array<KeyMapping>( {
 // Every key except Key::Unknown is mapped, so polling can reach any key.
 static_assert( KEY_MAPPINGS.size() == KEY_COUNT - 1 );
 
-// Indexed by SDL_Scancode.
+/// Indexed by SDL_Scancode.
 constexpr auto KEYS_BY_SCANCODE = [] {
   auto keys = std::array<Key, SDL_SCANCODE_COUNT>{};
   keys.fill( Key::Unknown );
@@ -141,7 +141,7 @@ constexpr auto KEYS_BY_SCANCODE = [] {
   return keys;
 }();
 
-// Indexed by Key; a mapped key's entry is never SDL_SCANCODE_UNKNOWN.
+/// Indexed by Key; a mapped key's entry is never SDL_SCANCODE_UNKNOWN.
 constexpr auto SCANCODES_BY_KEY = [] {
   auto scancodes = std::array<SDL_Scancode, KEY_COUNT>{};
   scancodes.fill( SDL_SCANCODE_UNKNOWN );
@@ -162,7 +162,7 @@ struct ButtonMapping {
   MouseButton mouseButton;
 };
 
-// One entry per Skye mouse button; each names its button, so no mapping depends on its position in the list.
+/// One entry per Skye mouse button; each names its button, so no mapping depends on its position in the list.
 constexpr auto BUTTON_MAPPINGS = std::to_array<ButtonMapping>( {
   { SDL_BUTTON_LEFT, MouseButton::Left },
   { SDL_BUTTON_RIGHT, MouseButton::Right },

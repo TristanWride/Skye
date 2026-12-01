@@ -13,12 +13,12 @@ namespace skye::sdl {
 
 namespace {
 
-// SDL reports a flipped wheel's scrolling reversed; multiplying by FLIPPED_WHEEL_SIGN undoes that.
+/// SDL reports a flipped wheel's scrolling reversed; multiplying by FLIPPED_WHEEL_SIGN undoes that.
 constexpr float NORMAL_WHEEL_SIGN  = 1.0f;
 constexpr float FLIPPED_WHEEL_SIGN = -1.0f;
 
-// Returns an SDL event timestamp as a duration. SDL stamps events in nanoseconds, populated using SDL_GetTicksNS() (see
-// SDL_events.h), which is what SDLClock reads, so the value is on the Clock's time base as it is.
+/// Returns an SDL event timestamp as a duration. SDL stamps events in nanoseconds, populated using SDL_GetTicksNS()
+/// (see SDL_events.h), which is what SDLClock reads, so the value is on the Clock's time base as it is.
 [[nodiscard]] std::chrono::nanoseconds ToTime( uint64_t sdlTimestamp ) noexcept {
   return std::chrono::nanoseconds{ static_cast<int64_t>( sdlTimestamp ) };
 }

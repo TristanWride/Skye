@@ -6,7 +6,7 @@
 
 namespace {
 
-// Returns the directory holding the path, or "" for the storage's root.
+/// Returns the directory holding the path, or "" for the storage's root.
 [[nodiscard]] std::string_view ParentOf( std::string_view path ) noexcept {
   const size_t slash = path.rfind( skye::STORAGE_PATH_SEPARATOR );
   return slash == std::string_view::npos ? std::string_view{} : path.substr( 0, slash );

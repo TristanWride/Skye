@@ -11,80 +11,82 @@
 
 namespace skye {
 
-// Receives events of type T, queued with EventSystem::Queue(). A class may implement several EventListener<T> for
-// different T.
+/// Receives events of type T, queued with EventSystem::Queue(). A class may implement several `EventListener<T>` for
+/// different T.
 template <class T>
 class EventListener {
 public:
   virtual ~EventListener() = default;
 
-  // Called by EventSystem::ProcessEvents() for each event of type T. The reference is valid only during the call.
+  /// Called by EventSystem::ProcessEvents() for each event of type T. The reference is valid only during the call.
   virtual void OnEvent( const T & event ) = 0;
 };
 
-// A typed event queue. Events are small plain structs, queued with Queue() and delivered by ProcessEvents() to every
-// EventListener<T> subscribed to that exact type.
-//
-// - Events must be trivially copyable: they are copied byte-wise into one buffer. Refer to entities by EntityID,
-//   never by pointer. A listener that must know an entity was destroyed hears it through a release callback or an
-//   event, not by testing the ID.
-// - ProcessEvents() delivers events in the order they were queued, across all types. Events queued from inside
-//   OnEvent are delivered in the same call, after everything queued before them.
-// - Listeners of one type are called in subscription order. Correct code should not rely on it.
-// - EventSystem never owns its listeners. A listener must unsubscribe before it is destroyed, and the EventSystem must
-//   outlive every subscribed listener: create it first and destroy it last (as class members, declare it before the
-//   systems that listen to it).
-// - Single-threaded by design, with no locks: use it from one thread. Every function except ProcessEvents() may be
-//   called from inside OnEvent.
-//
-// The intended pattern: a system takes the EventSystem by reference, subscribes in its constructor and unsubscribes
-// in its destructor.
-//
-//   struct DamageEvent {
-//     EntityID target;
-//     int      amount;
-//   };
-//
-//   class HealthSystem : public EventListener<DamageEvent> {
-//   private:
-//     EventSystem & events_;
-//
-//   public:
-//     explicit HealthSystem( EventSystem & events )
-//       : events_{ events } {
-//       events_.Subscribe<DamageEvent>( *this );
-//     }
-//
-//     ~HealthSystem() override { events_.Unsubscribe<DamageEvent>( *this ); }
-//
-//     void OnEvent( const DamageEvent & event ) override { ... }
-//   };
+/// A typed event queue. Events are small plain structs, queued with Queue() and delivered by ProcessEvents() to every
+/// `EventListener<T>` subscribed to that exact type.
+///
+/// - Events must be trivially copyable: they are copied byte-wise into one buffer. Refer to entities by EntityID,
+///   never by pointer. A listener that must know an entity was destroyed hears it through a release callback or an
+///   event, not by testing the ID.
+/// - ProcessEvents() delivers events in the order they were queued, across all types. Events queued from inside
+///   OnEvent are delivered in the same call, after everything queued before them.
+/// - Listeners of one type are called in subscription order. Correct code should not rely on it.
+/// - EventSystem never owns its listeners. A listener must unsubscribe before it is destroyed, and the EventSystem must
+///   outlive every subscribed listener: create it first and destroy it last (as class members, declare it before the
+///   systems that listen to it).
+/// - Single-threaded by design, with no locks: use it from one thread. Every function except ProcessEvents() may be
+///   called from inside OnEvent.
+///
+/// The intended pattern: a system takes the EventSystem by reference, subscribes in its constructor and unsubscribes
+/// in its destructor.
+///
+/// ```cpp
+/// struct DamageEvent {
+///   EntityID target;
+///   int      amount;
+/// };
+///
+/// class HealthSystem : public EventListener<DamageEvent> {
+/// private:
+///   EventSystem & events_;
+///
+/// public:
+///   explicit HealthSystem( EventSystem & events )
+///     : events_{ events } {
+///     events_.Subscribe<DamageEvent>( *this );
+///   }
+///
+///   ~HealthSystem() override { events_.Unsubscribe<DamageEvent>( *this ); }
+///
+///   void OnEvent( const DamageEvent & event ) override { ... }
+/// };
+/// ```
 class EventSystem {
 public:
   using size_type   = uint64_t;
   using EventTypeID = uint32_t;
 
-  // Strictest event alignment: what the buffer's heap storage guarantees.
+  /// Strictest event alignment: what the buffer's heap storage guarantees.
   static constexpr size_t MAX_EVENT_ALIGNMENT = __STDCPP_DEFAULT_NEW_ALIGNMENT__;
-  // Default limit on events delivered by one ProcessEvents() call.
+  /// Default limit on events delivered by one ProcessEvents() call.
   static constexpr size_type DEFAULT_MAX_EVENTS_PER_PASS = 1'000'000;
 
 private:
-  // Delivers one record's payload to every listener of its type. One instantiation per event type.
+  /// Delivers one record's payload to every listener of its type. One instantiation per event type.
   using DeliverFunction = void ( * )( EventSystem & events, const std::byte * payload );
 
-  // Precedes every event in the buffer.
+  /// Precedes every event in the buffer.
   struct RecordHeader {
     DeliverFunction deliver;
-    uint32_t        recordSize; // Bytes from this header to the next one.
+    uint32_t        recordSize; ///< Bytes from this header to the next one.
   };
 
-  // Headers and payloads all start on MAX_EVENT_ALIGNMENT boundaries, so a payload always starts this far past its header.
+  /// Headers and payloads all start on MAX_EVENT_ALIGNMENT boundaries, so a payload always starts this far past its header.
   static constexpr size_t HEADER_SIZE = ( sizeof( RecordHeader ) + MAX_EVENT_ALIGNMENT - 1 ) / MAX_EVENT_ALIGNMENT * MAX_EVENT_ALIGNMENT;
 
 private:
   std::vector<std::byte>           buffer_{};
-  std::vector<std::vector<void *>> listeners_{}; // Indexed by EventTypeID. Each points to an EventListener<T>; null once unsubscribed during a pass.
+  std::vector<std::vector<void *>> listeners_{}; ///< Indexed by EventTypeID. Each points to an `EventListener<T>`; null once unsubscribed during a pass.
   size_type                        maxEventsPerPass_{ DEFAULT_MAX_EVENTS_PER_PASS };
   bool                             processing_{ false };
   bool                             needsCompaction_{ false };
@@ -92,52 +94,52 @@ private:
 public:
   explicit EventSystem() = default;
 
-  // Not copyable or movable: listeners unsubscribe from the EventSystem they subscribed to, so a copy would keep
-  // pointers to listeners that may already be gone.
+  /// Not copyable or movable: listeners unsubscribe from the EventSystem they subscribed to, so a copy would keep
+  /// pointers to listeners that may already be gone.
   EventSystem( const EventSystem & )             = delete;
   EventSystem & operator=( const EventSystem & ) = delete;
 
-  // Subscribes a listener to events of type T. Fails if it is already subscribed to T.
+  /// Subscribes a listener to events of type T. Fails if it is already subscribed to T.
   template <class T>
   void Subscribe( EventListener<T> & listener );
 
-  // Unsubscribes a listener from events of type T. It is never called again for T, even for the event currently being
-  // delivered. Does nothing if it is not subscribed.
+  /// Unsubscribes a listener from events of type T. It is never called again for T, even for the event currently being
+  /// delivered. Does nothing if it is not subscribed.
   template <class T>
   void Unsubscribe( EventListener<T> & listener );
 
-  // Queues an event for every listener of T, delivered by the next ProcessEvents() call (or the current one).
+  /// Queues an event for every listener of T, delivered by the next ProcessEvents() call (or the current one).
   template <class T>
   void Queue( const T & event );
 
-  // Delivers every queued event, including those queued meanwhile, in queue order. A listener subscribed from inside
-  // OnEvent receives events from the next one onwards. Fails if called from inside OnEvent, or once more than
-  // MaxEventsPerPass() events are delivered; then (or if a listener throws) the remaining events are dropped.
+  /// Delivers every queued event, including those queued meanwhile, in queue order. A listener subscribed from inside
+  /// OnEvent receives events from the next one onwards. Fails if called from inside OnEvent, or once more than
+  /// MaxEventsPerPass() events are delivered; then (or if a listener throws) the remaining events are dropped.
   void ProcessEvents();
 
-  // Sets how many events one ProcessEvents() call may deliver before failing, to catch listeners queueing each other
-  // forever.
+  /// Sets how many events one ProcessEvents() call may deliver before failing, to catch listeners queueing each other
+  /// forever.
   void SetMaxEventsPerPass( size_type maxEventsPerPass ) noexcept;
 
-  // Returns how many events one ProcessEvents() call may deliver before failing.
+  /// Returns how many events one ProcessEvents() call may deliver before failing.
   [[nodiscard]] size_type MaxEventsPerPass() const noexcept;
 
-  // Returns the queue buffer's capacity in bytes. It only grows, so a steady event load stops allocating.
+  /// Returns the queue buffer's capacity in bytes. It only grows, so a steady event load stops allocating.
   [[nodiscard]] size_t QueueCapacity() const noexcept;
 
 private:
-  // Returns the next unused event type ID. Defined in Event.cpp, so every T gets one ID however many EventSystems exist.
+  /// Returns the next unused event type ID. Defined in Event.cpp, so every T gets one ID however many EventSystems exist.
   [[nodiscard]] static EventTypeID NextTypeID() noexcept;
 
-  // Returns T's event type ID, assigned on first use. Stable within one run only.
+  /// Returns T's event type ID, assigned on first use. Stable within one run only.
   template <class T>
   [[nodiscard]] static EventTypeID TypeID() noexcept;
 
-  // Calls OnEvent on every EventListener<T> that was subscribed when delivery of this event started.
+  /// Calls OnEvent on every `EventListener<T>` that was subscribed when delivery of this event started.
   template <class T>
   static void Deliver( EventSystem & events, const std::byte * payload );
 
-  // Removes listeners unsubscribed during the pass, and empties the buffer without freeing it.
+  /// Removes listeners unsubscribed during the pass, and empties the buffer without freeing it.
   void EndPass() noexcept;
 };
 

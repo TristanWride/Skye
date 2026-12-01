@@ -43,7 +43,7 @@ using skye::testing::MockWindowManager;
 
 constexpr std::string_view PATH = "config/controls.ini";
 
-// The game's inputs and their defaults, as a game defines them in its App constructor.
+/// The game's inputs and their defaults, as a game defines them in its App constructor.
 struct Inputs {
   InputID fire;
   InputID jump;
@@ -59,13 +59,13 @@ protected:
   skye::ConfigManager          config{ storage };
   std::unique_ptr<InputSystem> input;
 
-  // Creates the input system, which reads whatever config/controls.ini the storage holds.
+  /// Creates the input system, which reads whatever config/controls.ini the storage holds.
   InputSystem & Start() {
     input = std::make_unique<InputSystem>( service, config );
     return *input;
   }
 
-  // Creates the game's inputs and maps their defaults.
+  /// Creates the game's inputs and maps their defaults.
   Inputs Define() {
     const auto inputs = Inputs{
       .fire = input->NewAction( "character.fire_weapon", "Character.Fire Weapon" ),
@@ -82,14 +82,14 @@ protected:
     return inputs;
   }
 
-  // Returns the controls' messages, taking them.
+  /// Returns the controls' messages, taking them.
   std::vector<std::string> Messages() { return input->TakeConfigMessages(); }
 
   std::vector<ActionBinding> ActionsOf( InputID action ) const { return { std::from_range, input->ActionBindings( action ) }; }
   std::vector<StateBinding>  StatesOf( InputID state ) const { return { std::from_range, input->StateBindings( state ) }; }
 };
 
-// Logs the inputs it receives.
+/// Logs the inputs it receives.
 class LoggingListener final : public InputListener {
 private:
   std::vector<InputID> & log_;

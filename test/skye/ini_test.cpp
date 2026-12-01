@@ -18,7 +18,7 @@ using skye::WriteIni;
 
 using Entries = std::vector<IniDocument::Entry>;
 
-// Returns the lines the parse reported problems on.
+/// Returns the lines the parse reported problems on.
 std::vector<size_t> ProblemLines( std::string_view text ) {
   auto lines = std::vector<size_t>{};
   for ( const IniProblem & problem : ParseIni( text ).problems )

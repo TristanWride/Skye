@@ -23,21 +23,21 @@ constexpr size_t           SECTION_CLOSE_LENGTH     = sizeof( SECTION_CLOSE );
 constexpr std::string_view BRACKETS                 = "[]";
 constexpr std::string_view BRACKETS_AND_LINE_BREAKS = "[]\r\n";
 constexpr char             ASSIGNMENT               = '=';
-constexpr std::string_view ENTRY_SEPARATOR          = " = "; // As written: padded for reading.
+constexpr std::string_view ENTRY_SEPARATOR          = " = "; ///< As written: padded for reading.
 constexpr char             HASH_COMMENT             = '#';
 constexpr char             SEMICOLON_COMMENT        = ';';
 
-// Returns whether the text has a line break in it.
+/// Returns whether the text has a line break in it.
 [[nodiscard]] bool HasLineBreak( std::string_view text ) noexcept {
   return text.find_first_of( LINE_BREAKS ) != std::string_view::npos;
 }
 
-// Returns whether the text starts a comment line.
+/// Returns whether the text starts a comment line.
 [[nodiscard]] bool StartsComment( std::string_view text ) noexcept {
   return text.front() == HASH_COMMENT || text.front() == SEMICOLON_COMMENT;
 }
 
-// Returns the section with the name, as a const pointer in a const vector, or null.
+/// Returns the section with the name, as a const pointer in a const vector, or null.
 template <class Sections>
 [[nodiscard]] auto * FindIn( Sections & sections, std::string_view name ) noexcept {
   const auto found = std::ranges::find( sections, name, &IniDocument::Section::name );

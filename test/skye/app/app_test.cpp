@@ -7,11 +7,11 @@
 
 namespace {
 
-// Runs before main(), so the runner opens the test identity's storage rather than the default one.
+/// Runs before main(), so the runner opens the test identity's storage rather than the default one.
 const skye::AppIdentityRegistration REGISTRATION{ skye::app_test::APP_IDENTITY };
 
-// Removes the folders SDL makes for the test identity's user storage, application then organisation, once the program
-// is done with them. SDL removes only empty folders, so files a test left behind (and so the folders) stay to be seen.
+/// Removes the folders SDL makes for the test identity's user storage, application then organisation, once the program
+/// is done with them. SDL removes only empty folders, so files a test left behind (and so the folders) stay to be seen.
 struct StorageFolderRemover {
   ~StorageFolderRemover() {
     char * path = SDL_GetPrefPath( skye::app_test::APP_IDENTITY.organisation.c_str(), skye::app_test::APP_IDENTITY.application.c_str() );

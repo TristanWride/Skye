@@ -27,8 +27,8 @@ struct MouseButtonText {
   std::string_view displayName;
 };
 
-// The names of every key but Key::Unknown, which has none. Each entry names its key, so no name depends on where it sits
-// in the list, only on the Key it is written beside.
+/// The names of every key but Key::Unknown, which has none. Each entry names its key, so no name depends on where it sits
+/// in the list, only on the Key it is written beside.
 constexpr auto KEY_TEXT_LIST = std::to_array<KeyText>( {
   { Key::A, "a", "A" },
   { Key::B, "b", "B" },
@@ -138,7 +138,7 @@ constexpr auto KEY_TEXT_LIST = std::to_array<KeyText>( {
   { Key::KeypadEnter, "keypad_enter", "Keypad Enter" },
 } );
 
-// Indexed by Key; Key::Unknown has empty names.
+/// Indexed by Key; Key::Unknown has empty names.
 constexpr auto KEY_TEXTS = [] {
   auto texts = std::array<ControlText, KEY_COUNT>{};
   for ( const KeyText & entry : KEY_TEXT_LIST )
@@ -146,7 +146,7 @@ constexpr auto KEY_TEXTS = [] {
   return texts;
 }();
 
-// The names of every mouse button, each naming its button.
+/// The names of every mouse button, each naming its button.
 constexpr auto MOUSE_BUTTON_TEXT_LIST = std::to_array<MouseButtonText>( {
   { MouseButton::Left, "mouse_left", "Left Mouse Button" },
   { MouseButton::Right, "mouse_right", "Right Mouse Button" },
@@ -155,7 +155,7 @@ constexpr auto MOUSE_BUTTON_TEXT_LIST = std::to_array<MouseButtonText>( {
   { MouseButton::X2, "mouse_x2", "Mouse Button 5" },
 } );
 
-// Indexed by MouseButton.
+/// Indexed by MouseButton.
 constexpr auto MOUSE_BUTTON_TEXTS = [] {
   auto texts = std::array<ControlText, MOUSE_BUTTON_COUNT>{};
   for ( const MouseButtonText & entry : MOUSE_BUTTON_TEXT_LIST )
@@ -181,7 +181,7 @@ static_assert( [] {
 }(),
                "A control is listed twice or has no name" );
 
-// Returns the control's names. Fails if it is Key::Unknown or out of range.
+/// Returns the control's names. Fails if it is Key::Unknown or out of range.
 [[nodiscard]] const ControlText & TextOf( Control control ) {
   if ( const Key * key = std::get_if<Key>( &control ) ) {
     const auto index = static_cast<size_t>( *key );

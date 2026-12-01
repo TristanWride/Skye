@@ -20,10 +20,10 @@ static_assert( std::variant_size_v<OptionValue> == std::variant_size_v<OptionDom
 constexpr std::string_view TRUE_TEXT  = "true";
 constexpr std::string_view FALSE_TEXT = "false";
 
-// Room for the longest text a double takes in the shortest round-trip form.
+/// Room for the longest text a double takes in the shortest round-trip form.
 constexpr size_t NUMBER_TEXT_CAPACITY = 32;
 
-// Reads the whole text as a number, or returns nothing.
+/// Reads the whole text as a number, or returns nothing.
 template <class T>
 [[nodiscard]] std::optional<T> ParseNumber( std::string_view text ) noexcept {
   auto         value  = T{};
@@ -34,7 +34,7 @@ template <class T>
   return value;
 }
 
-// Returns the number in the shortest text that reads back as it.
+/// Returns the number in the shortest text that reads back as it.
 template <class T>
 [[nodiscard]] std::string FormatNumber( T value ) {
   auto       buffer = std::array<char, NUMBER_TEXT_CAPACITY>{};

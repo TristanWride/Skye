@@ -66,7 +66,7 @@ using skye::testing::PlatformInputType;
 using skye::util::Failure;
 using skye::window::WindowDesc;
 
-// A recording listener's index in the fixture's listeners, which tests use to name it.
+/// A recording listener's index in the fixture's listeners, which tests use to name it.
 using ListenerID = size_t;
 
 using Handler = std::function<InputHandlerResult( ListenerID, const InputEvent &, InputSystem & )>;
@@ -76,7 +76,7 @@ struct Delivery {
   InputEvent event;
 };
 
-// Logs every event it receives, under its ID, then runs an optional handler.
+/// Logs every event it receives, under its ID, then runs an optional handler.
 class RecordingListener final : public InputListener {
 private:
   ListenerID              id_;
@@ -108,27 +108,27 @@ protected:
   MockStorage                                     storage;
   skye::ConfigManager                             config{ storage };
   std::vector<Delivery>                           log;
-  std::vector<std::unique_ptr<RecordingListener>> listeners; // Declared before the system, so they outlive it.
+  std::vector<std::unique_ptr<RecordingListener>> listeners; ///< Declared before the system, so they outlive it.
   InputSystem                                     input{ service, config };
 
-  // Creates a recording listener that logs to log, without registering it.
+  /// Creates a recording listener that logs to log, without registering it.
   ListenerID NewRecorder( Handler handler = {} ) {
     const ListenerID id = listeners.size();
     listeners.push_back( std::make_unique<RecordingListener>( id, log, std::move( handler ) ) );
     return id;
   }
 
-  // Returns the recording listener with the ID.
+  /// Returns the recording listener with the ID.
   RecordingListener & Listener( ListenerID id ) { return *listeners[id]; }
 
-  // Creates a recording listener and registers it in the layer.
+  /// Creates a recording listener and registers it in the layer.
   ListenerID AddRecorder( InputLayerID layer, std::initializer_list<InputID> subscribed, Handler handler = {} ) {
     const ListenerID id = NewRecorder( std::move( handler ) );
     input.AddListener( layer, Listener( id ), subscribed );
     return id;
   }
 
-  // Returns the listeners that received events, in delivery order.
+  /// Returns the listeners that received events, in delivery order.
   std::vector<ListenerID> Recipients() const {
     auto recipients = std::vector<ListenerID>{};
     for ( const Delivery & delivery : log )
@@ -136,7 +136,7 @@ protected:
     return recipients;
   }
 
-  // Returns the events the listener received, as ( input, trigger, value ).
+  /// Returns the events the listener received, as ( input, trigger, value ).
   std::vector<std::tuple<InputID, Trigger, float>> EventsOf( ListenerID listener ) const {
     auto events = std::vector<std::tuple<InputID, Trigger, float>>{};
     for ( const Delivery & delivery : log )
@@ -160,12 +160,12 @@ protected:
   void ResizeWindow( std::array<float, 2> size, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 ) { service.ResizeWindow( InputDriver::EventHandler( input ), size, timestamp, window ); }
   void FocusWindow( bool focused, std::chrono::nanoseconds timestamp = {}, WindowID window = 0 ) { service.FocusWindow( InputDriver::EventHandler( input ), focused, timestamp, window ); }
 
-  // Polls the states, as the platform layer does once per frame after the frame's events.
+  /// Polls the states, as the platform layer does once per frame after the frame's events.
   void Pump() {
     InputDriver::PollStates( input, clock );
   }
 
-  // Presses and releases the key, then pumps.
+  /// Presses and releases the key, then pumps.
   void Tap( Key key ) {
     Press( key );
     Release( key );

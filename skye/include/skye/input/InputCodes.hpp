@@ -6,7 +6,7 @@
 
 namespace skye::input {
 
-// Physical keys, named after the US layout. Services translate their device codes to these.
+/// Physical keys, named after the US layout. Services translate their device codes to these.
 enum class Key : uint16_t {
   Unknown,
 
@@ -117,10 +117,10 @@ enum class Key : uint16_t {
   KeypadPeriod,
   KeypadEnter,
 
-  Count // Not a key: the number of Key values.
+  Count ///< Not a key: the number of Key values.
 };
 
-// Mouse buttons, in the order platform services number them.
+/// Mouse buttons, in the order platform services number them.
 enum class MouseButton : uint8_t {
   Left,
   Right,
@@ -128,24 +128,24 @@ enum class MouseButton : uint8_t {
   X1,
   X2,
 
-  Count // Not a button: the number of MouseButton values.
+  Count ///< Not a button: the number of MouseButton values.
 };
 
-// How the mouse cursor behaves over the application's window.
+/// How the mouse cursor behaves over the application's window.
 enum class CursorMode : uint8_t {
-  Normal,   // Visible and free to move.
-  Hidden,   // Invisible over the window, but still moves and reports its position.
-  Relative, // Invisible and confined to the window; only motion deltas are meaningful.
+  Normal,   ///< Visible and free to move.
+  Hidden,   ///< Invisible over the window, but still moves and reports its position.
+  Relative, ///< Invisible and confined to the window; only motion deltas are meaningful.
 };
 
-// Number of Key values, Key::Unknown included.
+/// Number of Key values, Key::Unknown included.
 inline constexpr size_t KEY_COUNT = static_cast<size_t>( Key::Count );
 
-// Number of MouseButton values.
+/// Number of MouseButton values.
 inline constexpr size_t MOUSE_BUTTON_COUNT = static_cast<size_t>( MouseButton::Count );
 
-// Something a player presses that actions and states can be bound to: a key or a mouse button. A Key or MouseButton
-// converts to it implicitly. Ordered keys first, then mouse buttons.
+/// Something a player presses that actions and states can be bound to: a key or a mouse button. A Key or MouseButton
+/// converts to it implicitly. Ordered keys first, then mouse buttons.
 using Control = std::variant<Key, MouseButton>;
 
 }

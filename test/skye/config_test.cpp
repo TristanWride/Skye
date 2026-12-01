@@ -18,7 +18,7 @@ using skye::ConfigManager;
 using skye::ConfigPair;
 using skye::testing::MockStorage;
 
-// Returns the handler's pairs as a vector, to compare.
+/// Returns the handler's pairs as a vector, to compare.
 std::vector<ConfigPair> PairsOf( const ConfigHandler & handler ) {
   return { handler.Pairs().begin(), handler.Pairs().end() };
 }

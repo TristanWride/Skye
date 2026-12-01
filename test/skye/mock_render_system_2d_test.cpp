@@ -33,7 +33,7 @@ using skye::testing::MockWindowManager;
 using skye::testing::TRIANGLE_INDICES;
 using skye::testing::TRIANGLE_POSITIONS;
 
-// MockRenderSystem2D with its protected hooks made public, so tests can drive it directly.
+/// MockRenderSystem2D with its protected hooks made public, so tests can drive it directly.
 class TestableMockRenderSystem2D : public MockRenderSystem2D {
 public:
   using MockRenderSystem2D::BeginFrame;

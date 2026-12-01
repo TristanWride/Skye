@@ -122,6 +122,17 @@ public:
 
 ## Comments
 
-- `//` only.
-- One-line summary on every public function.
-- Inside bodies, comment *why*, never *what*.
+- Document every declaration (class, function, data member, constant, alias, enum value, macro) with a Doxygen comment: `///` lines directly above it.
+- Start with a one-line summary. Doxygen takes the first sentence as the brief description.
+- Document a member, enum value or parameter in a comment on the same line with `///<`.
+- Write code in backticks (`std::vector<int>`), so Doxygen does not read `<`, `>`, `&`, `\`, `@`, `#` or `%` as markup. Plain identifiers need none: `Name()` links by itself.
+- Write usage examples as fenced code blocks inside the comment:
+
+```cpp
+/// ```cpp
+/// auto thing = Thing{ 1 };
+/// ```
+```
+
+- A file-level comment describing the file starts with `/// @file`.
+- Inside bodies, and for notes that document no declaration, use `//`: comment *why*, never *what*.

@@ -13,8 +13,9 @@
 #include <optional>
 #include <span>
 
-// Pushes SDL_EVENT_QUIT on the first frame and succeeds once it has arrived through the input system, and an event
-// queued by its input listener through the event queue, by the second.
+/// @file
+/// Pushes SDL_EVENT_QUIT on the first frame and succeeds once it has arrived through the input system, and an event
+/// queued by its input listener through the event queue, by the second.
 
 namespace {
 
@@ -30,19 +31,19 @@ using skye::input::InputListener;
 using skye::input::InputSystem;
 using skye::window::WindowDesc;
 
-// Queued by the Quit input's listener, to check that the runner delivers queued events before Iterate().
+/// Queued by the Quit input's listener, to check that the runner delivers queued events before Iterate().
 struct QuitHandled {
   uint32_t frame{ 0 };
 };
 
-// Listens for the Quit input, recording the frame in which it arrived and queueing a QuitHandled. Frames count from 1;
-// events arriving before the first frame count as frame 0.
+/// Listens for the Quit input, recording the frame in which it arrived and queueing a QuitHandled. Frames count from 1;
+/// events arriving before the first frame count as frame 0.
 class QuitApp final : public App, public InputListener, public EventListener<QuitHandled> {
 private:
   AppContext &            context_;
   WindowID                window_;
-  uint32_t                frame_{ 0 }; // Frames run so far.
-  std::optional<uint32_t> quitFrame_;  // The frame after which Quit arrived.
+  uint32_t                frame_{ 0 }; ///< Frames run so far.
+  std::optional<uint32_t> quitFrame_;  ///< The frame after which Quit arrived.
   bool                    quitHandled_{ false };
 
 public:

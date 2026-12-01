@@ -5,11 +5,12 @@
 #include <span>
 #include <stdexcept>
 
-// Iterate() throws.
+/// @file
+/// Iterate() throws.
 
 namespace {
 
-// Throws from every frame.
+/// Throws from every frame.
 class ThrowingApp final : public skye::App {
 public:
   skye::AppResult Iterate( const skye::FrameTime & ) override {

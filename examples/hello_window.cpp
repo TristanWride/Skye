@@ -1,6 +1,7 @@
-// The smallest Skye app: opens one window, draws a rectangle and a triangle in it and runs until the window is closed
-// or the application is asked to quit.
-// Skye's SDL runner (skye::sdl_main) supplies main() and the main loop; the game only defines skye::CreateApp().
+/// @file
+/// The smallest Skye app: opens one window, draws a rectangle and a triangle in it and runs until the window is closed
+/// or the application is asked to quit.
+/// Skye's SDL runner (skye::sdl_main) supplies main() and the main loop; the game only defines skye::CreateApp().
 
 #include "skye/App.hpp"
 #include "skye/Entity.hpp"
@@ -21,16 +22,16 @@
 
 namespace {
 
-// A unit square centred on the origin: bottom-left, bottom-right, top-left, top-right, as two counter-clockwise
-// triangles. Scaled by an entity's Transform2D, it draws rectangles of any size.
+/// A unit square centred on the origin: bottom-left, bottom-right, top-left, top-right, as two counter-clockwise
+/// triangles. Scaled by an entity's Transform2D, it draws rectangles of any size.
 constexpr std::array<std::array<float, 2>, 4> SQUARE_POSITIONS = { { { -0.5f, -0.5f }, { 0.5f, -0.5f }, { -0.5f, 0.5f }, { 0.5f, 0.5f } } };
 constexpr std::array<uint32_t, 6>             SQUARE_INDICES   = { 0, 1, 2, 2, 1, 3 };
 
-// A counter-clockwise triangle pointing up.
+/// A counter-clockwise triangle pointing up.
 constexpr std::array<std::array<float, 2>, 3> TRIANGLE_POSITIONS = { { { 0, 1 }, { -1, -1 }, { 1, -1 } } };
 constexpr std::array<uint32_t, 3>             TRIANGLE_INDICES   = { 0, 1, 2 };
 
-// Listens for the user asking to close the window or to quit, and stops when they do.
+/// Listens for the user asking to close the window or to quit, and stops when they do.
 class HelloWindow final : public skye::App, public skye::input::InputListener {
 private:
   skye::AppContext & context_;

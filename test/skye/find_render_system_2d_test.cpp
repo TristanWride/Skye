@@ -31,7 +31,7 @@ using skye::testing::MockWindowManager;
 
 constexpr std::string_view CHOICE_PATH = "config/graphics.ini";
 
-// The choices differ in how many options their render systems have, which tells them apart.
+/// The choices differ in how many options their render systems have, which tells them apart.
 constexpr std::string_view FIRST          = "first";
 constexpr std::string_view SECOND         = "second";
 constexpr size_t           FIRST_OPTIONS  = 0;
@@ -60,7 +60,7 @@ protected:
   EntityRegistry    registry;
   MockWindowManager windows;
 
-  // Returns how many options the made render system has.
+  /// Returns how many options the made render system has.
   size_t OptionCount( const std::unique_ptr<RenderSystem2D> & system ) {
     return system->GetOptions().Descriptors().size();
   }

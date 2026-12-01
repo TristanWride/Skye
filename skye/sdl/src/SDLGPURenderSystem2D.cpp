@@ -29,8 +29,8 @@ namespace {
 static_assert( sizeof( SDL_GPUTextureFormat ) == sizeof( uint32_t ) );
 static_assert( std::is_same_v<SDL_GPUBufferUsageFlags, uint32_t> );
 
-// The instance layout Mesh2D.hlsl's instance-rate vertex attributes read: a MeshInstance with the instance's depth in
-// place of its mesh ID, which the GPU has no use for.
+/// The instance layout Mesh2D.hlsl's instance-rate vertex attributes read: a MeshInstance with the instance's depth in
+/// place of its mesh ID, which the GPU has no use for.
 struct GPUInstance {
   std::array<float, 2> position{};
   std::array<float, 2> scale{};
@@ -41,46 +41,46 @@ struct GPUInstance {
 
 static_assert( sizeof( GPUInstance ) == sizeof( gfx::MeshInstance ) && std::is_trivially_copyable_v<GPUInstance> );
 
-// Mesh2D.hlsl's View constant buffer.
+/// Mesh2D.hlsl's View constant buffer.
 struct ViewUniforms {
   std::array<float, 2> cameraPosition{};
   std::array<float, 2> ndcPerUnit{};
 };
 
-// The vertex buffer slots Mesh2D.hlsl's attributes read from. Later vertex streams (such as texture coordinates) get
-// slots of their own.
+/// The vertex buffer slots Mesh2D.hlsl's attributes read from. Later vertex streams (such as texture coordinates) get
+/// slots of their own.
 constexpr uint32_t POSITION_SLOT = 0;
 constexpr uint32_t INSTANCE_SLOT = 1;
 
-// The fewest elements a buffer is made for, so small scenes do not regrow them frame after frame.
+/// The fewest elements a buffer is made for, so small scenes do not regrow them frame after frame.
 constexpr size_t MIN_CAPACITY = 256;
 
-// SDL sizes buffers in 32-bit bytes.
+/// SDL sizes buffers in 32-bit bytes.
 constexpr size_t MAX_BUFFER_BYTES = std::numeric_limits<uint32_t>::max();
 
-// The format RenderToImage() draws in and returns.
+/// The format RenderToImage() draws in and returns.
 constexpr SDL_GPUTextureFormat IMAGE_FORMAT = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
 
-// The format SDL gives SDR swapchains on Direct3D 12 and, usually, Vulkan; checked with IMAGE_FORMAT when picking the
-// sample count, so windows can be drawn at the count RenderToImage() is.
+/// The format SDL gives SDR swapchains on Direct3D 12 and, usually, Vulkan; checked with IMAGE_FORMAT when picking the
+/// sample count, so windows can be drawn at the count RenderToImage() is.
 constexpr SDL_GPUTextureFormat SWAPCHAIN_FORMAT = SDL_GPU_TEXTUREFORMAT_B8G8R8A8_UNORM;
 
-// The depth buffer is cleared to this, behind every instance.
+/// The depth buffer is cleared to this, behind every instance.
 constexpr float CLEAR_DEPTH = 1;
 
-// The step between consecutive instances' depths, 2^-DEPTH_BITS: the spacing of floats in [0.5, 1), so every depth down
-// to 0.5 is exact. In D24_UNORM, depth d is stored as d * ( 2^DEPTH_BITS - 1 ) rounded, which keeps each of these
-// depths 1 apart while ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
+/// The step between consecutive instances' depths, 2^-DEPTH_BITS: the spacing of floats in [0.5, 1), so every depth
+/// down to 0.5 is exact. In D24_UNORM, depth d is stored as d * ( 2^DEPTH_BITS - 1 ) rounded, which keeps each of these
+/// depths 1 apart while ( index + 1 ) * DEPTH_STEP stays below 0.5 (MAX_INSTANCES_PER_RENDER).
 constexpr float DEPTH_STEP = 1.0f / static_cast<float>( uint64_t{ 1 } << SDLGPURenderSystem2D::DEPTH_BITS );
 
-// Textures are 2D, with one layer (or depth slice) and one mip level, and one colour target is drawn into at a time.
+/// Textures are 2D, with one layer (or depth slice) and one mip level, and one colour target is drawn into at a time.
 constexpr uint32_t TEXTURE_LAYERS      = 1;
 constexpr uint32_t TEXTURE_LEVELS      = 1;
 constexpr uint32_t COLOUR_TARGET_COUNT = 1;
 
 using AntialiasingChoice = SDLGPURenderSystem2D::AntialiasingChoice;
 
-// SDL's name for each sample count an ANTIALIASING choice has.
+/// SDL's name for each sample count an ANTIALIASING choice has.
 struct SampleCountName {
   uint32_t           samples{ 1 };
   SDL_GPUSampleCount sdlCount{ SDL_GPU_SAMPLECOUNT_1 };
@@ -93,20 +93,20 @@ constexpr auto SAMPLE_COUNT_NAMES = std::array{
   SampleCountName{ .samples = 8, .sdlCount = SDL_GPU_SAMPLECOUNT_8 },
 };
 
-// ANTIALIASING's default samples per pixel, or the most below it the GPU can do.
+/// ANTIALIASING's default samples per pixel, or the most below it the GPU can do.
 constexpr uint32_t DEFAULT_SAMPLES = 4;
 
-// The entry points of Mesh2D.hlsl's shaders, and how many uniform buffers each reads.
+/// The entry points of Mesh2D.hlsl's shaders, and how many uniform buffers each reads.
 constexpr const char * VERTEX_ENTRY_POINT       = "VSMain";
 constexpr const char * FRAGMENT_ENTRY_POINT     = "PSMain";
 constexpr uint32_t     VERTEX_UNIFORM_BUFFERS   = 1;
 constexpr uint32_t     FRAGMENT_UNIFORM_BUFFERS = 0;
 
-// The slot the view's uniform buffer is pushed into: the first of the VERTEX_UNIFORM_BUFFERS the vertex shader reads.
+/// The slot the view's uniform buffer is pushed into: the first of the VERTEX_UNIFORM_BUFFERS the vertex shader reads.
 constexpr uint32_t VIEW_UNIFORM_SLOT = 0;
 
-// The vertex attribute locations of Mesh2D.hlsl's inputs: the LOCATION( n ) of its VertexInput fields, which are also
-// their TEXCOORDn semantics, so each must match the shader.
+/// The vertex attribute locations of Mesh2D.hlsl's inputs: the LOCATION( n ) of its VertexInput fields, which are also
+/// their TEXCOORDn semantics, so each must match the shader.
 constexpr uint32_t POSITION_LOCATION          = 0;
 constexpr uint32_t INSTANCE_POSITION_LOCATION = 1;
 constexpr uint32_t SCALE_LOCATION             = 2;
@@ -114,24 +114,24 @@ constexpr uint32_t COLOUR_LOCATION            = 3;
 constexpr uint32_t ROTATION_LOCATION          = 4;
 constexpr uint32_t DEPTH_LOCATION             = 5;
 
-// Where a pipeline sits among a format's, as PipelineIndex() adds up: translucent ones follow the opaque ones, and a
-// mirrored one follows its unmirrored one.
+/// Where a pipeline sits among a format's, as PipelineIndex() adds up: translucent ones follow the opaque ones, and a
+/// mirrored one follows its unmirrored one.
 constexpr size_t TRANSLUCENT_PIPELINE_OFFSET = 2;
 constexpr size_t MIRRORED_PIPELINE_OFFSET    = 1;
 
-// Instances are drawn in buckets by mesh, unmirrored then mirrored.
+/// Instances are drawn in buckets by mesh, unmirrored then mirrored.
 constexpr size_t BUCKETS_PER_MESH = 2;
 
-// Compact the geometry once its holes are more than this fraction (1 over it) of the stream.
+/// Compact the geometry once its holes are more than this fraction (1 over it) of the stream.
 constexpr size_t COMPACTION_HOLE_DIVISOR = 2;
 
-// RenderToImage() returns RGBA, a byte a channel.
+/// RenderToImage() returns RGBA, a byte a channel.
 constexpr size_t BYTES_PER_PIXEL = 4;
 
-// Normalised device coordinates run from -1 to 1.
+/// Normalised device coordinates run from -1 to 1.
 constexpr float NDC_SPAN = 2;
 
-// Returns the ANTIALIASING_CHOICES the GPU can do, judged by the sample count test, in their order.
+/// Returns the ANTIALIASING_CHOICES the GPU can do, judged by the sample count test, in their order.
 template <class Supported>
 [[nodiscard]] std::vector<AntialiasingChoice> OfferedAntialiasing( const Supported & supported ) {
   auto offered = std::vector<AntialiasingChoice>{};
@@ -140,7 +140,7 @@ template <class Supported>
   return offered;
 }
 
-// Returns the last offered choice with no more than DEFAULT_SAMPLES samples. Off is always offered and has one.
+/// Returns the last offered choice with no more than DEFAULT_SAMPLES samples. Off is always offered and has one.
 [[nodiscard]] OptionChoice DefaultAntialiasing( const std::vector<AntialiasingChoice> & offered ) {
   auto index = uint32_t{ 0 };
   for ( size_t i = 0; i < offered.size(); ++i )
@@ -148,7 +148,7 @@ template <class Supported>
   return OptionChoice{ index };
 }
 
-// Returns ANTIALIASING's domain: the offered choices, by key and label.
+/// Returns ANTIALIASING's domain: the offered choices, by key and label.
 [[nodiscard]] ChoiceDomain AntialiasingDomain( const std::vector<AntialiasingChoice> & offered ) {
   auto domain = ChoiceDomain{};
   for ( const AntialiasingChoice & choice : offered )
@@ -156,7 +156,7 @@ template <class Supported>
   return domain;
 }
 
-// Returns the samples per pixel of each offered choice, in the same order.
+/// Returns the samples per pixel of each offered choice, in the same order.
 [[nodiscard]] std::vector<uint32_t> SamplesOf( const std::vector<AntialiasingChoice> & offered ) {
   auto samples = std::vector<uint32_t>{};
   for ( const AntialiasingChoice & choice : offered )
@@ -167,7 +167,7 @@ template <class Supported>
 // SDLGPURenderTarget2D::presentMode_ starts as 0, which must be the mode SDL claims windows with.
 static_assert( SDL_GPU_PRESENTMODE_VSYNC == 0 );
 
-// Releases a fence of the device it holds.
+/// Releases a fence of the device it holds.
 struct FenceDeleter {
   SDL_GPUDevice * device{ nullptr };
 
@@ -176,18 +176,18 @@ struct FenceDeleter {
   }
 };
 
-// Returns whether the instance is mirrored: an odd number of negative scale components reverses its winding.
+/// Returns whether the instance is mirrored: an odd number of negative scale components reverses its winding.
 [[nodiscard]] bool IsMirrored( const gfx::MeshInstance & instance ) noexcept {
   return ( instance.scale[0] < 0 ) != ( instance.scale[1] < 0 );
 }
 
-// Returns the index in FormatPipeline::pipelines of the pipeline for translucent or opaque, mirrored or unmirrored
-// instances.
+/// Returns the index in FormatPipeline::pipelines of the pipeline for translucent or opaque, mirrored or unmirrored
+/// instances.
 [[nodiscard]] size_t PipelineIndex( bool translucent, bool mirrored ) noexcept {
   return ( translucent ? TRANSLUCENT_PIPELINE_OFFSET : 0 ) + ( mirrored ? MIRRORED_PIPELINE_OFFSET : 0 );
 }
 
-// Returns SDL's name for a sample count of 1, 2, 4 or 8.
+/// Returns SDL's name for a sample count of 1, 2, 4 or 8.
 [[nodiscard]] SDL_GPUSampleCount SampleCountOf( uint32_t samples ) noexcept {
   const auto found = std::ranges::find( SAMPLE_COUNT_NAMES, samples, &SampleCountName::samples );
   return found == SAMPLE_COUNT_NAMES.end() ? SDL_GPU_SAMPLECOUNT_1 : found->sdlCount;

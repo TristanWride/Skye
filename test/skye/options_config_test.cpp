@@ -30,8 +30,8 @@ using skye::testing::MockStorage;
 constexpr auto CONFIG_NAME = "graphics.test";
 constexpr auto CONFIG_PATH = "config/graphics/test.ini";
 
-// Options as a backend might describe them, by ID: antialiasing (this device supports up to 4x), vsync, render scale
-// and a frame rate limit.
+/// Options as a backend might describe them, by ID: antialiasing (this device supports up to 4x), vsync, render scale
+/// and a frame rate limit.
 const auto DESCRIPTORS = std::vector<OptionDescriptor>{
   {
     .text         = { .key = "antialiasing", .label = "Display.Antialiasing" },
@@ -48,31 +48,31 @@ constexpr skye::OptionID VSYNC        = 1;
 constexpr skye::OptionID RENDER_SCALE = 2;
 constexpr skye::OptionID FPS_LIMIT    = 3;
 
-// Every option changed from its default, as saved.
+/// Every option changed from its default, as saved.
 constexpr auto EVERYTHING_CHANGED = "antialiasing = off\n"
                                     "vsync = false\n"
                                     "render_scale = 0.75\n"
                                     "fps_limit = 144\n";
 
-// Each test has storage, a config manager over it and options.
+/// Each test has storage, a config manager over it and options.
 class OptionsConfigTest : public ::testing::Test {
 protected:
   MockStorage   storage;
   ConfigManager config{ storage };
   FakeOptions   options{ DESCRIPTORS };
 
-  // Returns a handler for the test's config file, reading it as it is now.
+  /// Returns a handler for the test's config file, reading it as it is now.
   ConfigHandler Handler() {
     return config.HandlerFor( CONFIG_NAME );
   }
 
-  // Expects every option to have its default value.
+  /// Expects every option to have its default value.
   void ExpectDefaults() {
     for ( size_t option = 0; option < DESCRIPTORS.size(); ++option )
       EXPECT_EQ( options.Get( static_cast<skye::OptionID>( option ) ), DESCRIPTORS[option].defaultValue ) << DESCRIPTORS[option].text.key;
   }
 
-  // Changes every option from its default.
+  /// Changes every option from its default.
   void ChangeEverything() {
     options.Set( ANTIALIASING, OptionChoice{ 0 } );
     options.Set( VSYNC, false );

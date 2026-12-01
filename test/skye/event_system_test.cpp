@@ -26,14 +26,14 @@ struct alignas( 16 ) Aligned {
   double   x;
   double   y;
   uint32_t tag;
-  uint32_t padding[3]; // Explicit, so the alignas adds no padding (MSVC warns about that).
+  uint32_t padding[3]; ///< Explicit, so the alignas adds no padding (MSVC warns about that).
 };
 
 struct Large {
   uint8_t bytes[200];
 };
 
-// Records every event of one type; optionally runs a callback from inside OnEvent.
+/// Records every event of one type; optionally runs a callback from inside OnEvent.
 template <class T>
 class Recorder : public EventListener<T> {
 public:
@@ -47,7 +47,7 @@ public:
   }
 };
 
-// Listens to two types, logging both into one sequence.
+/// Listens to two types, logging both into one sequence.
 class PingPongListener : public EventListener<Ping>, public EventListener<Pong> {
 public:
   std::vector<std::string> log;
@@ -58,7 +58,7 @@ public:
   void OnEvent( const Pong & event ) override { log.push_back( "pong " + std::to_string( event.value ) ); }
 };
 
-// The intended pattern: subscribes in its constructor, unsubscribes in its destructor.
+/// The intended pattern: subscribes in its constructor, unsubscribes in its destructor.
 class ScopedPingSystem : public EventListener<Ping> {
 private:
   EventSystem & events_;

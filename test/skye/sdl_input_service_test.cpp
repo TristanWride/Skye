@@ -42,7 +42,7 @@ using skye::testing::PlatformInputType;
 using skye::testing::RecordingEventHandler;
 using skye::window::WindowDesc;
 
-// Builds a keyboard event as SDL would deliver it.
+/// Builds a keyboard event as SDL would deliver it.
 SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 1, bool repeat = false ) {
   auto event          = SDL_Event{};
   event.type          = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
@@ -53,7 +53,7 @@ SDL_Event KeyEvent( SDL_Scancode scancode, bool down, uint64_t timestamp = 1, bo
   return event;
 }
 
-// Builds a mouse button event as SDL would deliver it.
+/// Builds a mouse button event as SDL would deliver it.
 SDL_Event ButtonEvent( Uint8 button, bool down, std::array<float, 2> position = {}, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
@@ -65,7 +65,7 @@ SDL_Event ButtonEvent( Uint8 button, bool down, std::array<float, 2> position = 
   return event;
 }
 
-// Builds a mouse motion event.
+/// Builds a mouse motion event.
 SDL_Event MotionEvent( std::array<float, 2> position, std::array<float, 2> delta, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = SDL_EVENT_MOUSE_MOTION;
@@ -77,7 +77,7 @@ SDL_Event MotionEvent( std::array<float, 2> position, std::array<float, 2> delta
   return event;
 }
 
-// Builds a mouse wheel event.
+/// Builds a mouse wheel event.
 SDL_Event WheelEvent( std::array<float, 2> delta, SDL_MouseWheelDirection direction = SDL_MOUSEWHEEL_NORMAL, uint64_t timestamp = 1 ) {
   auto event            = SDL_Event{};
   event.type            = SDL_EVENT_MOUSE_WHEEL;
@@ -88,7 +88,7 @@ SDL_Event WheelEvent( std::array<float, 2> delta, SDL_MouseWheelDirection direct
   return event;
 }
 
-// Builds a text input event viewing text, which must outlive the event.
+/// Builds a text input event viewing text, which must outlive the event.
 SDL_Event TextEvent( const char * text, uint64_t timestamp = 1 ) {
   auto event           = SDL_Event{};
   event.type           = SDL_EVENT_TEXT_INPUT;
@@ -97,7 +97,7 @@ SDL_Event TextEvent( const char * text, uint64_t timestamp = 1 ) {
   return event;
 }
 
-// Builds an event that carries only a type and a timestamp.
+/// Builds an event that carries only a type and a timestamp.
 SDL_Event PlainEvent( SDL_EventType type, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = type;
@@ -105,7 +105,7 @@ SDL_Event PlainEvent( SDL_EventType type, uint64_t timestamp = 1 ) {
   return event;
 }
 
-// Builds a window event with its two data values.
+/// Builds a window event with its two data values.
 SDL_Event WindowEvent( SDL_EventType type, int data1 = 0, int data2 = 0, uint64_t timestamp = 1 ) {
   auto event             = SDL_Event{};
   event.type             = type;
@@ -115,7 +115,7 @@ SDL_Event WindowEvent( SDL_EventType type, int data1 = 0, int data2 = 0, uint64_
   return event;
 }
 
-// Returns the event with its SDL window ID set, in whichever member its type uses.
+/// Returns the event with its SDL window ID set, in whichever member its type uses.
 SDL_Event InWindow( SDL_Event event, SDL_WindowID windowID ) {
   switch ( event.type ) {
     case SDL_EVENT_KEY_DOWN:
@@ -147,8 +147,8 @@ SDL_Event InWindow( SDL_Event event, SDL_WindowID windowID ) {
   return event;
 }
 
-// Runs SDL's offscreen video driver through a window manager, which needs no display, so that SDL window IDs can be
-// mapped to WindowIDs. Events are built directly and handed to the service; SDL's queue is never used.
+/// Runs SDL's offscreen video driver through a window manager, which needs no display, so that SDL window IDs can be
+/// mapped to WindowIDs. Events are built directly and handed to the service; SDL's queue is never used.
 class SDLInputServiceTest : public ::testing::Test {
 protected:
   std::optional<SDLWindowManager> windows;
@@ -168,12 +168,12 @@ protected:
     SDL_Quit();
   }
 
-  // Hands the event to the service.
+  /// Hands the event to the service.
   void Handle( const SDL_Event & event ) {
     service->HandleEvent( event, handler );
   }
 
-  // Returns the SDL window ID of a window the manager opened.
+  /// Returns the SDL window ID of a window the manager opened.
   SDL_WindowID SDLIDOf( WindowID window ) const {
     return SDL_GetWindowID( windows->NativeWindow( window ) );
   }
@@ -424,7 +424,7 @@ TEST_F( SDLInputServiceTest, InvalidCursorModesFail ) {
   EXPECT_FAILURE( service->SetCursorMode( open, static_cast<CursorMode>( 7 ) ) );
 }
 
-// The offscreen driver gives a newly shown window mouse focus, which stands in for the mouse entering it.
+/// The offscreen driver gives a newly shown window mouse focus, which stands in for the mouse entering it.
 TEST_F( SDLInputServiceTest, MouseFocusWindowMapsSDLsMouseFocus ) {
   EXPECT_EQ( SDL_GetMouseFocus(), nullptr );
   EXPECT_EQ( service->MouseFocusWindow(), 0u );
@@ -446,7 +446,7 @@ TEST_F( SDLInputServiceTest, MouseFocusWindowMapsSDLsMouseFocus ) {
 
 namespace {
 
-// Logs the events it receives.
+/// Logs the events it receives.
 class LoggingListener final : public skye::input::InputListener {
 private:
   std::vector<skye::input::InputEvent> & log_;
@@ -491,8 +491,8 @@ TEST_F( SDLInputServiceTest, DrivesAnInputSystem ) {
   EXPECT_EQ( log[2].window, 0u );
 }
 
-// Reading SDL's keyboard and mouse state needs real device events, so only the registration checks, which fail before
-// SDL is asked, are tested here.
+/// Reading SDL's keyboard and mouse state needs real device events, so only the registration checks, which fail before
+/// SDL is asked, are tested here.
 TEST_F( SDLInputServiceTest, PollingUnregisteredInputsFails ) {
   EXPECT_FAILURE( service->IsDown( Key::W ) );
   EXPECT_FAILURE( service->IsDown( MouseButton::Left ) );

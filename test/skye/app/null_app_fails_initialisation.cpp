@@ -4,7 +4,8 @@
 #include <memory>
 #include <span>
 
-// CreateApp() returns null: initialisation fails.
+/// @file
+/// CreateApp() returns null: initialisation fails.
 
 std::unique_ptr<skye::App> skye::CreateApp( AppContext &, std::span<char * const> ) {
   if ( !app_test::UsesOffscreenDriver() ) return nullptr;

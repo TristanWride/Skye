@@ -94,7 +94,7 @@ TEST_F( MockInputServiceTest, UnhandledEventsInvokeNothing ) {
 
 namespace {
 
-// Handles many more events from inside OnText(), then copies the text it was given.
+/// Handles many more events from inside OnText(), then copies the text it was given.
 class TextCheckingHandler final : public skye::input::PlatformEventHandler {
 private:
   MockInputService &      mock_;
@@ -135,7 +135,7 @@ TEST_F( MockInputServiceTest, TextStaysValidThroughTheCallback ) {
 
 namespace {
 
-// Records whether the mock reported the key held when OnKey() ran.
+/// Records whether the mock reported the key held when OnKey() ran.
 class HeldCheckingHandler final : public skye::input::PlatformEventHandler {
 private:
   MockInputService &  mock_;

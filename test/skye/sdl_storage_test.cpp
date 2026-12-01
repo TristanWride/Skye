@@ -13,12 +13,12 @@ namespace {
 
 using skye::sdl::SDLStorage;
 
-// Names used only by this test, so it never touches a real application's files.
+/// Names used only by this test, so it never touches a real application's files.
 constexpr std::string_view ORGANISATION = "SkyeTest";
 constexpr std::string_view APPLICATION  = "sdl_storage_test";
 
-// Runs each test against real user storage under the test's own names, and removes its files and folders afterwards.
-// Skips if user storage cannot be opened here.
+/// Runs each test against real user storage under the test's own names, and removes its files and folders afterwards.
+/// Skips if user storage cannot be opened here.
 class SDLStorageTest : public ::testing::Test {
 protected:
   SDLStorage storage{ std::string{ ORGANISATION }, std::string{ APPLICATION } };
@@ -44,7 +44,7 @@ protected:
     SDL_RemovePath( organisation.c_str() );
   }
 
-  // Removes every file and directory the tests write, innermost first. SDL removes empty directories like files.
+  /// Removes every file and directory the tests write, innermost first. SDL removes empty directories like files.
   void RemoveTestFiles() {
     for ( const std::string_view file : { "test.ini", "empty.ini", "dir/sub/c.ini", "dir/b.ini", "dir/sub", "dir" } )
       EXPECT_TRUE( storage.RemoveFile( file ) ) << file;

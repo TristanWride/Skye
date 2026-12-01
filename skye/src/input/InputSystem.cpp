@@ -13,7 +13,7 @@ namespace skye::input {
 
 InputSystem::InputSystem( InputService & service, ConfigManager & config )
   : service_{ service }
-  , inputs_( FIRST_INPUT_ID ) // Parentheses: size constructor. Indices below the first ID are never valid IDs.
+  , inputs_( FIRST_INPUT_ID ) ///< Parentheses: size constructor. Indices below the first ID are never valid IDs.
   , texts_( FIRST_INPUT_ID )
   , layers_( FIRST_LAYER_ID )
   , config_{ config.HandlerFor( CONFIG_NAME ) } {

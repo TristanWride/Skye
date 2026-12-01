@@ -22,9 +22,9 @@ using skye::window::WindowDesc;
 using skye::window::WindowMode;
 using WindowIDs = skye::IDAllocator<WindowID, skye::WINDOW_GENERATION_BITS>;
 
-// Runs SDL's offscreen video driver, which needs no display. It honours window creation, titles, sizes, size limits
-// and fullscreen, but cannot place, minimise, maximise or raise windows or change their resizability, and focus is
-// whatever SDL assumes, so those are only checked not to fail.
+/// Runs SDL's offscreen video driver, which needs no display. It honours window creation, titles, sizes, size limits
+/// and fullscreen, but cannot place, minimise, maximise or raise windows or change their resizability, and focus is
+/// whatever SDL assumes, so those are only checked not to fail.
 class SDLWindowManagerTest : public ::testing::Test {
 protected:
   std::optional<SDLWindowManager> windows;
@@ -264,12 +264,12 @@ TEST_F( SDLWindowManagerTest, UnsupportedRequestsDoNotFail ) {
 
 namespace {
 
-// Records each window it is told about, and checks the window is still alive then.
+/// Records each window it is told about, and checks the window is still alive then.
 class RecordingObserver final : public skye::sdl::SDLWindowObserver {
 public:
   struct Closing {
     WindowID id{ 0 };
-    bool     nativeLive{ false }; // Whether SDL still knew the window when told.
+    bool     nativeLive{ false }; ///< Whether SDL still knew the window when told.
   };
 
   std::vector<Closing> closing;

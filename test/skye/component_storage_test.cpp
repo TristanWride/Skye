@@ -21,13 +21,13 @@ struct Health {
   int points{ 0 };
 };
 
-// Not trivially copyable, to show systems can store any movable type.
+/// Not trivially copyable, to show systems can store any movable type.
 struct Inventory {
   std::string              owner;
   std::vector<std::string> items;
 };
 
-// Move-only, to show components need not be copyable.
+/// Move-only, to show components need not be copyable.
 struct Unique {
   int value{ 0 };
 
@@ -47,7 +47,7 @@ static_assert( !std::is_move_constructible_v<skye::ComponentStorage<Health>> );
 static_assert( std::ranges::forward_range<skye::ComponentStorage<Health>> );
 static_assert( std::ranges::forward_range<const skye::ComponentStorage<Health>> );
 
-// Access through a const storage is const.
+/// Access through a const storage is const.
 using HealthStorage = skye::ComponentStorage<Health>;
 static_assert( std::is_same_v<decltype( std::declval<HealthStorage &>().Get( skye::ComponentID{} ) ), Health &> );
 static_assert( std::is_same_v<decltype( std::declval<const HealthStorage &>().Get( skye::ComponentID{} ) ), const Health &> );

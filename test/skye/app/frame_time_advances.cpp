@@ -6,15 +6,16 @@
 #include <memory>
 #include <span>
 
-// Iterate() receives a FrameTime from the real SDL clock: now never goes backwards, the frame counter counts up from 0
-// and the delta is not negative and never above the maximum.
+/// @file
+/// Iterate() receives a FrameTime from the real SDL clock: now never goes backwards, the frame counter counts up from 0
+/// and the delta is not negative and never above the maximum.
 
 namespace {
 
-// How many frames the app runs before it succeeds.
+/// How many frames the app runs before it succeeds.
 constexpr uint64_t FRAME_COUNT = 5;
 
-// Checks each frame's time against the previous one's.
+/// Checks each frame's time against the previous one's.
 class FrameTimeApp final : public skye::App {
 private:
   skye::AppContext &       context_;

@@ -6,7 +6,7 @@
 
 namespace {
 
-// How many times the clock is read to check that it never goes backwards.
+/// How many times the clock is read to check that it never goes backwards.
 constexpr int READ_COUNT = 1000;
 
 }

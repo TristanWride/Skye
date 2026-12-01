@@ -28,7 +28,7 @@ void SDLWindowManager::WindowDeleter::operator()( SDL_Window * window ) const no
 
 SDLWindowManager::SDLWindowManager() = default;
 
-// After the observers have heard, members do the work: slots_ destroys every window, then video_ quits the subsystem.
+/// After the observers have heard, members do the work: slots_ destroys every window, then video_ quits the subsystem.
 SDLWindowManager::~SDLWindowManager() {
   for ( const Slot & slot : slots_ )
     if ( slot.window != nullptr ) NotifyClosing( slot );

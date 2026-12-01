@@ -17,15 +17,15 @@ namespace skye::input {
 namespace {
 
 constexpr char             BINDING_SEPARATOR = ',';
-constexpr std::string_view BINDING_JOINER    = ", "; // As written: padded for reading.
+constexpr std::string_view BINDING_JOINER    = ", "; ///< As written: padded for reading.
 constexpr char             TRIGGER_SEPARATOR = ':';
 constexpr std::string_view PRESSED_SUFFIX    = "pressed";
 constexpr std::string_view RELEASED_SUFFIX   = "released";
 
-// Room for the longest text a float takes in the shortest round-trip form.
+/// Room for the longest text a float takes in the shortest round-trip form.
 constexpr size_t FLOAT_TEXT_CAPACITY = 32;
 
-// Reads a whole finite float, or returns nothing.
+/// Reads a whole finite float, or returns nothing.
 [[nodiscard]] std::optional<float> ParseValue( std::string_view text ) noexcept {
   auto value              = 0.0f;
   const auto [end, error] = std::from_chars( text.data(), text.data() + text.size(), value );
@@ -34,14 +34,14 @@ constexpr size_t FLOAT_TEXT_CAPACITY = 32;
   return value;
 }
 
-// Writes a float in the shortest form that reads back exactly.
+/// Writes a float in the shortest form that reads back exactly.
 [[nodiscard]] std::string FormatValue( float value ) {
   auto       buffer = std::array<char, FLOAT_TEXT_CAPACITY>{};
   const auto result = std::to_chars( buffer.data(), buffer.data() + buffer.size(), value );
   return std::string{ buffer.data(), result.ptr };
 }
 
-// Reads one binding, or returns why it is not one.
+/// Reads one binding, or returns why it is not one.
 [[nodiscard]] std::expected<SavedBinding, std::string> ParseBinding( std::string_view token ) {
   const size_t           colon = token.find( TRIGGER_SEPARATOR );
   const std::string_view name  = token.substr( 0, colon );

@@ -15,9 +15,10 @@
 #include <string_view>
 #include <vector>
 
-// A config/controls.ini written before the runner starts is read by the input system itself: the bindings it saves are in
-// place as soon as CreateApp() creates their inputs, before the first frame, and the defaults mapped after them stay
-// defaults. Saving through the context writes only what differs from the defaults; restoring them deletes the file.
+/// @file
+/// A config/controls.ini written before the runner starts is read by the input system itself: the bindings it saves are in
+/// place as soon as CreateApp() creates their inputs, before the first frame, and the defaults mapped after them stay
+/// defaults. Saving through the context writes only what differs from the defaults; restoring them deletes the file.
 
 namespace {
 
@@ -38,20 +39,20 @@ using skye::sdl::SDLStorage;
 
 constexpr std::string_view PATH = "config/controls.ini";
 
-// The saved controls: jump moved to W, the state's keys swapped, and a binding to no known control (skipped).
+/// The saved controls: jump moved to W, the state's keys swapped, and a binding to no known control (skipped).
 constexpr std::string_view SAVED = "test.jump = w\n"
                                    "test.move_x = a:1, d:-1\n"
                                    "test.fire = banana\n";
 
-// What saving writes once the state is back to its defaults.
+/// What saving writes once the state is back to its defaults.
 constexpr std::string_view RESAVED = "test.jump = w\n";
 
-// Returns the test identity's storage.
+/// Returns the test identity's storage.
 SDLStorage TestStorage() {
   return SDLStorage{ APP_IDENTITY.organisation, APP_IDENTITY.application };
 }
 
-// Writes SAVED during static initialisation, before main(), so it is there when the runner creates the input system.
+/// Writes SAVED during static initialisation, before main(), so it is there when the runner creates the input system.
 struct SavedControlsWriter {
   bool written{ false };
 
@@ -63,7 +64,7 @@ struct SavedControlsWriter {
 
 const SavedControlsWriter WRITER;
 
-// Checks the bindings on the first frame, then saving and restoring the defaults.
+/// Checks the bindings on the first frame, then saving and restoring the defaults.
 class ControlsApp final : public App {
 private:
   InputSystem & input_;
@@ -82,13 +83,13 @@ public:
     input.MapState( Key::A, move_, -1.0f );
   }
 
-  // Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
+  /// Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
   ~ControlsApp() override {
     ReportCleanup( input_.RestoreDefaults() );
     ReportCleanup( TestStorage().RemoveFile( "config" ) );
   }
 
-  // Returns whether the saved bindings are in place.
+  /// Returns whether the saved bindings are in place.
   [[nodiscard]] bool HasSavedBindings() const {
     // The saved value for fire is not a binding, so fire keeps no bindings.
     return input_.ActionBindings( fire_ ).empty() && std::ranges::equal( input_.ActionBindings( jump_ ), std::vector<ActionBinding>{ { Key::W, Trigger::Pressed } } ) && std::ranges::equal( input_.StateBindings( move_ ), std::vector<StateBinding>{ { Key::A, 1.0f }, { Key::D, -1.0f } } );

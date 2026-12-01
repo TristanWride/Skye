@@ -4,11 +4,12 @@
 #include <memory>
 #include <span>
 
-// Iterate() returns Failure.
+/// @file
+/// Iterate() returns Failure.
 
 namespace {
 
-// Fails every frame.
+/// Fails every frame.
 class FailingApp final : public skye::App {
 public:
   skye::AppResult Iterate( const skye::FrameTime & ) override {

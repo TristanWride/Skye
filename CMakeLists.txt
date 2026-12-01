@@ -6,6 +6,7 @@ enable_language (CXX)
 option (SKYE_BUILD_TESTS "Build the Skye unit tests" ${PROJECT_IS_TOP_LEVEL})
 option (SKYE_BUILD_EXAMPLES "Build the Skye examples" ${PROJECT_IS_TOP_LEVEL})
 option (SKYE_BUILD_TESTING "Build skye::testing, Skye's googletest-based test helpers for games" ON)
+option (SKYE_BUILD_DOCS "Build the Skye API documentation, which needs Doxygen (target skye_docs)" OFF)
 option (SKYE_SDL_GPU "Build the SDL_GPU 2D render system, which needs dxc to compile its shaders" ON)
 
 if (SKYE_BUILD_TESTS AND NOT SKYE_BUILD_TESTING)
@@ -66,4 +67,39 @@ endif ()
 add_subdirectory (skye)
 if (SKYE_BUILD_TESTS)
   add_subdirectory (test)
+endif ()
+
+# Optional API documentation: configure with -DSKYE_BUILD_DOCS=ON, then build the skye_docs target. Needs Doxygen.
+if (SKYE_BUILD_DOCS)
+  find_package (Doxygen REQUIRED)
+
+  set (DOXYGEN_PROJECT_NAME "Skye")
+  set (DOXYGEN_PROJECT_BRIEF "A C++23 game engine")
+  set (DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs")
+
+  # The first sentence of a comment is its brief description.
+  set (DOXYGEN_JAVADOC_AUTOBRIEF YES)
+  set (DOXYGEN_QT_AUTOBRIEF YES)
+  set (DOXYGEN_MARKDOWN_SUPPORT YES)
+  set (DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/index.md")
+
+  set (DOXYGEN_RECURSIVE YES)
+  set (DOXYGEN_EXTRACT_ALL YES)
+  set (DOXYGEN_EXTRACT_PRIVATE NO)
+  set (DOXYGEN_EXCLUDE_SYMBOLS "detail" "*::detail" "*::detail::*")
+
+  set (DOXYGEN_QUIET YES)
+  set (DOXYGEN_WARNINGS YES)
+  set (DOXYGEN_WARN_IF_UNDOCUMENTED YES)
+  set (DOXYGEN_WARN_IF_DOC_ERROR YES)
+
+  set (DOXYGEN_GENERATE_HTML YES)
+  set (DOXYGEN_GENERATE_LATEX NO)
+
+  doxygen_add_docs (skye_docs
+    "${CMAKE_CURRENT_SOURCE_DIR}/skye/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/skye/sdl/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/skye/testing/include"
+    "${CMAKE_CURRENT_SOURCE_DIR}/docs"
+    COMMENT "Generating Skye's API documentation")
 endif ()

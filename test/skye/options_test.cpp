@@ -29,7 +29,7 @@ using skye::OptionType;
 using skye::OptionValue;
 using skye::testing::FakeOptions;
 
-// One option of each type.
+/// One option of each type.
 const auto VSYNC = OptionDescriptor{
   .text         = { .key = "vsync", .label = "Display.Vertical Sync" },
   .domain       = BoolDomain{},
@@ -53,7 +53,7 @@ const auto ANTIALIASING = OptionDescriptor{
 
 const auto ALL = std::vector{ VSYNC, FPS_LIMIT, RENDER_SCALE, ANTIALIASING };
 
-// Returns the descriptor with its default replaced.
+/// Returns the descriptor with its default replaced.
 OptionDescriptor WithDefault( OptionDescriptor descriptor, OptionValue value ) {
   descriptor.defaultValue = value;
   return descriptor;

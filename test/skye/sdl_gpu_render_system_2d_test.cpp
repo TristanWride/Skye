@@ -60,7 +60,7 @@ using Pixel     = std::array<uint8_t, 4>;
 using Positions = std::vector<std::array<float, 2>>;
 using Indices   = std::vector<uint32_t>;
 
-// SDLGPURenderSystem2D with its protected hooks made public, so tests can drive it directly.
+/// SDLGPURenderSystem2D with its protected hooks made public, so tests can drive it directly.
 class TestableSDLGPURenderSystem2D : public SDLGPURenderSystem2D {
 public:
   using SDLGPURenderSystem2D::BeginFrame;
@@ -71,21 +71,21 @@ public:
   using SDLGPURenderSystem2D::UploadMesh;
 };
 
-// The same triangle wound clockwise, a back face.
+/// The same triangle wound clockwise, a back face.
 const auto CLOCKWISE_INDICES = Indices{ 0, 2, 1 };
 
-// A counter-clockwise right triangle in the positive quadrant, which shows which way it was mirrored.
+/// A counter-clockwise right triangle in the positive quadrant, which shows which way it was mirrored.
 const auto CORNER_POSITIONS = Positions{ { 0, 0 }, { 1, 0 }, { 0, 1 } };
 
-// The choice that turns antialiasing off, which every GPU offers.
+/// The choice that turns antialiasing off, which every GPU offers.
 constexpr auto OFF = SDLGPURenderSystem2D::ANTIALIASING_CHOICES.front();
 
-// Returns the samples per pixel of an antialiasing choice's key.
+/// Returns the samples per pixel of an antialiasing choice's key.
 uint32_t SamplesOf( std::string_view key ) {
   return std::ranges::find( SDLGPURenderSystem2D::ANTIALIASING_CHOICES, key, &SDLGPURenderSystem2D::AntialiasingChoice::key )->samples;
 }
 
-// A key no GPU offers, since no choice has 16 samples.
+/// A key no GPU offers, since no choice has 16 samples.
 constexpr std::string_view NEVER_OFFERED_KEY = "msaa16";
 
 constexpr MeshID SQUARE   = 1;
@@ -97,20 +97,20 @@ constexpr Pixel BLUE  = { 0, 0, 255, 255 };
 constexpr Pixel BLACK = { 0, 0, 0, 255 };
 constexpr Pixel WHITE = { 255, 255, 255, 255 };
 
-// The images tests draw are IMAGE_SIZE pixels square, in RGBA8: BYTES_PER_PIXEL each.
+/// The images tests draw are IMAGE_SIZE pixels square, in RGBA8: BYTES_PER_PIXEL each.
 constexpr size_t BYTES_PER_PIXEL = std::tuple_size_v<Pixel>;
 constexpr size_t IMAGE_SIZE      = 100;
 
-// An IMAGE_SIZE image at 10 pixels per world unit shows x and y from -5 to 5, with y up, over black.
+/// An IMAGE_SIZE image at 10 pixels per world unit shows x and y from -5 to 5, with y up, over black.
 constexpr auto IMAGE_VIEW = View2D{ .position = { 0, 0 }, .zoom = 10, .clearColour = { 0, 0, 0, 1 } };
 
-// How far from the centre of an IMAGE_VIEW image its edges are, in world units.
+/// How far from the centre of an IMAGE_VIEW image its edges are, in world units.
 constexpr float IMAGE_HALF_EXTENT = static_cast<float>( IMAGE_SIZE ) / ( 2 * IMAGE_VIEW.zoom );
 
-// Runs each test on one SDL_GPU driver (the parameter), with SDL's platform video driver, since Direct3D 12 needs real
-// windows. Windows open hidden unless a test shows one. Skips if the driver cannot create a device here, for example
-// on a machine without a GPU or without that API. Every test starts with the SQUARE and TRIANGLE meshes, and with a
-// config manager over empty storage.
+/// Runs each test on one SDL_GPU driver (the parameter), with SDL's platform video driver, since Direct3D 12 needs real
+/// windows. Windows open hidden unless a test shows one. Skips if the driver cannot create a device here, for example
+/// on a machine without a GPU or without that API. Every test starts with the SQUARE and TRIANGLE meshes, and with a
+/// config manager over empty storage.
 class SDLGPURenderSystem2DTest : public ::testing::TestWithParam<std::string> {
 protected:
   EntityRegistry                              registry;
@@ -118,7 +118,7 @@ protected:
   ConfigManager                               config{ storage };
   std::optional<SDLWindowManager>             windows;
   std::optional<TestableSDLGPURenderSystem2D> renderSystem;
-  // The window targets made so far, by window. Each must go before its window closes (see CloseWindow()).
+  /// The window targets made so far, by window. Each must go before its window closes (see CloseWindow()).
   std::map<WindowID, std::unique_ptr<RenderTarget2D>> targets;
 
   void SetUp() override {
@@ -140,7 +140,7 @@ protected:
     SDL_Quit();
   }
 
-  // Sets the antialiasing option to the most samples per pixel the GPU offers up to the count, as it takes effect.
+  /// Sets the antialiasing option to the most samples per pixel the GPU offers up to the count, as it takes effect.
   void SetSamples( uint32_t samples ) {
     const auto & domain = std::get<ChoiceDomain>( renderSystem->GetOptions().Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].domain );
     auto         choice = uint32_t{ 0 };
@@ -149,7 +149,7 @@ protected:
     renderSystem->GetOptions().Set( SDLGPURenderSystem2D::ANTIALIASING, OptionChoice{ choice } );
   }
 
-  // Replaces the render system with a new one, which reads its config file as it is now, and creates its meshes.
+  /// Replaces the render system with a new one, which reads its config file as it is now, and creates its meshes.
   void RecreateRenderSystem() {
     targets.clear();
     renderSystem.reset();
@@ -157,32 +157,32 @@ protected:
     CreateMeshes();
   }
 
-  // Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each render system.
+  /// Creates the SQUARE and TRIANGLE meshes, as SetUp() does for each render system.
   void CreateMeshes() {
     renderSystem->UploadMesh( SQUARE, SQUARE_POSITIONS, SQUARE_INDICES );
     renderSystem->UploadMesh( TRIANGLE, TRIANGLE_POSITIONS, TRIANGLE_INDICES );
   }
 
-  // Returns the window's render target, making it on first use.
+  /// Returns the window's render target, making it on first use.
   SDLGPURenderTarget2D & Target( WindowID window ) {
     auto found = targets.find( window );
     if ( found == targets.end() ) found = targets.emplace( window, renderSystem->CreateWindowTarget( window ) ).first;
     return static_cast<SDLGPURenderTarget2D &>( *found->second );
   }
 
-  // Destroys the window's target, if it has one, and closes the window.
+  /// Destroys the window's target, if it has one, and closes the window.
   void CloseWindow( WindowID window ) {
     targets.erase( window );
     windows->CloseWindow( window );
   }
 
-  // Opens a hidden window.
+  /// Opens a hidden window.
   WindowID OpenHidden( std::array<int32_t, 2> size = { 320, 240 } ) {
     return windows->OpenWindow( WindowDesc{ .title = "sdl_gpu_render_system_2d_test", .size = size, .hidden = true } );
   }
 
-  // Opens a window and shows it: SDL's Vulkan driver gives hidden windows no swapchain texture, so tests of what is made
-  // for one show the window.
+  /// Opens a window and shows it: SDL's Vulkan driver gives hidden windows no swapchain texture, so tests of what is made
+  /// for one show the window.
   WindowID OpenShown( std::array<int32_t, 2> size = { 320, 240 } ) {
     const WindowID window = OpenHidden( size );
     windows->Show( window );
@@ -190,8 +190,8 @@ protected:
     return window;
   }
 
-  // Renders frames into the window until its targets have its pixel size, for up to 10 frames, since the swapchain may
-  // follow the window a frame or two late. Returns whether they got there.
+  /// Renders frames into the window until its targets have its pixel size, for up to 10 frames, since the swapchain may
+  /// follow the window a frame or two late. Returns whether they got there.
   bool RenderUntilTargetsFit( WindowID window ) {
     for ( int frame = 0; frame < 10; ++frame ) {
       SDL_PumpEvents();
@@ -202,20 +202,20 @@ protected:
     return false;
   }
 
-  // Renders one frame of the instances into the window.
+  /// Renders one frame of the instances into the window.
   void RenderFrame( WindowID window, const std::vector<MeshInstance> & instances ) {
     renderSystem->BeginFrame();
     Target( window ).Render( View2D{ .zoom = 10 }, instances );
     renderSystem->EndFrame();
   }
 
-  // Renders the instances into an IMAGE_SIZE image through IMAGE_VIEW.
+  /// Renders the instances into an IMAGE_SIZE image through IMAGE_VIEW.
   std::vector<uint8_t> RenderImage( const std::vector<MeshInstance> & instances ) {
     return renderSystem->RenderToImage( { IMAGE_SIZE, IMAGE_SIZE }, IMAGE_VIEW, instances );
   }
 };
 
-// Returns an opaque instance of the mesh.
+/// Returns an opaque instance of the mesh.
 MeshInstance Instance( MeshID mesh, std::array<float, 2> position, std::array<float, 2> scale, Pixel colour, float rotation = 0 ) {
   return MeshInstance{
     .position = position,
@@ -226,33 +226,33 @@ MeshInstance Instance( MeshID mesh, std::array<float, 2> position, std::array<fl
   };
 }
 
-// Returns a translucent instance of the mesh, unrotated, in RGB at the alpha.
+/// Returns a translucent instance of the mesh, unrotated, in RGB at the alpha.
 MeshInstance Translucent( MeshID mesh, std::array<float, 2> position, std::array<float, 2> scale, std::array<float, 3> colour, float alpha ) {
   return MeshInstance{ .position = position, .scale = scale, .colour = { colour[0], colour[1], colour[2], alpha }, .rotation = 0, .mesh = mesh };
 }
 
-// Expects the pixel's colour channels to be within 2 of the expected ones (blending rounds either way), and opaque.
+/// Expects the pixel's colour channels to be within 2 of the expected ones (blending rounds either way), and opaque.
 void ExpectNear( Pixel actual, std::array<int, 3> expected ) {
   for ( size_t channel = 0; channel < 3; ++channel )
     EXPECT_NEAR( actual[channel], expected[channel], 2 ) << "channel " << channel;
   EXPECT_EQ( actual[3], 255 );
 }
 
-// A few overlapping instances of both meshes, one rotated and one translucent.
+/// A few overlapping instances of both meshes, one rotated and one translucent.
 const auto SOME_INSTANCES = std::vector<MeshInstance>{
   Instance( SQUARE, { 0, 0 }, { 4, 4 }, RED ),
   MeshInstance{ .position = { 1, 1 }, .scale = { 2, 3 }, .colour = { 0, 1, 0, 0.5f }, .rotation = 0.7f, .mesh = TRIANGLE },
   Instance( SQUARE, { -3, 2 }, { 1, 1 }, BLUE ),
 };
 
-// Returns the pixel at ( x, y ), counted from the top-left, of an RGBA8 image of the given width.
+/// Returns the pixel at ( x, y ), counted from the top-left, of an RGBA8 image of the given width.
 Pixel PixelAt( const std::vector<uint8_t> & image, size_t width, int32_t x, int32_t y ) {
   const auto offset = ( static_cast<size_t>( y ) * width + static_cast<size_t>( x ) ) * BYTES_PER_PIXEL;
   return Pixel{ image[offset], image[offset + 1], image[offset + 2], image[offset + 3] };
 }
 
-// Returns how many pixels of an RGBA8 image have a red channel strictly between 0 and 255: on a red shape over black,
-// the edge pixels that multisampling blends.
+/// Returns how many pixels of an RGBA8 image have a red channel strictly between 0 and 255: on a red shape over black,
+/// the edge pixels that multisampling blends.
 size_t CountPartialReds( const std::vector<uint8_t> & image ) {
   auto count = size_t{ 0 };
   for ( size_t offset = 0; offset < image.size(); offset += BYTES_PER_PIXEL )
@@ -260,7 +260,7 @@ size_t CountPartialReds( const std::vector<uint8_t> & image ) {
   return count;
 }
 
-// Returns the pixel of a RenderImage() image showing world position ( x, y ).
+/// Returns the pixel of a RenderImage() image showing world position ( x, y ).
 Pixel WorldPixel( const std::vector<uint8_t> & image, float x, float y ) {
   return PixelAt( image, IMAGE_SIZE, static_cast<int32_t>( ( x + 5 ) * 10 ), static_cast<int32_t>( ( 5 - y ) * 10 ) );
 }
@@ -830,22 +830,22 @@ TEST_P( SDLGPURenderSystem2DTest, DoesNotGrowItsStorageWithRepeatedCreateAndDest
 
 namespace {
 
-// Returns the key of the antialiasing choice with the samples per pixel.
+/// Returns the key of the antialiasing choice with the samples per pixel.
 std::string_view AntialiasingKey( uint32_t samples ) {
   return std::ranges::find( SDLGPURenderSystem2D::ANTIALIASING_CHOICES, samples, &SDLGPURenderSystem2D::AntialiasingChoice::samples )->key;
 }
 
-// Returns a config file's contents that saves the antialiasing choice with the key.
+/// Returns a config file's contents that saves the antialiasing choice with the key.
 std::string SavedAntialiasing( std::string_view key ) {
   return std::format( "{} = {}\n", SDLGPURenderSystem2D::ANTIALIASING_KEY, key );
 }
 
-// Returns the antialiasing option's choices.
+/// Returns the antialiasing option's choices.
 const std::vector<skye::MenuText> & AntialiasingChoices( skye::Options & options ) {
   return std::get<ChoiceDomain>( options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].domain ).choices;
 }
 
-// Returns the antialiasing choice with the key, or nothing if it is not offered.
+/// Returns the antialiasing choice with the key, or nothing if it is not offered.
 std::optional<OptionChoice> AntialiasingChoice( skye::Options & options, std::string_view key ) {
   const std::vector<skye::MenuText> & choices = AntialiasingChoices( options );
   for ( uint32_t index = 0; index < choices.size(); ++index )
@@ -853,8 +853,8 @@ std::optional<OptionChoice> AntialiasingChoice( skye::Options & options, std::st
   return std::nullopt;
 }
 
-// Returns whether every format the device draws at once can be multisampled at the count, asked of a device of its
-// own on the current driver.
+/// Returns whether every format the device draws at once can be multisampled at the count, asked of a device of its
+/// own on the current driver.
 bool DeviceSupportsSamples( uint32_t samples ) {
   SDL_GPUDevice * device = SDL_CreateGPUDevice( SDL_GPU_SHADERFORMAT_SPIRV | SDL_GPU_SHADERFORMAT_DXIL, false, nullptr );
   if ( device == nullptr ) return false;
@@ -871,7 +871,7 @@ bool DeviceSupportsSamples( uint32_t samples ) {
   return supported;
 }
 
-// A rotated red square, whose sloped edges multisampling blends.
+/// A rotated red square, whose sloped edges multisampling blends.
 const auto ROTATED_SQUARE = std::vector{ Instance( SQUARE, { 0, 0 }, { 6, 6 }, RED, 0.3f ) };
 
 }
@@ -1022,10 +1022,10 @@ TEST_P( SDLGPURenderSystem2DTest, FailsForInvalidOptionValues ) {
 
 namespace {
 
-// Where the backend keeps its options in the storage.
+/// Where the backend keeps its options in the storage.
 constexpr std::string_view CONFIG_PATH = "config/graphics/sdl_gpu.ini";
 
-// Returns the samples per pixel of the antialiasing option's default.
+/// Returns the samples per pixel of the antialiasing option's default.
 uint32_t DefaultSamples( skye::Options & options ) {
   const auto & initial = std::get<OptionChoice>( options.Descriptors()[SDLGPURenderSystem2D::ANTIALIASING].defaultValue );
   return SamplesOf( AntialiasingChoices( options )[initial.index].key );

@@ -12,7 +12,7 @@ namespace skye::sdl {
 
 namespace {
 
-// Closes a storage container whose closing result nobody needs.
+/// Closes a storage container whose closing result nobody needs.
 struct StorageCloser {
   void operator()( SDL_Storage * storage ) const noexcept {
     SDL_CloseStorage( storage );
@@ -21,13 +21,13 @@ struct StorageCloser {
 
 using StorageHandle = std::unique_ptr<SDL_Storage, StorageCloser>;
 
-// SDL's properties argument for "no properties": SDL_OpenUserStorage() takes none of ours.
+/// SDL's properties argument for "no properties": SDL_OpenUserStorage() takes none of ours.
 constexpr SDL_PropertiesID NO_PROPERTIES = 0;
 
-// How long to sleep between checks that a storage has become ready, in milliseconds.
+/// How long to sleep between checks that a storage has become ready, in milliseconds.
 constexpr uint32_t READY_POLL_INTERVAL_MS = 1;
 
-// Opens the user storage and waits for it to be ready, or returns why it could not.
+/// Opens the user storage and waits for it to be ready, or returns why it could not.
 [[nodiscard]] std::expected<StorageHandle, std::string> Open( const std::string & organisation, const std::string & application ) {
   auto storage = StorageHandle{ SDL_OpenUserStorage( organisation.c_str(), application.c_str(), NO_PROPERTIES ) };
   if ( storage == nullptr ) return std::unexpected{ std::format( "Could not open user storage for {}/{}: {}", organisation, application, SDL_GetError() ) };
@@ -42,7 +42,7 @@ constexpr uint32_t READY_POLL_INTERVAL_MS = 1;
   return storage;
 }
 
-// Adds every file under the directory, at any depth, to files.
+/// Adds every file under the directory, at any depth, to files.
 void CollectFiles( SDL_Storage * storage, const std::string & directory, std::vector<std::string> & files ) {
   auto       names   = std::vector<std::string>{};
   const auto collect = []( void * userdata, const char *, const char * name ) {

@@ -23,7 +23,7 @@ struct Unregistered {};
 
 using Release = std::pair<skye::EntityID, skye::ComponentID>;
 
-// Registers A, B and C, logging each release callback per type.
+/// Registers A, B and C, logging each release callback per type.
 class EntityComponentTest : public ::testing::Test {
 protected:
   skye::EntityRegistry registry_;

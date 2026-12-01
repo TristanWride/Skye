@@ -13,17 +13,17 @@ using input::PlatformEventHandler;
 
 namespace {
 
-// Returns whether the key can be held (Unknown and out-of-range values cannot).
+/// Returns whether the key can be held (Unknown and out-of-range values cannot).
 [[nodiscard]] bool IsValid( Key key ) noexcept {
   return key != Key::Unknown && static_cast<size_t>( key ) < input::KEY_COUNT;
 }
 
-// Returns whether the button is in range.
+/// Returns whether the button is in range.
 [[nodiscard]] bool IsValid( MouseButton button ) noexcept {
   return static_cast<size_t>( button ) < input::MOUSE_BUTTON_COUNT;
 }
 
-// Invokes the callback the event stands for, if any.
+/// Invokes the callback the event stands for, if any.
 void Deliver( const PlatformInput & event, PlatformEventHandler & handler ) {
   switch ( event.type ) {
     case PlatformInputType::Key:

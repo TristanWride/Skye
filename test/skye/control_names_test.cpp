@@ -29,7 +29,7 @@ using skye::input::MOUSE_BUTTON_COUNT;
 using skye::input::MouseButton;
 using skye::util::Failure;
 
-// Returns every named control: every key but Unknown, then every mouse button.
+/// Returns every named control: every key but Unknown, then every mouse button.
 std::vector<Control> NamedControls() {
   auto controls = std::vector<Control>{};
   for ( size_t key = 1; key < KEY_COUNT; ++key )
@@ -39,7 +39,7 @@ std::vector<Control> NamedControls() {
   return controls;
 }
 
-// Returns whether the name has only the characters stable names may have.
+/// Returns whether the name has only the characters stable names may have.
 bool IsStableName( std::string_view name ) {
   return !name.empty() && std::ranges::all_of( name, []( char c ) { return skye::text::IsLower( c ) || skye::text::IsDigit( c ) || c == '_'; } );
 }

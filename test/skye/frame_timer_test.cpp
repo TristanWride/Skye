@@ -14,16 +14,16 @@ using skye::MAX_FRAME_DELTA;
 using skye::testing::MockClock;
 using namespace std::chrono_literals;
 
-// A frame rate that is nowhere near the clamp, as 60 frames a second is.
+/// A frame rate that is nowhere near the clamp, as 60 frames a second is.
 constexpr auto TYPICAL_FRAME = 16'666'667ns;
 
-// The time a tick of ordinary frames starts from, so the first reading is not zero.
+/// The time a tick of ordinary frames starts from, so the first reading is not zero.
 constexpr auto START_TIME = 10s;
 
-// How many frames the counter test runs.
+/// How many frames the counter test runs.
 constexpr uint64_t FRAME_COUNT = 100;
 
-// Tolerance for converting a delta to float seconds.
+/// Tolerance for converting a delta to float seconds.
 constexpr float SECONDS_TOLERANCE = 1e-6f;
 
 class FrameTimerTest : public testing::Test {

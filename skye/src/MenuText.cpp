@@ -12,13 +12,13 @@ namespace {
 constexpr char KEY_WORD_JOINER = '_';
 constexpr char KEY_DASH        = '-';
 
-// Returns whether the text has an empty part between dots, or at either end.
+/// Returns whether the text has an empty part between dots, or at either end.
 [[nodiscard]] bool HasEmptyGroup( std::string_view text ) noexcept {
   const auto twoSeparators = []( char first, char second ) { return first == MENU_GROUP_SEPARATOR && second == MENU_GROUP_SEPARATOR; };
   return text.empty() || text.front() == MENU_GROUP_SEPARATOR || text.back() == MENU_GROUP_SEPARATOR || std::ranges::adjacent_find( text, twoSeparators ) != text.end();
 }
 
-// Returns whether the character may be part of a key.
+/// Returns whether the character may be part of a key.
 [[nodiscard]] bool IsKeyCharacter( char c ) noexcept {
   return text::IsLower( c ) || text::IsDigit( c ) || c == KEY_WORD_JOINER || c == MENU_GROUP_SEPARATOR || c == KEY_DASH;
 }

@@ -6,7 +6,7 @@ namespace skye::gfx {
 
 namespace {
 
-constexpr size_t ALPHA = 3; // The colour's last channel.
+constexpr size_t ALPHA = 3; ///< The colour's last channel.
 
 }
 

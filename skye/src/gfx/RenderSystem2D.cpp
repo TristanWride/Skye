@@ -40,7 +40,7 @@ RenderSystem2D::RenderSystem2D( EntityRegistry & registry, window::WindowManager
   , meshComponents_{ registry }
   , cameras_{ registry, [this]( EntityID entity, Camera2D & ) { ReleaseCameraTarget( entity ); } } {}
 
-// Nothing to do: implementations have called ReleaseResources(), which the hooks it needs could not be called from here.
+/// Nothing to do: implementations have called ReleaseResources(), which the hooks it needs could not be called from here.
 RenderSystem2D::~RenderSystem2D() = default;
 
 void RenderSystem2D::ReleaseResources() {

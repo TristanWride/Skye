@@ -15,8 +15,8 @@
 #include "skye/sdl/SDLStorage.hpp"
 #include "skye/sdl/SDLWindowManager.hpp"
 
-// Makes SDL_main.h define the program's entry point (main(), and WinMain() on Windows), which runs the SDL_App*
-// callbacks below.
+/// Makes SDL_main.h define the program's entry point (main(), and WinMain() on Windows), which runs the SDL_App*
+/// callbacks below.
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
@@ -42,44 +42,44 @@ constexpr auto RENDER_SYSTEMS_2D = std::array{ SDL_GPU_RENDER_SYSTEM_2D };
 
 }
 
-// Runs the game's App under SDL's main callbacks, which delegate to it. A class rather than code in the callbacks so
-// that PlatformKey can befriend it. Owns the engine services and the app; SDL holds it as SDL_AppInit()'s appstate.
+/// Runs the game's App under SDL's main callbacks, which delegate to it. A class rather than code in the callbacks so
+/// that PlatformKey can befriend it. Owns the engine services and the app; SDL holds it as SDL_AppInit()'s appstate.
 class SDLAppRunner {
 private:
-  // In construction order: each service borrows those above it. They are destroyed in reverse, so the app goes first
-  // and the services it used outlive it.
+  /// In construction order: each service borrows those above it. They are destroyed in reverse, so the app goes first
+  /// and the services it used outlive it.
   SDLClock                             clock_;
   FrameTimer                           frameTimer_;
   SDLStorage                           storage_{ GetAppIdentity().organisation, GetAppIdentity().application };
   EntityRegistry                       registry_;
   EventSystem                          events_;
   ConfigManager                        config_{ storage_ };
-  SDLWindowManager                     windows_; // Initialises SDL's video subsystem, making this the main thread.
+  SDLWindowManager                     windows_; ///< Initialises SDL's video subsystem, making this the main thread.
   SDLInputService                      service_{ windows_ };
   input::InputSystem                   input_{ service_, config_ };
-  std::unique_ptr<gfx::RenderSystem2D> render_; // The saved choice among the SDL layer's; reads its saved options itself.
+  std::unique_ptr<gfx::RenderSystem2D> render_; ///< The saved choice among the SDL layer's; reads its saved options itself.
   AppContext                           context_;
   std::unique_ptr<App>                 app_;
 
 public:
-  // Creates the engine services, each reading its own saved config, then creates the game's app and logs what the
-  // services skipped of their config. Fails if CreateApp() returns null; lets its exceptions through.
+  /// Creates the engine services, each reading its own saved config, then creates the game's app and logs what the
+  /// services skipped of their config. Fails if CreateApp() returns null; lets its exceptions through.
   explicit SDLAppRunner( std::span<char * const> args );
 
   SDLAppRunner( const SDLAppRunner & )             = delete;
   SDLAppRunner & operator=( const SDLAppRunner & ) = delete;
 
-  // Hands one SDL event to the input system, which delivers its input events before returning.
+  /// Hands one SDL event to the input system, which delivers its input events before returning.
   void HandleEvent( const SDL_Event & event );
 
-  // Runs one frame: samples the clock for the frame's time, polls the states, delivers the queued events, runs the
-  // app's Iterate(), then renders if the app goes on.
+  /// Runs one frame: samples the clock for the frame's time, polls the states, delivers the queued events, runs the
+  /// app's Iterate(), then renders if the app goes on.
   [[nodiscard]] AppResult Iterate();
 
 private:
-  // Logs what the render system and the input system skipped of their saved config since the last call. The render
-  // system reports only what it skipped when created; the input system reads the saved controls when created and
-  // applies them as the app creates its inputs, which may happen at any time.
+  /// Logs what the render system and the input system skipped of their saved config since the last call. The render
+  /// system reports only what it skipped when created; the input system reads the saved controls when created and
+  /// applies them as the app creates its inputs, which may happen at any time.
   void LogConfigMessages();
 };
 
@@ -121,8 +121,8 @@ void SDLAppRunner::LogConfigMessages() {
 
 namespace {
 
-// Runs a callback's work and returns its result, or SDL_APP_FAILURE if it throws. Exceptions must not cross into SDL.
-// Without exceptions there is nothing to catch: util::Fail() has already printed its message and aborted.
+/// Runs a callback's work and returns its result, or SDL_APP_FAILURE if it throws. Exceptions must not cross into SDL.
+/// Without exceptions there is nothing to catch: util::Fail() has already printed its message and aborted.
 template <class Work>
 SDL_AppResult Guard( Work && work ) noexcept {
 #if __cpp_exceptions
@@ -141,7 +141,7 @@ SDL_AppResult Guard( Work && work ) noexcept {
 #endif
 }
 
-// Returns SDL's equivalent of an app's result. Values outside AppResult are failures.
+/// Returns SDL's equivalent of an app's result. Values outside AppResult are failures.
 [[nodiscard]] SDL_AppResult ToSDL( skye::AppResult result ) noexcept {
   switch ( result ) {
     case skye::AppResult::Continue:
@@ -154,7 +154,7 @@ SDL_AppResult Guard( Work && work ) noexcept {
   return SDL_APP_FAILURE;
 }
 
-// Returns the runner SDL_AppInit() stored as appstate.
+/// Returns the runner SDL_AppInit() stored as appstate.
 [[nodiscard]] skye::sdl::SDLAppRunner & RunnerOf( void * appstate ) noexcept {
   return *static_cast<skye::sdl::SDLAppRunner *>( appstate );
 }

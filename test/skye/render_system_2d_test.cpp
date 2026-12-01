@@ -45,7 +45,7 @@ using skye::testing::TRIANGLE_INDICES;
 using skye::testing::TRIANGLE_POSITIONS;
 using skye::window::WindowDesc;
 
-// Returns the mock's record of a mesh made from the geometry.
+/// Returns the mock's record of a mesh made from the geometry.
 template <size_t Vertices, size_t Indices>
 MockRenderSystem2D::Mesh ExpectedMesh( const std::array<std::array<float, 2>, Vertices> & positions, const std::array<uint32_t, Indices> & indices ) {
   return { .positions = { positions.begin(), positions.end() }, .indices = { indices.begin(), indices.end() } };
@@ -55,12 +55,12 @@ class RenderSystem2DTest : public ::testing::Test {
 protected:
   EntityRegistry     registry;
   MockWindowManager  windows;
-  MockRenderSystem2D renderSystem{ registry, windows }; // The system under test, recording what it draws.
+  MockRenderSystem2D renderSystem{ registry, windows }; ///< The system under test, recording what it draws.
   RenderSystem2D &   render = renderSystem;
   WindowID           window = windows.OpenWindow( WindowDesc{ .title = "Main" } );
   MeshID             square = render.CreateMesh( SQUARE_POSITIONS, SQUARE_INDICES );
 
-  // Creates an entity with a Transform2D and a Mesh2D.
+  /// Creates an entity with a Transform2D and a Mesh2D.
   EntityID AddMesh( Transform2D transform, Mesh2D mesh ) {
     const EntityID entity = registry.CreateEntity();
     render.AddComponent( entity, transform );
@@ -68,14 +68,14 @@ protected:
     return entity;
   }
 
-  // Creates an entity with a Camera2D.
+  /// Creates an entity with a Camera2D.
   EntityID AddCamera( Camera2D camera ) {
     const EntityID entity = registry.CreateEntity();
     render.AddComponent( entity, camera );
     return entity;
   }
 
-  // Returns the colours of the latest frame's first Render() call, which tests use to tell instances apart.
+  /// Returns the colours of the latest frame's first Render() call, which tests use to tell instances apart.
   std::vector<std::array<float, 4>> LastColours() const {
     auto colours = std::vector<std::array<float, 4>>{};
     for ( const MeshInstance & instance : renderSystem.LastFrame()[0].instances )
@@ -84,7 +84,7 @@ protected:
   }
 };
 
-// A colour that names an instance in sorting tests.
+/// A colour that names an instance in sorting tests.
 constexpr std::array<float, 4> Colour( float id ) {
   return std::array<float, 4>{ id, 0, 0, 1 };
 }

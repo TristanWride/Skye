@@ -12,9 +12,10 @@
 #include <string_view>
 #include <vector>
 
-// A config/graphics/sdl_gpu.ini written before the runner starts is read by the backend itself when the runner creates
-// it: its valid values are in effect inside CreateApp() and the rest reported. Saving through the context writes only
-// what differs from the defaults; restoring them deletes the file.
+/// @file
+/// A config/graphics/sdl_gpu.ini written before the runner starts is read by the backend itself when the runner creates
+/// it: its valid values are in effect inside CreateApp() and the rest reported. Saving through the context writes only
+/// what differs from the defaults; restoring them deletes the file.
 
 namespace {
 
@@ -29,26 +30,26 @@ using skye::gfx::RenderSystem2D;
 using skye::sdl::SDLGPURenderSystem2D;
 using skye::sdl::SDLStorage;
 
-// The antialiasing choice that turns it off.
+/// The antialiasing choice that turns it off.
 constexpr std::string_view OFF_KEY = SDLGPURenderSystem2D::ANTIALIASING_CHOICES.front().key;
 
 constexpr std::string_view PATH = "config/graphics/sdl_gpu.ini";
 
-// The saved options: vsync and antialiasing off, and an unknown option and a malformed line (both skipped).
+/// The saved options: vsync and antialiasing off, and an unknown option and a malformed line (both skipped).
 constexpr std::string_view SAVED = "vsync = false\n"
                                    "antialiasing = off\n"
                                    "shadows = high\n"
                                    "not an entry\n";
 
-// What saving writes once vsync is back on.
+/// What saving writes once vsync is back on.
 constexpr std::string_view RESAVED = "antialiasing = off\n";
 
-// Returns the test identity's storage.
+/// Returns the test identity's storage.
 SDLStorage TestStorage() {
   return SDLStorage{ APP_IDENTITY.organisation, APP_IDENTITY.application };
 }
 
-// Writes SAVED during static initialisation, before main(), so it is there when the runner creates the render system.
+/// Writes SAVED during static initialisation, before main(), so it is there when the runner creates the render system.
 struct SavedOptionsWriter {
   bool written{ false };
 
@@ -60,7 +61,7 @@ struct SavedOptionsWriter {
 
 const SavedOptionsWriter WRITER;
 
-// Returns the option's value as it is saved, or nothing if there is no such option.
+/// Returns the option's value as it is saved, or nothing if there is no such option.
 std::optional<std::string> SavedValue( skye::Options & options, std::string_view key ) {
   const std::optional<skye::OptionID> option = skye::FindOption( options, key );
   if ( !option ) return std::nullopt;
@@ -68,7 +69,7 @@ std::optional<std::string> SavedValue( skye::Options & options, std::string_view
   return skye::FormatOptionValue( options.Descriptors()[*option], options.Get( *option ) );
 }
 
-// Checks saving and restoring the defaults on its first frame.
+/// Checks saving and restoring the defaults on its first frame.
 class GraphicsApp final : public App {
 private:
   RenderSystem2D & renderSystem_;
@@ -77,7 +78,7 @@ public:
   explicit GraphicsApp( RenderSystem2D & renderSystem )
     : renderSystem_{ renderSystem } {}
 
-  // Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
+  /// Leaves no file or directory behind, whatever happened, so the test's storage folders can be removed.
   ~GraphicsApp() override {
     ReportCleanup( renderSystem_.RestoreDefaults() );
     ReportCleanup( TestStorage().RemoveFile( "config/graphics" ) );

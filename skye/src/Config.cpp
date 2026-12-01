@@ -18,8 +18,8 @@ namespace {
 
 constexpr std::string_view FILE_EXTENSION = ".ini";
 
-// Fails unless the root is one or more '/'-separated names, each a valid key: so it is relative, never climbs out of
-// the storage's root with "..", and has no empty part.
+/// Fails unless the root is one or more '/'-separated names, each a valid key: so it is relative, never climbs out of
+/// the storage's root with "..", and has no empty part.
 void ValidateRoot( std::string_view root ) {
   if ( root.empty() ) util::Fail( "The config root directory must not be empty." );
 
