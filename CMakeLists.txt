@@ -15,21 +15,18 @@ if (SKYE_BUILD_TESTS AND NOT SKYE_BUILD_TESTING)
     "Turn SKYE_BUILD_TESTING on, or turn SKYE_BUILD_TESTS off.")
 endif ()
 
-# The engine builds with exceptions disabled (util::Fail then aborts), but googletest and Skye's tests need them: they
-# check failures by catching util::Failure.
-if (SKYE_BUILD_TESTS OR SKYE_BUILD_TESTING)
-  include (CheckCXXSourceCompiles)
-  check_cxx_source_compiles ("
-    #if !__cpp_exceptions
-    #error Exceptions are disabled
-    #endif
-    int main() { return 0; }"
-    SKYE_COMPILER_HAS_EXCEPTIONS)
-  if (NOT SKYE_COMPILER_HAS_EXCEPTIONS)
-    message (FATAL_ERROR
-      "SKYE_BUILD_TESTS and SKYE_BUILD_TESTING need C++ exceptions, which the compiler flags disable. "
-      "Enable exceptions, or turn off SKYE_BUILD_TESTS and SKYE_BUILD_TESTING (and BUILD_TESTING).")
-  endif ()
+# Skye needs C++ exceptions: util::Fail throws util::Failure, and the tests check failures by catching it.
+include (CheckCXXSourceCompiles)
+check_cxx_source_compiles ("
+  #if !__cpp_exceptions
+  #error Exceptions are disabled
+  #endif
+  int main() { return 0; }"
+  SKYE_COMPILER_HAS_EXCEPTIONS)
+if (NOT SKYE_COMPILER_HAS_EXCEPTIONS)
+  message (FATAL_ERROR
+    "Skye needs C++ exceptions, which the compiler flags disable. Enable exceptions "
+    "(remove /EHs-c-, -fno-exceptions or similar; Emscripten needs -fwasm-exceptions).")
 endif ()
 
 if (PROJECT_IS_TOP_LEVEL)

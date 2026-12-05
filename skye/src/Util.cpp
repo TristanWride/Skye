@@ -1,6 +1,5 @@
 #include "skye/Util.hpp"
 
-#include <cstdlib>
 #include <iostream>
 #include <print>
 
@@ -19,11 +18,7 @@ void RaiseFailure( const std::source_location & sl, std::string_view message ) {
                           sl.function_name(),
                           message );
   std::println( std::cerr, "{}", msg );
-#if __cpp_exceptions
   throw Failure{ msg };
-#else
-  std::abort();
-#endif
 }
 
 }

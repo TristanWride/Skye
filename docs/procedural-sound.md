@@ -121,7 +121,7 @@ Audio is delivered in buffers of `B` frames. SDL's default buffer for a device a
 
 ### The shared prelude
 
-The first code block of the guide: includes, global constants and a failure helper. In Skye you would use `util::Fail` (which throws, or aborts when exceptions are disabled); the sketch uses a stand-in with the same observable behaviour for a build without exceptions.
+The first code block of the guide: includes, global constants and a failure helper. In Skye you would use `util::Fail` (which prints the message and throws `util::Failure`); the sketch uses a stand-in that prints and aborts, so it does not depend on Skye.
 
 ```cpp
 #include <SDL3/SDL.h>
@@ -525,7 +525,7 @@ A function SDL calls when data passes through a stream. For synthesis you want t
 - allocate or free memory (`new`, `std::vector` growth, `std::string`, `std::function` that allocates, `std::shared_ptr` copies that hit the allocator): the allocator may take a lock held by a thread that was preempted;
 - take a lock another thread may hold for long (a `std::mutex` shared with the game thread), or wait on anything (I/O, a condition variable, `Sleep`);
 - do file or network I/O, or log (`SDL_Log` locks and writes);
-- throw (Skye must also build with exceptions disabled, and an exception escaping a C callback is undefined behaviour anyway);
+- throw (exceptions are on in Skye, but an exception escaping a C callback is undefined behaviour, and unwinding is unbounded work on a real-time thread);
 - call SDL audio functions that take the device lock (see 3.8);
 - call `SDL_DestroyAudioStream` on the stream.
 
@@ -2792,7 +2792,7 @@ From `docs/index.md`, `App.hpp`, `FrameTime.hpp` and `Event.hpp`:
 - **Swappable backends.** Platform, window, storage, clock and renderer sit behind virtual interfaces with an SDL implementation (`skye/sdl`) and mocks (`skye/testing`). Audio should follow: an abstract `AudioSystem`, an SDL implementation, a mock.
 - **Systems own their data and talk through typed events.** Events are small trivially copyable structs delivered by `EventSystem::ProcessEvents()`. A "play this sound" request is exactly such an event.
 - **`AppContext` is the dependency hand-out.** It holds references to the registry, events, input, windows, renderer, config and clock. An audio system would be another member, created by the app runner, destroyed after the game.
-- **Errors that cannot be recovered go through `util::Fail`**; the engine builds with and without exceptions. Missing audio hardware is *recoverable* and must not go through `Fail`.
+- **Errors that cannot be recovered go through `util::Fail`**; it throws `util::Failure`. Missing audio hardware is *recoverable* and must not go through `Fail`.
 - **One clock, integer nanoseconds.** `FrameTime::now` and `Clock::Now()` are `std::chrono::nanoseconds`; `FrameTime::delta` is clamped to `MAX_FRAME_DELTA`.
 - **Single-threaded, no locks**, with testability without a window.
 
@@ -2891,7 +2891,7 @@ public:
 
 **Per-frame.** `Update( frame.now )` runs once per frame, from the game loop, on the game thread: apply volume changes from options, publish statistics, log counters when debugging, forward any device change. The platform event loop forwards `SDL_EVENT_AUDIO_DEVICE_*` events (3.9) to it.
 
-**Failure without exceptions.** Opening the device can fail for ordinary reasons. The factory that builds the SDL audio system returns a `NullAudioSystem` (and logs the SDL error) when `SDL_InitSubSystem( SDL_INIT_AUDIO )` or `SDL_OpenAudioDeviceStream` fails, so the game runs silently rather than aborting. `util::Fail` is reserved for programmer errors (an out-of-range `SoundID` in a debug build). Nothing in the audio thread throws: every function it calls is `noexcept` and allocation-free.
+**Failure and exceptions.** Opening the device can fail for ordinary reasons. The factory that builds the SDL audio system returns a `NullAudioSystem` (and logs the SDL error) when `SDL_InitSubSystem( SDL_INIT_AUDIO )` or `SDL_OpenAudioDeviceStream` fails, so the game runs silently rather than aborting. `util::Fail` is reserved for programmer errors (an out-of-range `SoundID` in a debug build). Nothing in the audio thread throws: every function it calls is `noexcept` and allocation-free.
 
 **Time.** All engine-facing times are `std::chrono::nanoseconds`. The audio thread counts frames. `NanosecondsToFrames` (8.4) is the only conversion, done on the game thread, in integers.
 
@@ -2899,7 +2899,7 @@ public:
 
 **Testing.** Three layers. (1) DSP unit tests: render a sound offline with `RenderSfxOffline` and assert on properties (length, peak below 1, no `NaN`, determinism for a seed, expected spectral peak), with no SDL and no device. (2) Game logic against `MockAudioSystem`. (3) An integration smoke test of the SDL layer using SDL's `dummy` audio driver (`SDL_SetHint( SDL_HINT_AUDIO_DRIVER, "dummy" )` before init): it has devices and runs callbacks at real-time pace but plays nothing, so CI machines without sound cards can still test device lifetime, shutdown order and command flow.
 
-**No-exceptions and sanitizers.** The `no-exceptions` build configurations must compile the audio code; do not use `throw`, `std::function`-with-allocation in the audio path, or exceptions from SDL wrappers. AddressSanitizer is useful for finding lifetime bugs between the callback and its owner (use the dummy driver); remember it distorts timing, so do not measure performance under it.
+**Real-time rules and sanitizers.** Do not use `throw`, `std::function`-with-allocation in the audio path, or exceptions from SDL wrappers. AddressSanitizer is useful for finding lifetime bugs between the callback and its owner (use the dummy driver); remember it distorts timing, so do not measure performance under it.
 
 ### 9.5 A future browser (Emscripten) build
 

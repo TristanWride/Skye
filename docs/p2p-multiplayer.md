@@ -571,7 +571,7 @@ a game survive that: sequence numbers, a "resume" handshake with the last acknow
 ## 3. The libdatachannel objects, one by one
 
 All of libdatachannel's C++ API is in namespace `rtc` and reachable through the umbrella header `<rtc/rtc.hpp>`. (There
-is also a plain C API in `<rtc/rtc.h>`, discussed in [section 4.4](#44-exceptions-and-a-no-exceptions-build).) It
+is also a plain C API in `<rtc/rtc.h>`, discussed in [section 4.4](#44-exceptions).) It
 builds with CMake or vcpkg (`libdatachannel`); under the hood it uses **libjuice** (ICE, STUN and TURN client),
 **usrsctp** (SCTP), and a TLS library (OpenSSL by default; GnuTLS or mbedTLS optionally), plus plog for logging,
 **(unsure whether these are still the exact choices)**. It is licensed MPL-2.0 (**unsure; check**), which is
@@ -1034,11 +1034,11 @@ callbacks that reference destroyed state.
 
 The sketch below is deliberately plain: a `Peer` wraps one `PeerConnection`, hands everything the callbacks produce to
 a thread-safe sink, and exposes thread-safe calls to the game thread. Nothing in a callback touches game state. It is
-**not compiled** (libdatachannel is not available here) and, for readability, uses exceptions. Section 4 shows how to
+**not compiled** (libdatachannel is not available here) and, for readability, uses exceptions. Section 4 shows where to
 confine them.
 
 ```cpp
-// P2PPeer.cpp: built WITH exceptions; the only file that includes <rtc/rtc.hpp> (see section 4.4).
+// P2PPeer.cpp: the only file that includes <rtc/rtc.hpp> (see section 4.4).
 #include "net/EventQueue.hpp"  // the EventQueue of section 4.2
 #include <rtc/rtc.hpp>
 
@@ -1243,24 +1243,30 @@ calling from a callback**; otherwise stamp the entry on the game thread when dra
 `FrameTime::delta` is clamped to 250 ms: **network timing (RTT, offset, tick scheduling) must use `FrameTime::now`
 differences, not accumulated `delta`s**, or a long stall makes your clock estimate drift.
 
-### 4.4 Exceptions and a no-exceptions build
+### 4.4 Exceptions
 
-Skye builds with exceptions disabled for a future browser build (the `no-exceptions` presets), and its `util::Fail`
-aborts instead of throwing in that mode. libdatachannel's **C++ API uses exceptions**: constructors and many methods
+C++ exceptions are on in every Skye build, including the future browser build (Emscripten with `-fwasm-exceptions`),
+and `util::Fail` throws `util::Failure`. libdatachannel's **C++ API uses exceptions**: constructors and many methods
 throw `std::invalid_argument` (bad URL, bad SDP, bad candidate) and `std::runtime_error` (closed channel, oversize
-message, wrong state) **(exact exception types unsure, but exceptions are certain)**, and the library itself is built
-with exceptions enabled and catches them at its own thread boundaries. You cannot compile a call to a function that
-may throw in a `-fno-exceptions` translation unit and handle the error: there is no `try`/`catch`, and `throw`
-inside inline header code is a compile error under clang `-fno-exceptions` and a warning-or-error under MSVC without
-`/EHsc`. So there are three honest options:
+message, wrong state) **(exact exception types unsure, but exceptions are certain)**, and the library itself catches
+them at its own thread boundaries. So an error from a call can simply be handled with `try`/`catch`; what matters is
+where. Three rules:
 
-1. **Confine libdatachannel to one translation unit (or one static library) built with exceptions**, and give the rest
-   of the engine a non-throwing facade. This is what the `Peer` sketch above does. The facade's header includes nothing
-   from `<rtc/rtc.hpp>` (use a pimpl), has functions that return `std::expected<T, NetError>` or `bool`, and **catches
-   everything inside**:
+- **Never let an exception escape a callback.** libdatachannel invokes your callbacks on its worker threads (section
+  4.1), and an exception leaving one is not yours to catch: it ends in the library's handler or `std::terminate`. Catch
+  everything inside the callback.
+- **Never let one cross a thread boundary.** Catch on the thread where it is thrown and hand the game thread a value
+  (an error code or a queued event, section 4.2).
+- **Catch at the game-thread boundary.** Calls the game thread makes into the library (`send`, `setRemoteDescription`,
+  `addRemoteCandidate`) may throw; wrap them where the game decides what a failure means.
+
+There are two ways to arrange that:
+
+1. **Confine libdatachannel behind a facade**, in one translation unit or static library. The facade's header includes
+   nothing from `<rtc/rtc.hpp>` (use a pimpl), so engine headers stay free of `rtc` types, and its functions return
+   `std::expected<T, NetError>` or `bool` and **catch everything inside**. This is what the `Peer` sketch above does:
 
    ```cpp
-   // In the exceptions-enabled TU:
    std::expected<void, NetError> Peer::Send( ChannelKind kind, std::span<const std::byte> bytes ) noexcept {
      try {
        auto & channel = kind == ChannelKind::Control ? control_ : state_;
@@ -1275,15 +1281,9 @@ inside inline header code is a compile error under clang `-fno-exceptions` and a
    }
    ```
 
-   This works with the whole rest of the engine built `-fno-exceptions` **on native platforms**: mixing translation units
-   with and without exceptions in one binary is fine for the major compilers as long as no exception propagates
-   *through* a no-exceptions frame (it would terminate). Make every facade function `noexcept` so that rule is enforced
-   by `std::terminate`, and make the catch-all inside so no exception ever escapes. On MSVC, per-target `/EHsc` vs none is
-   supported, and the standard library must use consistent `_HAS_EXCEPTIONS` settings across everything that shares
-   standard-library types in headers, which is an ODR hazard: pass only types owning plain data (`std::vector<std::byte>`
-   crosses boundaries safely only if both sides agree on `_HAS_EXCEPTIONS`/`_ITERATOR_DEBUG_LEVEL`; prefer passing
-   `std::span` and pointers across the boundary and copying on the exceptions-enabled side). **Verify this combination in
-   the project's `windows-msvc-no-exceptions-*` presets early; it is the likeliest place for surprising link errors.**
+   Making every facade function `noexcept` turns a missed catch into `std::terminate` rather than an exception
+   unwinding through game code. This is a design choice, not a build requirement: it keeps the rest of the engine
+   independent of the library and makes the transport easy to replace (section 7).
 2. **Use libdatachannel's C API (`<rtc/rtc.h>`)**, which is designed for FFI and does not throw: every function
    returns an `int` (a handle, a byte count, or a negative `RTC_ERR_*` code), objects are integer handles, and callbacks are
    C function pointers with a `void * userPtr`. Names, from memory **(unsure; check `rtc/rtc.h`)**:
@@ -1293,13 +1293,15 @@ inside inline header code is a compile error under clang `-fno-exceptions` and a
    `rtcSetRemoteDescription( pc, sdp, type )`, `rtcAddRemoteCandidate( pc, cand, mid )`,
    `rtcCreateDataChannelEx( pc, label, const rtcDataChannelInit * )`, `rtcSetOpenCallback`, `rtcSetClosedCallback`,
    `rtcSetMessageCallback`, `rtcSendMessage( dc, data, size )`, `rtcClose`, `rtcDelete`, `rtcDeletePeerConnection`,
-   `rtcCleanup`. The C API runs the same code (with exceptions caught inside the library), so it is a good fit for a
-   no-exceptions game build **(the library still must be built with exceptions: it is a prebuilt dependency, not
-   your code)**. The cost is less pleasant code and manual handle lifetime, which you hide inside the same facade.
-3. **Browser builds.** An Emscripten build cannot link libdatachannel at all; it uses `datachannel-wasm` (section 6.1),
-   a JavaScript-backed implementation of the same C++ API. Whether that wrapper requires exceptions on the C++ side
-   **(unsure)**: the C++ API *shape* suggests it throws (e.g. for invalid arguments), so the same facade approach applies:
-   the facade is the abstraction that protects the rest of the engine from this uncertainty.
+   `rtcCleanup`. The C API runs the same code (with exceptions caught inside the library) and reports errors as
+   return codes. The cost is less pleasant code and manual handle lifetime, which you hide inside the same facade.
+   Its callbacks are C function pointers, so an exception must never escape one of them.
+
+**Browser builds.** An Emscripten build cannot link libdatachannel at all; it uses `datachannel-wasm` (section 6.1),
+a JavaScript-backed implementation of the same C++ API. Compile and link the game with `-fwasm-exceptions`, as for the
+rest of Skye. Whether that wrapper throws in the same places as libdatachannel **(unsure)**: the C++ API *shape*
+suggests it does (e.g. for invalid arguments), so the same facade and `try`/`catch` placement apply, and the facade
+protects the rest of the engine from the difference.
 
 Whichever you pick, **everything that parses data from the network must itself be exception-free**: the
 `ByteReader` of section 5.1 reports failure by state, not by throwing, because malformed peer input is an expected
@@ -1362,7 +1364,7 @@ fixed-rate data, and it is why Input messages carry `firstTick`.
 ```cpp
 namespace net { // syntax-checked with MSVC; not run
 
-/// Why reading failed. Reading never throws, so it works with exceptions disabled.
+/// Why reading failed. Reading reports failure by value rather than throwing.
 enum class ReadError : uint8_t { Truncated, BadValue };
 
 /// Appends little-endian values to a byte vector. Little-endian is a design choice (every machine Skye targets is
@@ -2208,7 +2210,7 @@ Considerations beyond the table:
    project (CMake `add_subdirectory`), include `<rtc/rtc.hpp>` (the same header), and it supplies the classes
    with the browser doing the work. Details I am **unsure** of: whether the surface is a strict subset (I believe parts
    not meaningful in a browser, like `Configuration` fields for ports, MTU, certificates, are ignored or absent), whether
-   it needs `-fexceptions`, how callbacks are dispatched (in the browser it is single-threaded: callbacks arrive on the
+   it needs exceptions enabled (`-fwasm-exceptions`), how callbacks are dispatched (in the browser it is single-threaded: callbacks arrive on the
    browser's event loop, which is *simpler* for a game: no threads at all), whether `rtc::WebSocket` is provided, and
    whether the Emscripten build wants `-sASYNCIFY` or similar for anything. Verify against its README before
    committing to this path.
@@ -2321,7 +2323,7 @@ no desync". Section 10 expands on tests.
   (the same source if the API surface matches, section 6.1).
 - In the browser everything is single-threaded: the "thread-safe queue" degenerates into an ordinary queue with a
   never-contended mutex (or a no-op lock); keep the abstraction so the same code runs in both.
-- No-exceptions: the facade of section 4.4 keeps `rtc` types out of engine headers.
+- Exceptions: the facade of section 4.4 keeps `rtc` types out of engine headers.
 - Browser peers cannot open raw UDP, so signalling/relay choices must work over WebSocket/TLS and TURN-TLS.
 
 ---

@@ -1223,7 +1223,7 @@ The status is the first thing every callback checks. Failure statuses are `Unava
 `CallbackCancelled`; messages are only valid during the callback, so copy them.
 
 **Callbacks must not throw.** They are called from C (or JavaScript glue), and an exception unwinding through those
-frames is undefined behaviour. Skye's `util::Fail` throws when exceptions are on. So a callback records the problem in a
+frames is undefined behaviour. Skye's `util::Fail` throws. So a callback records the problem in a
 member and returns, and the *next point the renderer controls* (`BeginFrame()`) calls `util::Fail`.
 
 #### What it depends on
@@ -3595,9 +3595,9 @@ set (SKYE_WEBGPU ON)
   Emscripten's port (`--use-port=sdl3`; **unsure** of the port's name and availability).
 - **No Asyncify, no JSPI**: not needed, because init is non-blocking ([3.3](#33-why-the-browser-cannot-block-and-how-skyes-init-copes)).
   Adding `-sASYNCIFY` costs code size and speed for nothing.
-- **Exceptions off.** Skye must compile with exceptions disabled for the browser (its Windows presets have a
-  `no-exceptions` configuration for exactly this). Emscripten's default is to disable catching; compile with
-  `-fno-exceptions` and `util::Fail` aborts, printing its message to the console.
+- **Exceptions on.** Skye needs C++ exceptions in every build, the browser build included. Emscripten's default is to
+  disable catching, so compile and link with `-fwasm-exceptions` (it must be on both the compile and the link
+  command line). `util::Fail` then throws `util::Failure` in the browser too, and the message is printed to the console.
 - **Memory.** `-sALLOW_MEMORY_GROWTH=1` for the CPU-side arrays that grow (mesh streams, instance vectors); `-O2` or `-O3`
   for release; `-sASSERTIONS=1` and `-g` for debug.
 - **The page.** A shell file with a canvas:
@@ -3629,7 +3629,7 @@ set (SKYE_WEBGPU ON)
 | Storage (config files) | In a browser the file system is memory-only unless a persistent mount (IDBFS) is made, so saved options do not persist by default. `SDLStorage` needs a web variant. Independent of WebGPU, but the options menu depends on it. |
 | Threads | WebGPU needs none. Check the rest of the engine builds without pthread support. |
 | Clock, input, events | SDL's Emscripten port provides them. |
-| Errors | `util::Fail` aborts with exceptions off: acceptable, but a web build should print the message where the page can see it. |
+| Errors | `util::Fail` throws `util::Failure` (build with `-fwasm-exceptions`); a web build should print the message where the page can see it. |
 | Tests | Pure pieces get unit tests (below); the native backend gets GPU tests; the web build gets a smoke test in a headless browser. |
 | Docs | A `WebGPU` entry in the graphics options text, and the `render_system_2d` key's valid values. |
 
@@ -3754,7 +3754,7 @@ variables the C binding honours.
 - **Shader dumps.** `--enable-dawn-features=dump_shaders,disable_symbol_renaming` (Chrome) prints the translation to the
   terminal.
 - **Source maps.** Compile with `-g` (and `-gsource-map`) so a failure in the wasm has a C++ stack in the devtools;
-  `util::Fail` aborts, and the abort's stack trace is the lead.
+  `util::Fail` throws, and the stack trace of the uncaught exception is the lead.
 - **Remote.** A page on a device without WebGPU: log `navigator.gpu` from JavaScript before blaming the renderer.
 
 ### 10.7 Native capture and profiling

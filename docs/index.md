@@ -9,7 +9,7 @@ store and a 2D renderer, and leaves what a game *is* to the game.
   implementation and mocks for tests.
 - Entities are generational IDs and components live in sparse sets, with no locks: Skye is single-threaded by design.
 - Systems own their data, and talk through typed events and input listeners rather than global state.
-- Errors that cannot be recovered from go through `util::Fail`, so the engine builds with or without exceptions.
+- Errors that cannot be recovered from go through `util::Fail`, and exceptions are on in every build.
 - Everything is testable without a window: `skye::testing` has the mocks and drivers a game's tests need.
 
 ## Building these docs

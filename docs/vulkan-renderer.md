@@ -4766,7 +4766,7 @@ void DiscardMesh( Renderer & renderer, uint32_t mesh ) {
   manager.
 - **One renderer per window.** Skye's window claims already ensure the SDL_GPU and Vulkan backends never both touch one
   window (a window can have only one swapchain: `VK_ERROR_NATIVE_WINDOW_IN_USE_KHR`).
-- **Errors.** `util::Fail` instead of `Fatal`, so the backend builds with exceptions disabled, like the rest of Skye.
+- **Errors.** `util::Fail` instead of `Fatal`, like the rest of Skye: it prints the message and throws `util::Failure`.
 - **CMake.** `find_package( Vulkan )` (the SDK sets `VULKAN_SDK`), an option such as `SKYE_VULKAN`, linking
   `Vulkan::Vulkan`, and the shader built with `dxc -spirv` through the same `EmbedShaders.cmake` route as the SDL_GPU
   shaders.

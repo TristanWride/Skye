@@ -122,10 +122,8 @@ void SDLAppRunner::LogConfigMessages() {
 namespace {
 
 /// Runs a callback's work and returns its result, or SDL_APP_FAILURE if it throws. Exceptions must not cross into SDL.
-/// Without exceptions there is nothing to catch: util::Fail() has already printed its message and aborted.
 template <class Work>
 SDL_AppResult Guard( Work && work ) noexcept {
-#if __cpp_exceptions
   try {
     return work();
   } catch ( const skye::util::Failure & ) {
@@ -136,9 +134,6 @@ SDL_AppResult Guard( Work && work ) noexcept {
     SDL_LogError( SDL_LOG_CATEGORY_APPLICATION, "Unknown exception" );
   }
   return SDL_APP_FAILURE;
-#else
-  return work();
-#endif
 }
 
 /// Returns SDL's equivalent of an app's result. Values outside AppResult are failures.
