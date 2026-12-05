@@ -278,3 +278,18 @@ html.dark-mode {
 html.dark-mode img[usemap] {
   filter: invert(0.86) hue-rotate(180deg) sepia(0.45) saturate(0.8);
 }
+
+/* The project logo replaces the project name in the header. It is dark strokes on white: multiply blends the white
+   into the light background, and in dark mode it is inverted to light strokes and screened onto the dark one. */
+#projectlogo img {
+  height: 56px;
+  width: auto;
+  mix-blend-mode: multiply;
+}
+html.dark-mode #projectlogo img {
+  filter: invert(1) sepia(0.4) brightness(0.9);
+  mix-blend-mode: screen;
+}
+#projectname {
+  display: none;
+}

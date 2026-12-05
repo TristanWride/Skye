@@ -72,6 +72,7 @@ if (SKYE_BUILD_DOCS)
 
   set (DOXYGEN_PROJECT_NAME "Skye")
   set (DOXYGEN_PROJECT_BRIEF "A C++23 game engine")
+  set (DOXYGEN_PROJECT_LOGO "${CMAKE_CURRENT_SOURCE_DIR}/assets/logo.png") # Shown instead of the name (melange.css).
   set (DOXYGEN_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/docs")
 
   # The first sentence of a comment is its brief description.
