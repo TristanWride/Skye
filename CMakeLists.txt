@@ -79,6 +79,9 @@ if (SKYE_BUILD_DOCS)
   set (DOXYGEN_QT_AUTOBRIEF YES)
   set (DOXYGEN_MARKDOWN_SUPPORT YES)
   set (DOXYGEN_USE_MDFILE_AS_MAINPAGE "${CMAKE_CURRENT_SOURCE_DIR}/docs/index.md")
+  # Name heading anchors as GitHub does, so the guides' links (#11-performance-notes) work in both. Needs Doxygen 1.9.8.
+  set (DOXYGEN_MARKDOWN_ID_STYLE GITHUB)
+  set (DOXYGEN_TOC_INCLUDE_HEADINGS 6)
 
   set (DOXYGEN_RECURSIVE YES)
   set (DOXYGEN_EXTRACT_ALL YES)
