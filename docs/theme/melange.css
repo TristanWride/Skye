@@ -1,0 +1,280 @@
+/*
+ * A low-contrast, warm colour theme for Skye's Doxygen HTML docs, inspired by the Melange colour scheme.
+ * The values are approximations from memory, not a faithful copy of the original palette.
+ *
+ * This only overrides the CSS variables Doxygen's own stylesheet (doxygen.css) defines, plus a few
+ * targeted rules. It is loaded after doxygen.css, so equal-specificity selectors here win.
+ * Doxygen's HTML_COLORSTYLE = TOGGLE uses `html` for light mode and `html.dark-mode` for dark mode;
+ * the toggle script adds or removes the dark-mode class, following the system preference by default.
+ *
+ * Variables deliberately left as Doxygen defines them: the font families and nav font sizes
+ * (not colours), --footer-logo-width, --search-*-backdrop-filter and --tooltip-backdrop-filter
+ * (blur effects), --fragment-highlight-filter (brightness filter, still sensible), the
+ * --toc-down-arrow-image (a grey arrow, neutral on both palettes), and the VHDL-only code colours
+ * (Skye has no VHDL).
+ */
+
+/*
+ * Light: warm paper. The selector also matches dark mode so these rules beat Doxygen's own
+ * `html.dark-mode` block (higher specificity than plain `html`); the dark block below then overrides them.
+ */
+html,
+html.dark-mode {
+  --mel-bg: #F1E9DF;
+  --mel-raised: #E9E1DB;
+  --mel-select: #D9D3CE;
+  --mel-border: #D3C5B6;       /* quiet separators */
+  --mel-ui: #A98A78;           /* stronger UI lines and handles */
+  --mel-muted: #735C4F;        /* comments, secondary text */
+  --mel-text: #54433A;
+  --mel-link: #455F8E;         /* blue, darkened for contrast */
+  --mel-visited: #7A4F8A;      /* magenta */
+  --mel-external: #35696D;     /* cyan */
+  --mel-red: #A33A2C;
+  --mel-orange: #8F4700;
+  --mel-yellow: #7A5A00;
+  --mel-green: #36683F;
+  --mel-cyan: #35696D;
+  --mel-blue: #455F8E;
+  --mel-magenta: #8F3F86;
+  --mel-icon: #8C6D5B;
+  --mel-on-icon: #F1E9DF;
+
+  /* page base colors */
+  --page-background-color: var(--mel-bg);
+  --page-foreground-color: var(--mel-text);
+  --page-link-color: var(--mel-link);
+  --page-visited-link-color: var(--mel-visited);
+  --page-external-link-color: var(--mel-external);
+
+  /* index */
+  --index-odd-item-bg-color: var(--mel-raised);
+  --index-even-item-bg-color: var(--mel-bg);
+  --index-header-color: var(--mel-text);
+  --index-separator-color: var(--mel-ui);
+
+  /* header */
+  --header-background-color: var(--mel-raised);
+  --header-separator-color: var(--mel-border);
+  --group-header-separator-color: var(--mel-border);
+  --group-header-color: var(--mel-text);
+
+  --footer-foreground-color: var(--mel-muted);
+  --citation-label-color: var(--mel-link);
+  --glow-color: #E3C77F;
+
+  --title-background-color: var(--mel-bg);
+  --title-separator-color: var(--mel-border);
+
+  --blockquote-background-color: var(--mel-raised);
+  --blockquote-border-color: var(--mel-ui);
+
+  --scrollbar-thumb-color: var(--mel-ui);
+  --scrollbar-background-color: var(--mel-raised);
+
+  --icon-background-color: var(--mel-icon);
+  --icon-foreground-color: var(--mel-on-icon);
+  --icon-folder-open-fill-color: #DCC8A0;
+  --icon-folder-fill-color: #E6D6B6;
+  --icon-folder-border-color: var(--mel-ui);
+  --icon-doc-fill-color: var(--mel-select);
+  --icon-doc-border-color: var(--mel-ui);
+
+  /* brief member declaration list */
+  --memdecl-background-color: var(--mel-raised);
+  --memdecl-foreground-color: var(--mel-muted);
+  --memdecl-template-color: var(--mel-cyan);
+  --memdecl-border-color: var(--mel-border);
+
+  /* detailed member list */
+  --memdef-border-color: var(--mel-border);
+  --memdef-title-background-color: var(--mel-raised);
+  --memdef-proto-background-color: var(--mel-raised);
+  --memdef-proto-text-color: var(--mel-text);
+  --memdef-param-name-color: var(--mel-orange);
+  --memdef-template-color: var(--mel-cyan);
+
+  /* tables */
+  --table-cell-border-color: var(--mel-border);
+  --table-header-background-color: var(--mel-raised);
+  --table-header-foreground-color: var(--mel-text);
+
+  /* labels */
+  --label-background-color: var(--mel-select);
+  --label-left-top-border-color: var(--mel-ui);
+  --label-right-bottom-border-color: var(--mel-border);
+  --label-foreground-color: var(--mel-text);
+
+  /** navigation bar/tree/menu */
+  --nav-background-color: var(--mel-raised);
+  --nav-foreground-color: var(--mel-muted);
+  --nav-border-color: var(--mel-border);
+  --nav-breadcrumb-separator-color: var(--mel-ui);
+  --nav-breadcrumb-active-bg: var(--mel-select);
+  --nav-breadcrumb-color: var(--mel-text);
+  --nav-splitbar-bg-color: var(--mel-select);
+  --nav-splitbar-handle-color: var(--mel-ui);
+  --nav-text-normal-color: var(--mel-text);
+  --nav-menu-button-color: var(--mel-text);
+  --nav-menu-background-color: var(--mel-raised);
+  --nav-menu-foreground-color: var(--mel-text);
+  --nav-menu-active-bg: var(--mel-select);
+  --nav-menu-active-color: var(--mel-text);
+  --nav-arrow-color: var(--mel-ui);
+  --nav-arrow-selected-color: var(--mel-muted);
+
+  /* sync icon */
+  --sync-icon-border-color: var(--mel-border);
+  --sync-icon-background-color: var(--mel-raised);
+  --sync-icon-selected-background-color: var(--mel-select);
+  --sync-icon-color: var(--mel-ui);
+  --sync-icon-selected-color: var(--mel-muted);
+
+  /* table of contents */
+  --toc-background-color: var(--mel-raised);
+  --toc-border-color: var(--mel-border);
+  --toc-header-color: var(--mel-muted);
+
+  /** search field */
+  --search-background-color: var(--mel-bg);
+  --search-foreground-color: var(--mel-muted);
+  --search-active-color: var(--mel-text);
+  --search-filter-background-color: rgba(233, 225, 219, 0.92);
+  --search-filter-foreground-color: var(--mel-text);
+  --search-filter-border-color: var(--mel-ui);
+  --search-filter-highlight-text-color: var(--mel-bg);
+  --search-filter-highlight-bg-color: var(--mel-link);
+  --search-results-foreground-color: var(--mel-link);
+  --search-results-background-color: rgba(241, 233, 223, 0.94);
+  --search-results-border-color: var(--mel-ui);
+  --search-box-border-color: var(--mel-ui);
+  --search-close-icon-bg-color: var(--mel-ui);
+  --search-close-icon-fg-color: var(--mel-bg);
+
+  /** code fragments */
+  --code-keyword-color: var(--mel-magenta);
+  --code-type-keyword-color: var(--mel-yellow);
+  --code-flow-keyword-color: var(--mel-red);
+  --code-comment-color: var(--mel-muted);
+  --code-preprocessor-color: var(--mel-cyan);
+  --code-string-literal-color: var(--mel-green);
+  --code-char-literal-color: var(--mel-green);
+  --code-xml-cdata-color: var(--mel-text);
+  --fragment-foreground-color: var(--mel-text);
+  --fragment-background-color: var(--mel-raised);
+  --fragment-border-color: var(--mel-border);
+  --fragment-lineno-border-color: var(--mel-ui);
+  --fragment-lineno-background-color: var(--mel-select);
+  --fragment-lineno-foreground-color: var(--mel-muted);
+  --fragment-lineno-link-fg-color: var(--mel-link);
+  --fragment-lineno-link-bg-color: var(--mel-select);
+  --fragment-lineno-link-hover-fg-color: var(--mel-text);
+  --fragment-lineno-link-hover-bg-color: var(--mel-border);
+  --fragment-copy-ok-color: var(--mel-green);
+  --tooltip-foreground-color: var(--mel-text);
+  --tooltip-background-color: rgba(233, 225, 219, 0.95);
+  --tooltip-arrow-background-color: var(--mel-raised);
+  --tooltip-border-color: var(--mel-ui);
+  --tooltip-doc-color: var(--mel-muted);
+  --tooltip-declaration-color: var(--mel-green);
+  --tooltip-link-color: var(--mel-link);
+  --tooltip-shadow: 0 4px 8px 0 rgba(84, 67, 58, 0.18);
+  --fold-line-color: var(--mel-ui);
+
+  /** special sections: accent as the highlight, a faint wash of it as the background */
+  --warning-color-bg: #EBD3CB;
+  --warning-color-hl: #C77B6B;
+  --warning-color-text: #7A2E22;
+  --note-color-bg: #EBE0BF;
+  --note-color-hl: #C9A04A;
+  --note-color-text: #5E4608;
+  --todo-color-bg: #DDE0E4;
+  --todo-color-hl: #7892BD;
+  --todo-color-text: #34466B;
+  --test-color-bg: #E5DAE3;
+  --test-color-hl: #BE79BB;
+  --test-color-text: #6B3466;
+  --deprecated-color-bg: #E0D9D1;
+  --deprecated-color-hl: #A98A78;
+  --deprecated-color-text: #5E4B40;
+  --bug-color-bg: #EAD6C4;
+  --bug-color-hl: #BC5C00;
+  --bug-color-text: #6B3300;
+  --invariant-color-bg: #D9E2D3;
+  --invariant-color-hl: #6E9B72;
+  --invariant-color-text: #2B5233;
+  --satisfies-color-hl: var(--warning-color-hl);
+  --satisfies-color-bg: var(--warning-color-bg);
+  --verifies-color-hl: var(--warning-color-hl);
+  --verifies-color-bg: var(--warning-color-bg);
+}
+
+/* Dark: warm brown, the Melange dark look */
+html.dark-mode {
+  --mel-bg: #292522;
+  --mel-raised: #34302C;
+  --mel-select: #403A36;
+  --mel-border: #4D453F;
+  --mel-ui: #867462;
+  --mel-muted: #C1A78E;
+  --mel-text: #ECE1D7;
+  --mel-link: #A3A9CE;
+  --mel-visited: #CF9BC2;
+  --mel-external: #89B3B6;
+  --mel-red: #D47766;
+  --mel-orange: #E49B5D;
+  --mel-yellow: #EBC06D;
+  --mel-green: #85B695;
+  --mel-cyan: #89B3B6;
+  --mel-blue: #A3A9CE;
+  --mel-magenta: #CF9BC2;
+  --mel-icon: #6B5A4C;
+  --mel-on-icon: #ECE1D7;
+
+  --glow-color: #EBC06D;
+
+  --icon-folder-open-fill-color: #6B5A4C;
+  --icon-folder-fill-color: #7A6757;
+
+  --search-filter-background-color: rgba(52, 48, 44, 0.95);
+  --search-results-background-color: rgba(41, 37, 34, 0.95);
+  --search-filter-highlight-text-color: var(--mel-bg);
+  --search-filter-highlight-bg-color: var(--mel-link);
+  --search-close-icon-fg-color: var(--mel-bg);
+
+  --tooltip-background-color: rgba(52, 48, 44, 0.96);
+  --tooltip-shadow: 0 4px 8px 0 rgba(0, 0, 0, 0.35);
+
+  --warning-color-bg: #3D2D2A;
+  --warning-color-hl: #BD8183;
+  --warning-color-text: #E8B4A8;
+  --note-color-bg: #3A3326;
+  --note-color-hl: #EBC06D;
+  --note-color-text: #D9C28E;
+  --todo-color-bg: #2F3138;
+  --todo-color-hl: #7F91B2;
+  --todo-color-text: #C5CAE0;
+  --test-color-bg: #392F38;
+  --test-color-hl: #B380B0;
+  --test-color-text: #DDBBD6;
+  --deprecated-color-bg: #38332F;
+  --deprecated-color-hl: #867462;
+  --deprecated-color-text: #BCA993;
+  --bug-color-bg: #3C2F26;
+  --bug-color-hl: #E49B5D;
+  --bug-color-text: #E6B98F;
+  --invariant-color-bg: #2E352F;
+  --invariant-color-hl: #78997A;
+  --invariant-color-text: #B5D3BC;
+}
+
+/* Rules for things no variable covers */
+::selection {
+  background-color: var(--mel-select);
+  color: var(--mel-text);
+}
+
+/* Doxygen's built-in class diagrams are PNGs with fixed light colours: invert them into the dark palette */
+html.dark-mode img[usemap] {
+  filter: invert(0.86) hue-rotate(180deg) sepia(0.45) saturate(0.8);
+}

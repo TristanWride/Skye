@@ -96,6 +96,10 @@ if (SKYE_BUILD_DOCS)
   set (DOXYGEN_GENERATE_HTML YES)
   set (DOXYGEN_GENERATE_LATEX NO)
 
+  # Follow the system light or dark preference, with a toggle button. docs/theme/melange.css overrides the colours.
+  set (DOXYGEN_HTML_COLORSTYLE TOGGLE)
+  set (DOXYGEN_HTML_EXTRA_STYLESHEET "${CMAKE_CURRENT_SOURCE_DIR}/docs/theme/melange.css")
+
   doxygen_add_docs (skye_docs
     "${CMAKE_CURRENT_SOURCE_DIR}/skye/include"
     "${CMAKE_CURRENT_SOURCE_DIR}/skye/sdl/include"
